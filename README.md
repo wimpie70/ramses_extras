@@ -260,6 +260,9 @@ The panel, **RAMSES RF** in the sidebar, has four tabs:
     on the controller. Pick a free zone number (00-0B) and, optionally, a
     class; leaving the class unset creates an empty zone, which
     `ramses_cc` accepts. The controller must already be in the schema.
+  - **Delete a zone**: the 🗑 button on a zone, after a confirmation.
+    Its devices are not lost: they go to `orphans_heat`, as when taken out
+    of a zone, and can be put in another zone again.
   - **Arrange zones**: order the zones of a controller by dragging them or
     with ◀ ▶. Only the display order changes, for every browser and the
     dashboard card, not the zone numbers or the schema.

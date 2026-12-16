@@ -67,6 +67,7 @@ WEB_PANEL_WEBSOCKET_COMMANDS: dict[str, str] = {
     "zone_assign": "ramses_extras/web_panel/zones/assign",
     "zone_add": "ramses_extras/web_panel/zones/add",
     "zone_remove": "ramses_extras/web_panel/zones/remove",
+    "zone_delete": "ramses_extras/web_panel/zones/delete",
     "zone_order": "ramses_extras/web_panel/zones/order",
 }
 WEB_PANEL_DEVICE_ENTITY_MAPPING: dict[str, dict[str, list[str]]] = {}

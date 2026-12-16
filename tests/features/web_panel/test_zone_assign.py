@@ -7,6 +7,7 @@ from custom_components.ramses_extras.features.web_panel.zone_assign import (
     ZoneAssignError,
     add_zone,
     assign_to_zone,
+    delete_zone,
     remove_from_zone,
     zone_index,
     zone_of,
@@ -212,3 +213,48 @@ def test_zone_classes_are_the_ramses_rf_ones() -> None:
     for zone_class in ZONE_CLASSES:
         zone = {"class": zone_class}
         SCH_GLOBAL_SCHEMAS({"01:087800": {"zones": {"00": zone}}})
+
+
+def test_delete_zone_orphans_its_devices() -> None:
+    # Arrange
+    schema = _schema()
+    zone = schema["01:087800"]["zones"]["07"]
+    zone["sensor"] = "03:000007"
+    zone["actuators"] = ["04:000007", "13:000007"]
+
+    # Act
+    new = delete_zone(schema, "01:087800", "7")
+
+    # Assert: the zone is gone, its devices are orphans, input intact
+    assert "07" not in new["01:087800"]["zones"]
+    assert "00" in new["01:087800"]["zones"]
+    for dev in ("03:000007", "04:000007", "13:000007"):
+        assert dev in new["orphans_heat"]
+    assert "07" in schema["01:087800"]["zones"]
+
+
+def test_delete_empty_zone() -> None:
+    # Arrange
+    schema = add_zone(_schema(), "01:087800", "04")
+
+    # Act
+    new = delete_zone(schema, "01:087800", "04")
+
+    # Assert
+    assert "04" not in new["01:087800"]["zones"]
+    assert new["orphans_heat"] == schema["orphans_heat"]
+
+
+@pytest.mark.parametrize(
+    ("controller", "index", "code"),
+    [
+        ("01:087800", "05", "no_such_zone"),
+        ("01:087800", "XX", "invalid_zone"),
+        ("01:999999", "00", "unknown_controller"),
+    ],
+)
+def test_delete_zone_refused(controller: str, index: str, code: str) -> None:
+    # Act / Assert
+    with pytest.raises(ZoneAssignError) as err:
+        delete_zone(_schema(), controller, index)
+    assert err.value.code == code

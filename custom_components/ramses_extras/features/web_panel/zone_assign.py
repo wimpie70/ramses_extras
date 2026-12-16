@@ -276,6 +276,49 @@ def add_zone(
     return new
 
 
+def delete_zone(
+    schema: Mapping[str, Any],
+    controller_id: str,
+    index: Any,
+) -> dict[str, Any]:
+    """Return a copy of a schema without one zone of a controller.
+
+    Every device in the zone goes to ``orphans_heat``, as when it is
+    taken out of the zone, so no device is lost from the schema and each
+    can be put in another zone again.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param controller_id: The controller the zone belongs to.
+    :type controller_id: str
+    :param index: The zone number, such as ``"03"``.
+    :type index: Any
+    :returns: The new schema; the given one is not changed.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: When the zone number is invalid, the
+        controller is not in the schema or it has no such zone.
+    """
+    idx = zone_index(index)
+    if idx is None:
+        raise ZoneAssignError("invalid_zone", f"{index!r} is not a zone.")
+    system = schema.get(controller_id)
+    if not isinstance(system, dict):
+        msg = f"{controller_id} is not in the schema."
+        raise ZoneAssignError("unknown_controller", msg)
+    zones = system.get(SZ_ZONES)
+    zone = zones.get(idx) if isinstance(zones, dict) else None
+    if zone is None:
+        msg = f"{controller_id} has no zone {idx}."
+        raise ZoneAssignError("no_such_zone", msg)
+    new = copy.deepcopy(dict(schema))
+    devices = [zone.get(SZ_SENSOR), *(zone.get(SZ_ACTUATORS) or [])]
+    for device_id in devices:
+        if isinstance(device_id, str) and zone_of(new, device_id):
+            new = remove_from_zone(new, device_id)
+    del new[controller_id][SZ_ZONES][idx]
+    return new
+
+
 def zone_of(
     schema: Mapping[str, Any],
     device_id: str,

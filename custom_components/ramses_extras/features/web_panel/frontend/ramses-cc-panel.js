@@ -7,7 +7,8 @@
  *
  * Data:    the Ramses Extras commands `ramses_extras/web_panel/...`
  *          (systems/tree, discovery/devices, health/weak_signal,
- *          zones/assign, zones/remove, zones/order)
+ *          zones/assign, zones/remove, zones/delete,
+ *          zones/order)
  * Actions: the existing ramses_cc services (accept_discovered_device, ...)
  * Settings: the ramses_cc options flow.
  */
@@ -859,6 +860,24 @@ class RamsesCcPanel extends HTMLElement {
     });
   }
 
+  /** Delete a zone after a confirmation; its devices become orphans. */
+  _deleteZone(zoneId) {
+    const [controller, index] = zoneId.split("|");
+    if (
+      !confirm(
+        `Delete zone ${index} of ${controller}? Its devices move to the ` +
+          "orphans (orphans_heat) in the system schema, and RAMSES RF " +
+          "reloads.",
+      )
+    )
+      return;
+    this._sendZoneChange({
+      type: "ramses_extras/web_panel/zones/delete",
+      controller_id: controller,
+      zone_idx: index,
+    });
+  }
+
   /** Move a zone in the display order: before `targetId`, or by `step`. */
   async _moveZone(zoneId, { targetId = null, step = 0 } = {}) {
     const sys = (this._tree?.systems ?? []).find((s) =>
@@ -902,6 +921,12 @@ class RamsesCcPanel extends HTMLElement {
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         this._openAddZone(b.dataset.addZone);
+      }),
+    );
+    root.querySelectorAll("[data-delete-zone]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._deleteZone(b.dataset.deleteZone);
       }),
     );
     root.querySelectorAll("[data-arrange]").forEach((b) =>

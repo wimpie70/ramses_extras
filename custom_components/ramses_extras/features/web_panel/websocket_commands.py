@@ -11,6 +11,8 @@
   device's weak-signal warning (see ``health.py``).
 - ``ramses_extras/web_panel/zones/assign``: put a device in a zone, or
   move it to another, as a given device type (``zone_assign.py``).
+- ``ramses_extras/web_panel/zones/delete``: delete a zone; its devices
+  go to ``orphans_heat``.
 - ``ramses_extras/web_panel/zones/remove``: take a device out of its
   zone.
 - ``ramses_extras/web_panel/zones/add``: add an empty zone to a
@@ -60,6 +62,7 @@ from .zone_assign import (
     ZoneAssignError,
     add_zone,
     assign_to_zone,
+    delete_zone,
     remove_from_zone,
 )
 
@@ -73,6 +76,7 @@ WS_DISCOVERY_DEVICES: Final = "ramses_extras/web_panel/discovery/devices"
 WS_WEAK_SIGNAL: Final = "ramses_extras/web_panel/health/weak_signal"
 WS_ZONE_ASSIGN: Final = "ramses_extras/web_panel/zones/assign"
 WS_ZONE_REMOVE: Final = "ramses_extras/web_panel/zones/remove"
+WS_ZONE_DELETE: Final = "ramses_extras/web_panel/zones/delete"
 WS_ZONE_ORDER: Final = "ramses_extras/web_panel/zones/order"
 WS_ZONE_ADD: Final = "ramses_extras/web_panel/zones/add"
 
@@ -405,6 +409,52 @@ async def ws_zone_add(
         return
     _LOGGER.info(
         "Web panel: zone %s added to %s", msg["zone_idx"], msg["controller_id"]
+    )
+    _save_schema(hass, connection, msg, entry, new_schema)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_DELETE,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_zone_delete(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete a zone; its devices go to ``orphans_heat``.
+
+    Writes the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    try:
+        new_schema = delete_zone(
+            entry.options.get(CONF_SCHEMA) or {},
+            msg["controller_id"],
+            msg["zone_idx"],
+        )
+    except ZoneAssignError as err:
+        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
+        connection.send_error(msg["id"], code, str(err))
+        return
+    _LOGGER.info(
+        "Web panel: zone %s deleted from %s",
+        msg["zone_idx"],
+        msg["controller_id"],
     )
     _save_schema(hass, connection, msg, entry, new_schema)
 

@@ -248,7 +248,8 @@ const deviceRow = (hass, dev, edit = null) => {
 /**
  * @param {object} hass The Home Assistant object.
  * @param {object} zone The zone node.
- * @param {object} [opts] {edit: devices can be moved, arrange: the
+ * @param {object} [opts] {edit: devices can be moved, controller: its
+ *   controller id, arrange: the
  *   zone can be dragged or moved with arrows, first/last: its place}
  */
 const zoneBox = (hass, zone, opts = {}) => {
@@ -271,12 +272,17 @@ const zoneBox = (hass, zone, opts = {}) => {
           title="Later" ${opts.last ? "disabled" : ""}>▶</button>
       </div>`
     : "";
+  // Only in edit mode: remove the zone, its devices become orphans.
+  const del = opts.edit
+    ? `<button class="icon-btn zone-del" data-delete-zone="${esc(opts.controller)}|${esc(zone.index)}"
+        title="Delete this zone">🗑</button>`
+    : "";
   return `<div class="zone ${heating ? "heating" : ""} ${
     unavailable ? "unavailable" : ""
   } ${opts.arrange ? "arranging" : ""}" data-drop-zone="${esc(zone.id)}" ${
     opts.arrange ? `draggable="true" data-drag-zone="${esc(zone.id)}"` : ""
   }>
-      ${arrange}
+      ${arrange}${del}
       <div class="zone-head ${c && !opts.arrange ? "click" : ""}" ${
         opts.arrange ? "" : moreInfo(c)
       }>
@@ -513,6 +519,7 @@ const systemCard = (hass, sys, opts = {}) => {
           .map((z, n) =>
             zoneBox(hass, z, {
               edit,
+              controller: sys.id,
               arrange: arranging,
               first: n === 0,
               last: n === sys.zones.length - 1,
@@ -915,6 +922,10 @@ export const HOME_STYLE = `
   }
   .zone.heating { border-top-color: var(--state-climate-heat-color, #ff8100); }
   .zone.dhw { border-top-color: var(--info-color, #039be5); }
+  .zone-del {
+    float: right;
+    margin: 2px 0 0 4px;
+  }
   .zone-head {
     display: flex; justify-content: space-between; align-items: flex-start;
     gap: 8px;

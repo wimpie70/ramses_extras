@@ -247,6 +247,7 @@ def test_systems_tree_lists_zone_device_types() -> None:
 ws_zone_remove = inspect.unwrap(websocket_commands.ws_zone_remove)
 ws_zone_order = inspect.unwrap(websocket_commands.ws_zone_order)
 ws_zone_add = inspect.unwrap(websocket_commands.ws_zone_add)
+ws_zone_delete = inspect.unwrap(websocket_commands.ws_zone_delete)
 
 
 async def test_zone_remove_writes_schema() -> None:
@@ -360,3 +361,41 @@ def test_systems_tree_lists_zone_classes() -> None:
     # Assert
     classes = [c["class"] for c in conn.results[0][1]["zone_classes"]]
     assert "radiator_valve" in classes
+
+
+async def test_zone_delete_orphans_devices() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 7, "controller_id": "01:145038", "zone_idx": "00"}
+
+    # Act
+    await ws_zone_delete(hass, conn, msg)
+
+    # Assert
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    assert "00" not in schema["01:145038"]["zones"]
+    assert "03:000001" in schema["orphans_heat"]
+
+
+@pytest.mark.parametrize(
+    ("ctl", "idx", "code"),
+    [
+        ("01:999999", "00", ERR_NOT_FOUND),
+        ("01:145038", "05", "no_such_zone"),
+    ],
+)
+async def test_zone_delete_refused(ctl: str, idx: str, code: str) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 8, "controller_id": ctl, "zone_idx": idx}
+
+    # Act
+    await ws_zone_delete(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [code]
+    hass.config_entries.async_update_entry.assert_not_called()
