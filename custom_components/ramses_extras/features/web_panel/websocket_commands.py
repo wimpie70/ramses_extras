@@ -13,6 +13,8 @@
   move it to another, as a given device type (``zone_assign.py``).
 - ``ramses_extras/web_panel/zones/remove``: take a device out of its
   zone.
+- ``ramses_extras/web_panel/zones/add``: add an empty zone to a
+  controller, for a zone that was not detected.
 - ``ramses_extras/web_panel/zones/order``: the display order of the
   zones of a controller (see ``layout.py``); the schema is not changed.
 
@@ -53,8 +55,10 @@ from .health import (
 from .layout import get_layout, sort_zones
 from .system_tree import build_system_tree, scan_zone_hints
 from .zone_assign import (
+    ZONE_CLASSES,
     ZONE_DEVICE_TYPES,
     ZoneAssignError,
+    add_zone,
     assign_to_zone,
     remove_from_zone,
 )
@@ -70,6 +74,7 @@ WS_WEAK_SIGNAL: Final = "ramses_extras/web_panel/health/weak_signal"
 WS_ZONE_ASSIGN: Final = "ramses_extras/web_panel/zones/assign"
 WS_ZONE_REMOVE: Final = "ramses_extras/web_panel/zones/remove"
 WS_ZONE_ORDER: Final = "ramses_extras/web_panel/zones/order"
+WS_ZONE_ADD: Final = "ramses_extras/web_panel/zones/add"
 
 ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
@@ -187,6 +192,9 @@ def ws_systems_tree(
             system["zones"] = sort_zones(
                 system["zones"], layout.zone_order.get(system["id"], [])
             )
+    tree["zone_classes"] = [
+        {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
+    ]
     tree["zone_device_types"] = [
         {"type": dev_type, "role": role, "name": name}
         for dev_type, (role, name) in ZONE_DEVICE_TYPES.items()
@@ -352,6 +360,53 @@ def _save_schema(
         entry, options={**entry.options, CONF_SCHEMA: new_schema}
     )
     connection.send_result(msg["id"], {"schema": new_schema})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_ADD,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+        vol.Optional("zone_class"): vol.In(list(ZONE_CLASSES)),
+    }
+)
+@websocket_api.async_response
+async def ws_zone_add(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add an empty zone to a controller, as the schema editor would.
+
+    For a zone ramses_rf did not detect.  Writes the ramses_cc system
+    schema; ramses_cc then reloads to apply it.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    try:
+        new_schema = add_zone(
+            entry.options.get(CONF_SCHEMA) or {},
+            msg["controller_id"],
+            msg["zone_idx"],
+            msg.get("zone_class"),
+        )
+    except ZoneAssignError as err:
+        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
+        connection.send_error(msg["id"], code, str(err))
+        return
+    _LOGGER.info(
+        "Web panel: zone %s added to %s", msg["zone_idx"], msg["controller_id"]
+    )
+    _save_schema(hass, connection, msg, entry, new_schema)
 
 
 @websocket_api.require_admin

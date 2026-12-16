@@ -23,6 +23,7 @@ const {
   defaultZone,
   defaultZoneType,
   findZoneDevice,
+  freeZoneIndexes,
 } = await import(
   new URL(
     `./ramses-cc-home.js${new URL(import.meta.url).search}`,
@@ -635,6 +636,7 @@ class RamsesCcPanel extends HTMLElement {
     this._busy = new Set();
     // The open add-to-zone dialog, and whether a device is being dragged.
     this._assign = null;
+    this._addZone = null;
     this._dragging = false;
     this._dragId = null;
     // The controller whose zones are being ordered, and a note to show.
@@ -674,7 +676,12 @@ class RamsesCcPanel extends HTMLElement {
       if (this._tab !== "home") return;
       // Don't close a mode/preset select under the user's mouse, drop
       // a device being dragged, or redraw the add-to-zone dialog.
-      if (homeBusy(this.shadowRoot) || this._dragging || this._assign)
+      if (
+        homeBusy(this.shadowRoot) ||
+        this._dragging ||
+        this._assign ||
+        this._addZone
+      )
         this._queueHome();
       else this._render();
     }, 1000);
@@ -760,7 +767,8 @@ class RamsesCcPanel extends HTMLElement {
 
   /** Send a schema change; RAMSES RF reloads, so fetch the tree after. */
   async _sendZoneChange(msg) {
-    const a = this._assign;
+    // The open dialog, if any (add-to-zone or add-zone).
+    const a = this._assign || this._addZone;
     if (a) {
       a.busy = true;
       a.error = null;
@@ -769,6 +777,7 @@ class RamsesCcPanel extends HTMLElement {
     try {
       await this._hass.callWS(msg);
       this._assign = null;
+      this._addZone = null;
       this._error = null;
       this._render();
       for (const wait of [3000, 10000, 30000]) {
@@ -776,9 +785,10 @@ class RamsesCcPanel extends HTMLElement {
       }
     } catch (err) {
       const text = err?.message || String(err);
-      if (this._assign) {
-        this._assign.busy = false;
-        this._assign.error = text;
+      const open = this._assign || this._addZone;
+      if (open) {
+        open.busy = false;
+        open.error = text;
       } else this._treeNote = text;
       this._render();
     }
@@ -795,6 +805,31 @@ class RamsesCcPanel extends HTMLElement {
       controller_id: controller,
       zone_idx: index,
     });
+  }
+
+  _openAddZone(controller) {
+    const sys = this._tree?.systems?.find((s) => s.id === controller);
+    if (!sys) return;
+    this._addZone = {
+      controller,
+      index: freeZoneIndexes(sys)[0] ?? "",
+      class: "",
+      busy: false,
+      error: null,
+    };
+    this._render();
+  }
+
+  _saveAddZone() {
+    const a = this._addZone;
+    if (!a || a.busy || !a.index) return;
+    const msg = {
+      type: "ramses_extras/web_panel/zones/add",
+      controller_id: a.controller,
+      zone_idx: a.index,
+    };
+    if (a.class) msg.zone_class = a.class;
+    this._sendZoneChange(msg);
   }
 
   _removeAssign() {
@@ -861,6 +896,12 @@ class RamsesCcPanel extends HTMLElement {
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         this._openAssign(b.dataset.assign);
+      }),
+    );
+    root.querySelectorAll("[data-add-zone]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openAddZone(b.dataset.addZone);
       }),
     );
     root.querySelectorAll("[data-arrange]").forEach((b) =>
@@ -953,6 +994,22 @@ class RamsesCcPanel extends HTMLElement {
         (_kind, id) => this._dropOnOther(id),
       ),
     );
+    root.getElementById("addzone-index")?.addEventListener("change", (e) => {
+      this._addZone.index = e.target.value;
+    });
+    root.getElementById("addzone-class")?.addEventListener("change", (e) => {
+      this._addZone.class = e.target.value;
+    });
+    root.querySelectorAll("[data-addzone-cancel]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        if (e.target !== el || this._addZone?.busy) return;
+        this._addZone = null;
+        this._render();
+      }),
+    );
+    root
+      .querySelector("[data-addzone-save]")
+      ?.addEventListener("click", () => this._saveAddZone());
     if (!this._assign) return;
     root.getElementById("assign-zone")?.addEventListener("change", (e) => {
       this._assign.zone = e.target.value;
@@ -1218,6 +1275,7 @@ class RamsesCcPanel extends HTMLElement {
                   {
                     editable: Boolean(this._hass?.user?.is_admin),
                     assign: this._assign,
+                    addZone: this._addZone,
                     arrange: this._arrange,
                   },
                 )

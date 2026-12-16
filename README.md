@@ -256,6 +256,10 @@ The panel, **RAMSES RF** in the sidebar, has four tabs:
   - These are saved in the `ramses_cc` system schema, as _Settings → System
     schema_ does (validated, the device's `_class` set, out of every other
     zone and orphan list), and `ramses_cc` reloads to apply them.
+  - **Add a zone**: for a zone the system did not detect, use **Add zone**
+    on the controller. Pick a free zone number (00-0B) and, optionally, a
+    class; leaving the class unset creates an empty zone, which
+    `ramses_cc` accepts. The controller must already be in the schema.
   - **Arrange zones**: order the zones of a controller by dragging them or
     with ◀ ▶. Only the display order changes, for every browser and the
     dashboard card, not the zone numbers or the schema.

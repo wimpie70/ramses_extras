@@ -46,6 +46,15 @@ ZONE_DEVICE_TYPES: Final[dict[str, tuple[str, str]]] = {
 }
 RADIATOR_TYPES: Final = frozenset({"TRV", "TR0"})
 
+# The zone classes ramses_rf accepts, with a name for the panel.
+ZONE_CLASSES: Final[dict[str, str]] = {
+    "radiator_valve": "Radiator valves",
+    "underfloor_heating": "Underfloor heating",
+    "zone_valve": "Zone valve",
+    "mixing_valve": "Mixing valve",
+    "electric_heat": "Electric heat",
+}
+
 
 class ZoneAssignError(ValueError):
     """The device cannot be put in that zone; ``code`` says why."""
@@ -218,6 +227,52 @@ def assign_to_zone(
             f"zone {idx}",
             comments[device_id],
         )
+    return new
+
+
+def add_zone(
+    schema: Mapping[str, Any],
+    controller_id: str,
+    index: str,
+    zone_class: str | None = None,
+) -> dict[str, Any]:
+    """Return a copy of a schema with an empty zone added.
+
+    For a zone ramses_rf did not find by itself.  The zone has no
+    sensor or actuators yet; devices are put in it afterwards.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param controller_id: The controller of the zone.
+    :type controller_id: str
+    :param index: The zone index (``07``).
+    :type index: str
+    :param zone_class: A key of ``ZONE_CLASSES``, or None to leave the
+        class to ramses_rf.
+    :type zone_class: str | None
+    :returns: The new schema; the given one is not changed.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: When the zone cannot be added.
+    """
+    if (idx := zone_index(index)) is None:
+        raise ZoneAssignError("invalid_zone", f"{index} is not a zone index.")
+    if zone_class is not None and zone_class not in ZONE_CLASSES:
+        msg = f"{zone_class} is not a zone class."
+        raise ZoneAssignError("invalid_class", msg)
+    new = copy.deepcopy(dict(schema))
+    system = new.get(controller_id)
+    if not isinstance(system, dict):
+        raise ZoneAssignError(
+            "unknown_controller", f"Unknown controller {controller_id}."
+        )
+    zones = system.get(SZ_ZONES)
+    if not isinstance(zones, dict):
+        zones = system[SZ_ZONES] = {}
+    if idx in zones:
+        raise ZoneAssignError(
+            "zone_exists", f"Zone {idx} already exists on {controller_id}."
+        )
+    zones[idx] = {SZ_ZONE_CLASS: zone_class} if zone_class else {}
     return new
 
 

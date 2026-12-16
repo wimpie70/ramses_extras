@@ -470,6 +470,10 @@ const systemCard = (hass, sys, opts = {}) => {
           arranging ? "Done" : "Arrange zones"
         }</button>`
       : "";
+  const addBtn =
+    edit && freeZoneIndexes(sys).length
+      ? `<button class="assign-btn" data-add-zone="${esc(sys.id)}">Add zone</button>`
+      : "";
   const r = readings(statesOf(hass, sys.entities));
   const c = r.climate;
   const heatingZones = heatingCount(hass, sys);
@@ -491,8 +495,8 @@ const systemCard = (hass, sys, opts = {}) => {
         arranging
           ? `<p class="muted hint">Drag the zones, or use ◀ ▶, to order them as you like.
           Only how they are shown changes, not the zone numbers. ${arrangeBtn}</p>`
-          : arrangeBtn
-            ? `<div class="arrange-row">${arrangeBtn}</div>`
+          : arrangeBtn || addBtn
+            ? `<div class="arrange-row">${addBtn}${arrangeBtn}</div>`
             : ""
       }
       ${
@@ -703,6 +707,66 @@ export const assignDialog = (hass, tree, a) => {
     </div>`;
 };
 
+/** The heating zone numbers (00-0B) a controller has no zone for. */
+export const freeZoneIndexes = (sys) => {
+  const used = new Set((sys?.zones ?? []).map((z) => z.index));
+  return Array.from({ length: 12 }, (_, n) =>
+    n.toString(16).toUpperCase().padStart(2, "0"),
+  ).filter((idx) => !used.has(idx));
+};
+
+/**
+ * The dialog to add an empty zone to a controller, for a zone that was
+ * not detected automatically.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {object} a {controller, index, class, busy, error}
+ */
+export const addZoneDialog = (hass, tree, a) => {
+  const sys = tree.systems.find((s) => s.id === a?.controller);
+  if (!sys) return "";
+  const dis = a.busy ? "disabled" : "";
+  const indexes = freeZoneIndexes(sys)
+    .map(
+      (idx) =>
+        `<option value="${esc(idx)}" ${idx === a.index ? "selected" : ""}>Zone ${esc(idx)}</option>`,
+    )
+    .join("");
+  const classes = (tree.zone_classes ?? [])
+    .map(
+      (c) =>
+        `<option value="${esc(c.class)}" ${c.class === a.class ? "selected" : ""}>${esc(c.name)}</option>`,
+    )
+    .join("");
+  return `<div class="overlay" data-addzone-cancel>
+      <div class="dialog" role="dialog" aria-label="Add zone">
+        <h2>Add a zone to <span class="mono">${esc(sys.id)}</span></h2>
+        <label>Zone number
+          <select id="addzone-index" ${dis}>${indexes}</select>
+        </label>
+        <label>Zone type
+          <select id="addzone-class" ${dis}>
+            <option value="" ${a.class ? "" : "selected"}>Not set (RAMSES RF decides)</option>
+            ${classes}
+          </select>
+        </label>
+        <p class="muted">For a zone that was not detected automatically.
+          The zone starts empty; put its sensor and valves in it
+          afterwards. This changes the system schema, as Settings →
+          System schema does, and RAMSES RF reloads to apply it.</p>
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button data-addzone-cancel ${dis}>Cancel</button>
+          <button class="primary" data-addzone-save ${dis}>${
+            a.busy ? "Saving…" : "Add zone"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
 /**
  * @param {object} hass The Home Assistant object.
  * @param {object} tree The systems tree.
@@ -710,7 +774,8 @@ export const assignDialog = (hass, tree, a) => {
  * @param {string} selected The controller shown, or "all".
  * @param {object} [opts] {editable: let admins put devices in zones,
  *   move them and order the zones; assign: the open add-to-zone
- *   dialog; arrange: the controller whose zones are being ordered}
+ *   dialog; addZone: the open add-zone dialog; arrange: the
+ *   controller whose zones are being ordered}
  */
 export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (error) return `<div class="error">${esc(error)}</div>`;
@@ -754,7 +819,11 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
       </section>`);
   }
   // Outside .home: its container query would hold a fixed overlay.
-  const dialog = opts.assign ? assignDialog(hass, tree, opts.assign) : "";
+  const dialog = opts.assign
+    ? assignDialog(hass, tree, opts.assign)
+    : opts.addZone
+      ? addZoneDialog(hass, tree, opts.addZone)
+      : "";
   return parts.length
     ? `<div class="home">${parts.join("")}</div>${dialog}`
     : `<p class="empty">No heating system found yet. Configure one in
@@ -918,7 +987,9 @@ export const HOME_STYLE = `
   }
   .icon-btn:hover { color: var(--primary-color); border-color: var(--primary-color); }
   .icon-btn:disabled { opacity: 0.35; cursor: default; }
-  .arrange-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+  .arrange-row {
+    display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;
+  }
   .zone.arranging { cursor: grab; }
   .arrange-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;

@@ -65,6 +65,7 @@ WEB_PANEL_WEBSOCKET_COMMANDS: dict[str, str] = {
     "discovery_devices": "ramses_extras/web_panel/discovery/devices",
     "weak_signal": "ramses_extras/web_panel/health/weak_signal",
     "zone_assign": "ramses_extras/web_panel/zones/assign",
+    "zone_add": "ramses_extras/web_panel/zones/add",
     "zone_remove": "ramses_extras/web_panel/zones/remove",
     "zone_order": "ramses_extras/web_panel/zones/order",
 }

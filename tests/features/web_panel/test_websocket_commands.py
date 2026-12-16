@@ -246,6 +246,7 @@ def test_systems_tree_lists_zone_device_types() -> None:
 
 ws_zone_remove = inspect.unwrap(websocket_commands.ws_zone_remove)
 ws_zone_order = inspect.unwrap(websocket_commands.ws_zone_order)
+ws_zone_add = inspect.unwrap(websocket_commands.ws_zone_add)
 
 
 async def test_zone_remove_writes_schema() -> None:
@@ -303,3 +304,59 @@ def test_systems_tree_in_saved_zone_order() -> None:
     # Assert
     (system,) = conn.results[0][1]["systems"]
     assert [z["index"] for z in system["zones"]] == ["01", "00"]
+
+
+async def test_zone_add_writes_empty_zone() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {
+        "id": 5,
+        "controller_id": "01:145038",
+        "zone_idx": "03",
+        "zone_class": "radiator_valve",
+    }
+
+    # Act
+    await ws_zone_add(hass, conn, msg)
+
+    # Assert: the empty zone is saved; the existing one is kept
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    zones = kwargs["options"]["schema"]["01:145038"]["zones"]
+    assert zones["03"] == {"class": "radiator_valve"}
+    assert zones["00"] == {"sensor": "03:000001"}
+
+
+@pytest.mark.parametrize(
+    ("controller", "idx", "code"),
+    [
+        ("01:999999", "03", ERR_NOT_FOUND),
+        ("01:145038", "00", "zone_exists"),
+        ("01:145038", "ZZ", "invalid_zone"),
+    ],
+)
+async def test_zone_add_refused(controller: str, idx: str, code: str) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 6, "controller_id": controller, "zone_idx": idx}
+
+    # Act
+    await ws_zone_add(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [code]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_systems_tree_lists_zone_classes() -> None:
+    # Arrange
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+
+    # Assert
+    classes = [c["class"] for c in conn.results[0][1]["zone_classes"]]
+    assert "radiator_valve" in classes

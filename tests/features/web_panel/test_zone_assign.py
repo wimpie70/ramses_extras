@@ -3,7 +3,9 @@
 import pytest
 
 from custom_components.ramses_extras.features.web_panel.zone_assign import (
+    ZONE_CLASSES,
     ZoneAssignError,
+    add_zone,
     assign_to_zone,
     remove_from_zone,
     zone_index,
@@ -148,3 +150,65 @@ def test_take_out_a_device_in_no_zone_is_refused() -> None:
 def test_zone_of() -> None:
     # Assert
     assert zone_of(_schema(), "04:116909") == ("01:087800", "07")
+
+
+def test_add_empty_zone() -> None:
+    # Arrange
+    schema = _schema()
+
+    # Act
+    new = add_zone(schema, "01:087800", "3")
+
+    # Assert: an empty zone, in upper-case two-digit form; input intact
+    assert new["01:087800"]["zones"]["03"] == {}
+    assert "03" not in schema["01:087800"]["zones"]
+
+
+def test_add_zone_with_class() -> None:
+    # Act
+    new = add_zone(_schema(), "01:087800", "0a", "underfloor_heating")
+
+    # Assert
+    zone = new["01:087800"]["zones"]["0A"]
+    assert zone == {"class": "underfloor_heating"}
+
+
+def test_add_zone_to_a_controller_without_zones() -> None:
+    # Arrange
+    schema = {"01:087800": {"_class": "CTL"}}
+
+    # Act
+    new = add_zone(schema, "01:087800", "00")
+
+    # Assert
+    assert new["01:087800"]["zones"] == {"00": {}}
+
+
+@pytest.mark.parametrize(
+    ("controller", "index", "zone_class", "code"),
+    [
+        ("01:087800", "07", None, "zone_exists"),
+        ("01:087800", "XX", None, "invalid_zone"),
+        ("01:087800", "10", None, "invalid_zone"),
+        ("01:087800", "01", "bogus", "invalid_class"),
+        ("01:999999", "01", None, "unknown_controller"),
+    ],
+)
+def test_add_zone_refused(
+    controller: str, index: str, zone_class: str | None, code: str
+) -> None:
+    # Act / Assert
+    with pytest.raises(ZoneAssignError) as err:
+        add_zone(_schema(), controller, index, zone_class)
+    assert err.value.code == code
+
+
+def test_zone_classes_are_the_ramses_rf_ones() -> None:
+    # Arrange: every class must pass the ramses_rf schema check
+    pytest.importorskip("ramses_rf")
+    from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
+
+    # Act / Assert
+    for zone_class in ZONE_CLASSES:
+        zone = {"class": zone_class}
+        SCH_GLOBAL_SCHEMAS({"01:087800": {"zones": {"00": zone}}})
