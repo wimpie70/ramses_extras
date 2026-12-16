@@ -507,6 +507,65 @@ async def ensure_containers(instances: list[InstanceConfig]) -> None:
     # Wait for all in parallel
     await asyncio.gather(*[_wait_for_ready(inst) for inst in parallel_instances])
 
+    # Fail fast when ramses_extras did not come up on a container: every
+    # profile load there dies with WS ``unknown_command`` and each recipe
+    # burns minutes retrying before failing — a cheap provisioning check
+    # turns a multi-hour red suite into a clear up-front error.
+    await asyncio.gather(
+        *[_verify_extras_provisioned(inst) for inst in parallel_instances]
+    )
+
+
+async def _verify_extras_provisioned(inst: InstanceConfig) -> None:
+    """Verify ramses_extras is fully loaded on an instance or raise.
+
+    :param inst: Instance to verify.
+    :raises RuntimeError: When the extras device simulator never becomes
+        ready — the message includes recent ramses ERROR lines so the
+        cause (import failure, missing requirement, setup crash) is
+        visible without digging through container logs.
+    """
+
+    def _ready() -> bool:
+        token = set_current_instance(inst)
+        try:
+            return is_ramses_extras_ready()
+        finally:
+            _current_instance_reset(token)
+
+    ready = await asyncio.to_thread(
+        wait_for,
+        _ready,
+        timeout=150,
+        interval=3,
+        msg=f"[{inst.name}] ramses_extras provisioned",
+        floor=90.0,
+    )
+    if ready:
+        print(f"  [{inst.name}] ramses_extras provisioned")
+        return
+
+    errors = subprocess.run(
+        [
+            "docker",
+            "exec",
+            inst.name,
+            "sh",
+            "-c",
+            "grep -h 'ERROR' /config/home-assistant.log /config/home-assistant.log.1"
+            " 2>/dev/null | grep -i 'ramses' | tail -5",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout.strip()
+    detail = f"\n  Recent ramses ERROR lines:\n{errors}" if errors else ""
+    raise RuntimeError(
+        f"[{inst.name}] ramses_extras never became ready — provisioning "
+        f"failed; aborting before recipes burn time on WS unknown_command "
+        f"retries.{detail}"
+    )
+
 
 def _manifest_requirements() -> list[str]:
     """Pip requirements declared by the bind-mounted custom components.
