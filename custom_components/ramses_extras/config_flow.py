@@ -275,7 +275,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             "enabled_features", {}
         )
         for feature_id, feature_config in AVAILABLE_FEATURES.items():
-            if feature_id == "ramses_debugger":
+            if feature_id in ("ramses_debugger", "web_panel"):
                 if current_features.get(feature_id):
                     step_id = f"feature_{feature_id}"
                     menu_options.append(step_id)
@@ -928,6 +928,13 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle ramses_debugger feature configuration."""
         self._selected_feature = "ramses_debugger"
+        return await self.async_step_feature_config(user_input)
+
+    async def async_step_feature_web_panel(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle web_panel feature configuration."""
+        self._selected_feature = "web_panel"
         return await self.async_step_feature_config(user_input)
 
     def _merge_imported_yaml_options(

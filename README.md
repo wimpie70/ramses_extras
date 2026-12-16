@@ -58,6 +58,7 @@ note: the following are tested with an Orcon WTW
 - **Temp Control** – temperature-based bypass management (free cooling & heating retention)
 - **FAN Configuration (Sensor Control)** – central sensor mapping for Humidity Control + CO2 Control + Temp Control + HVAC Fan Card
 - **Ramses Debugger** – advanced debugging tools for Ramses RF protocol analysis
+- **RAMSES RF Web Panel** – sidebar panel and dashboard card for heating systems (controllers, zones, devices, device management, health, settings)
 - **Default feature** - Common/reusable websockets, entities, etc to be used by other features
 
 ### **✅ HVAC Fan Card**
@@ -226,6 +227,61 @@ The debugger provides comprehensive tools for troubleshooting Ramses RF communic
 - Advanced log search with context extraction and traceback highlighting
 - Packet-level analysis with parsed payload display
 - Cross-referencing between traffic events and log entries
+
+### **✅ RAMSES RF Web Panel**
+
+**An app-like view of `ramses_cc`, in the sidebar and on any dashboard.**
+
+The panel, **RAMSES RF** in the sidebar, has four tabs:
+
+- **Home**: each controller with its zones and their devices, live from the
+  entity states. Per zone: the heating status as `ramses_cc` reports it,
+  temperature and setpoint, heat demand, override mode and end time, window
+  open. Per device: temperature, demand and a battery icon (green normal, red
+  low, grey not reported); a weak signal shows as an orange type badge.
+  Controller mode and preset can be changed here. With several controllers,
+  a picker selects one. Missing values show as `--`. A click opens the device
+  in Home Assistant. The gateways (HGI) are listed with their connection
+  (USB, MQTT, ...), the active one, and their status.
+
+  For administrators, Home also edits the zones:
+  - **Put a device in a zone**: drag a device from _Other devices_ onto its
+    zone, or use **Add to zone**, which suggests the zone the passive device
+    scan saw it in. You pick the device type (thermostat, radiator valve,
+    relay, ...): a thermostat becomes the zone's sensor, a valve or relay
+    one of its actuators.
+  - **Move or take out**: drag a zone's device onto another zone, or onto
+    _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
+    the ✎ button next to it does the same, also on a phone.
+  - These are saved in the `ramses_cc` system schema, as _Settings → System
+    schema_ does (validated, the device's `_class` set, out of every other
+    zone and orphan list), and `ramses_cc` reloads to apply them.
+  - **Arrange zones**: order the zones of a controller by dragging them or
+    with ◀ ▶. Only the display order changes, for every browser and the
+    dashboard card, not the zone numbers or the schema.
+
+- **Device management**: the devices found by the `ramses_cc` passive device
+  scan, with their Home Assistant names, status, RSSI and last seen; accept,
+  discard, enable, disable and remove them (through the `ramses_cc` services).
+- **Health**: devices with problems. A weak-signal warning can be
+  **suppressed** (no future warnings) or **dismissed** (warn again if the
+  signal degrades again), as in `ramses_cc` _Review device health_.
+- **Settings**: the `ramses_cc` options, sections on the left, sub-steps on top.
+
+**Dashboard**: the Home view is also a card, `custom:ramses-cc-home-card`
+(options `controller`, `show_other_devices`, `title`), and a dashboard,
+_Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
+`custom:ramses-cc`), with a view per controller when there are several.
+
+The layout adapts to phones (portrait and landscape), tablets and large
+monitors, and follows the Home Assistant theme (light, dark).
+
+**Enabling**: _Ramses Extras → Configure → Enable/Disable Features →
+RAMSES RF Web Panel_ (off by default). Its settings, _Feature: RAMSES RF Web
+Panel_, turn the sidebar panel and the dashboard card on or off (both on by
+default); changes apply without a restart. A standard `ramses_cc` is all it
+needs; Device management uses its passive device scan (`ramses_cc` _Advanced
+features_).
 
 ### **🏛️ Framework Foundation**
 

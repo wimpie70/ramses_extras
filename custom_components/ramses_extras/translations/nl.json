@@ -50,12 +50,21 @@
           "feature_sensor_control": "Feature: FAN Configuratie",
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
-          "feature_floorplan_helper": "Functie: Floorplan Helper"
+          "feature_floorplan_helper": "Functie: Floorplan Helper",
+          "feature_web_panel": "Functie: RAMSES RF Web Panel"
         }
       },
       "enable_features": {
         "title": "Functies In/Ausschakelen",
         "description": "{info}"
+      },
+      "feature_web_panel": {
+        "title": "RAMSES RF Web Panel",
+        "description": "{info}",
+        "data": {
+          "web_panel_sidebar": "Toon het zijbalkpaneel",
+          "web_panel_card": "Bied de dashboardkaart en het dashboard aan"
+        }
       },
       "advanced_settings": {
         "title": "Geavanceerde Instellingen",
