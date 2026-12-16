@@ -2292,3 +2292,365 @@ class TestHumidityAutomationManager:
                 "switch.dehumidify_32_123456", old_state, new_state
             )
             inner.assert_awaited_once()
+
+
+class TestHumidityOverrun:
+    """Test cases for the post-boost overrun logic."""
+
+    def setup_method(self):
+        """Set up test fixtures."""
+        self.hass = MagicMock(spec=HomeAssistant)
+        self.hass.data = MagicMock()
+        self.hass.data.get.return_value = {
+            "enabled_features": {"humidity_control": True}
+        }
+        self.hass.config = MagicMock()
+        self.hass.states = MagicMock()
+        self.config_entry = MagicMock()
+        self.config_entry.options = {}
+        self.config_entry.data = {}
+        self.fan_speed_arbiter = MagicMock()
+        self.fan_speed_arbiter.async_set_demand = AsyncMock(return_value=True)
+        self.fan_speed_arbiter.async_clear_demand = AsyncMock(return_value=True)
+        self.fan_speed_arbiter.is_manual_override_active.return_value = False
+        self.fan_speed_arbiter.is_extras_control_enabled.return_value = True
+        self.fan_speed_arbiter.get_active_demands.return_value = []
+
+        with (
+            patch(
+                "custom_components.ramses_extras.features.humidity_control.automation.get_ramses_commands"
+            ),
+            patch(
+                "custom_components.ramses_extras.features.humidity_control.automation.HumidityConfig"
+            ),
+            patch(
+                "custom_components.ramses_extras.features.humidity_control.automation.HumidityServices"
+            ),
+            patch(
+                "custom_components.ramses_extras.features.humidity_control.automation.get_fan_speed_arbiter",
+                return_value=self.fan_speed_arbiter,
+            ),
+        ):
+            self.manager = HumidityAutomationManager(self.hass, self.config_entry)
+            self.manager._automation_active = True
+
+    def _mock_overrun_entities(self, minutes="15", speed="medium"):
+        """Mock the overrun number/select entity states."""
+
+        def _get_state(entity_id):
+            if entity_id.startswith("number.overrun_minutes_"):
+                state = MagicMock()
+                state.state = minutes
+                return state
+            if entity_id.startswith("select.overrun_speed_"):
+                state = MagicMock()
+                state.state = speed
+                return state
+            return None
+
+        self.hass.states.get.side_effect = _get_state
+
+    def _boost_demand(self):
+        demand = MagicMock()
+        demand.feature_id = "humidity_control"
+        demand.requested_speed = "fan_high"
+        demand.reason = "humidity_dehumidify"
+        return demand
+
+    def _overrun_demand(self):
+        demand = MagicMock()
+        demand.feature_id = "humidity_control"
+        demand.requested_speed = "fan_medium"
+        demand.reason = "humidity_overrun"
+        return demand
+
+    def _neutral_decision(self):
+        return {
+            "action": "stop",
+            "reasoning": ["Humidity in acceptable range"],
+            "confidence": 1.0,
+            "humidity_role": "neutral",
+        }
+
+    def _entity_states(self):
+        return {
+            "indoor_rh": 50.0,
+            "indoor_abs": 10.0,
+            "outdoor_abs": 10.0,
+            "min_humidity": 40.0,
+            "max_humidity": 60.0,
+            "offset": 0.0,
+            "dehumidify": True,
+        }
+
+    def test_get_overrun_minutes_reads_number_entity(self):
+        """Overrun minutes should be read from the number entity."""
+        self._mock_overrun_entities(minutes="20")
+        assert self.manager._get_overrun_minutes("32:123456") == 20.0
+
+    def test_get_overrun_minutes_defaults_to_zero(self):
+        """Missing or invalid number entity means overrun disabled."""
+        self.hass.states.get.return_value = None
+        assert self.manager._get_overrun_minutes("32:123456") == 0.0
+
+    def test_get_overrun_speed_reads_select_entity(self):
+        """Overrun speed should be read from the select entity."""
+        self._mock_overrun_entities(speed="low")
+        assert self.manager._get_overrun_speed("32:123456") == "fan_low"
+
+    def test_get_overrun_speed_defaults_to_medium(self):
+        """Missing select entity falls back to medium."""
+        self.hass.states.get.return_value = None
+        assert self.manager._get_overrun_speed("32:123456") == "fan_medium"
+
+    @patch(
+        "custom_components.ramses_extras.features.humidity_control.automation.async_call_later"
+    )
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    async def test_overrun_starts_after_boost(
+        self, mock_update, mock_evaluate, mock_call_later
+    ):
+        """A neutral stop right after a boost starts the overrun."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="15", speed="medium")
+        self.fan_speed_arbiter.get_active_demands.return_value = [self._boost_demand()]
+        mock_evaluate.return_value = self._neutral_decision()
+        mock_call_later.return_value = MagicMock()
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        # Fan demand replaced with the overrun speed
+        self.fan_speed_arbiter.async_set_demand.assert_called_once()
+        kwargs = self.fan_speed_arbiter.async_set_demand.call_args.kwargs
+        assert kwargs["requested_speed"] == "fan_medium"
+        assert kwargs["reason"] == "humidity_overrun"
+        assert kwargs["priority"] == 10
+        # The normal clear path must not run
+        clear_calls = self.fan_speed_arbiter.async_clear_demand.call_count
+        assert clear_calls == 0
+        # Overrun state and timer registered
+        assert device_id in self.manager._overrun_states
+        assert self.manager._overrun_states[device_id]["minutes"] == 15.0
+        mock_call_later.assert_called_once()
+
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    async def test_no_overrun_when_minutes_zero(self, mock_update, mock_evaluate):
+        """Overrun minutes = 0 keeps the classic step-aside behavior."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="0")
+        self.fan_speed_arbiter.get_active_demands.return_value = [self._boost_demand()]
+        mock_evaluate.return_value = self._neutral_decision()
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        self.fan_speed_arbiter.async_set_demand.assert_not_called()
+        self.fan_speed_arbiter.async_clear_demand.assert_called_once()
+        assert device_id not in self.manager._overrun_states
+
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    async def test_no_overrun_without_boost(self, mock_update, mock_evaluate):
+        """No overrun when there was no active boost demand."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="15")
+        self.fan_speed_arbiter.get_active_demands.return_value = []
+        mock_evaluate.return_value = self._neutral_decision()
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        self.fan_speed_arbiter.async_set_demand.assert_not_called()
+        self.fan_speed_arbiter.async_clear_demand.assert_called_once()
+        assert device_id not in self.manager._overrun_states
+
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    async def test_veto_wins_over_overrun(self, mock_update, mock_evaluate):
+        """A veto decision cancels a running overrun and vetoes instead."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="15")
+        timer_handle = MagicMock()
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        self.manager._overrun_timer_handles[device_id] = timer_handle
+        decision = {
+            "action": "stop",
+            "reasoning": ["Outside wetter"],
+            "confidence": 0.6,
+            "humidity_role": "veto",
+        }
+        mock_evaluate.return_value = decision
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        timer_handle.assert_called_once()
+        assert device_id not in self.manager._overrun_states
+        kwargs = self.fan_speed_arbiter.async_set_demand.call_args.kwargs
+        assert kwargs["is_veto"] is True
+
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    @patch.object(HumidityAutomationManager, "_activate_dehumidification")
+    async def test_reactivation_cancels_overrun(
+        self, mock_activate, mock_update, mock_evaluate
+    ):
+        """A new dehumidify decision cancels the overrun timer."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="15")
+        timer_handle = MagicMock()
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        self.manager._overrun_timer_handles[device_id] = timer_handle
+        mock_evaluate.return_value = {
+            "action": "dehumidify",
+            "reasoning": ["Spike"],
+            "confidence": 1.0,
+        }
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        timer_handle.assert_called_once()
+        assert device_id not in self.manager._overrun_states
+        mock_activate.assert_called_once()
+
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    async def test_overrun_in_progress_is_kept(self, mock_update, mock_evaluate):
+        """While the overrun runs, neutral decisions leave the demand alone."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="15")
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        self.manager._overrun_timer_handles[device_id] = MagicMock()
+        mock_evaluate.return_value = self._neutral_decision()
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        self.fan_speed_arbiter.async_set_demand.assert_not_called()
+        self.fan_speed_arbiter.async_clear_demand.assert_not_called()
+        assert device_id in self.manager._overrun_states
+
+    @patch.object(HumidityAutomationManager, "_evaluate_humidity_conditions")
+    @patch.object(HumidityAutomationManager, "_update_automation_status")
+    async def test_overrun_finished_immediately_when_disabled(
+        self, mock_update, mock_evaluate
+    ):
+        """Setting minutes to 0 during an overrun ends it right away."""
+        device_id = "32_123456"
+        self._mock_overrun_entities(minutes="0")
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        timer_handle = MagicMock()
+        self.manager._overrun_timer_handles[device_id] = timer_handle
+        mock_evaluate.return_value = self._neutral_decision()
+
+        await self.manager._process_automation_logic(device_id, self._entity_states())
+
+        timer_handle.assert_called_once()
+        assert device_id not in self.manager._overrun_states
+        self.fan_speed_arbiter.async_clear_demand.assert_called_once()
+
+    async def test_overrun_finished_clears_demand(self):
+        """Timer expiry clears the overrun demand and re-evaluates."""
+        device_id = "32_123456"
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        self.fan_speed_arbiter.get_active_demands.return_value = [
+            self._overrun_demand()
+        ]
+
+        with (
+            patch.object(
+                self.manager,
+                "_get_device_entity_states",
+                new=AsyncMock(side_effect=ValueError("not ready")),
+            ),
+            patch.object(
+                self.manager, "_set_indicator_off", new=AsyncMock()
+            ) as mock_off,
+        ):
+            await self.manager._async_overrun_finished(device_id)
+
+        self.fan_speed_arbiter.async_clear_demand.assert_called_once_with(
+            device_id,
+            feature_id="humidity_control",
+            source_id="humidity_control",
+        )
+        assert device_id not in self.manager._overrun_states
+        mock_off.assert_called_once()
+
+    async def test_overrun_finished_does_not_clear_foreign_demand(self):
+        """Timer expiry must not clear a demand that is no longer the overrun."""
+        device_id = "32_123456"
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        # Boost demand replaced the overrun demand in the meantime
+        self.fan_speed_arbiter.get_active_demands.return_value = [self._boost_demand()]
+
+        with (
+            patch.object(
+                self.manager,
+                "_get_device_entity_states",
+                new=AsyncMock(side_effect=ValueError("not ready")),
+            ),
+            patch.object(self.manager, "_set_indicator_off", new=AsyncMock()),
+        ):
+            await self.manager._async_overrun_finished(device_id)
+
+        self.fan_speed_arbiter.async_clear_demand.assert_not_called()
+
+    async def test_switch_off_cancels_overrun(self):
+        """Turning the balance switch off cancels a running overrun."""
+        device_id = "32_123456"
+        timer_handle = MagicMock()
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        self.manager._overrun_timer_handles[device_id] = timer_handle
+
+        await self.manager._stop_dehumidification_without_switch_change(device_id)
+
+        timer_handle.assert_called_once()
+        assert device_id not in self.manager._overrun_states
+
+    async def test_binary_sensor_stays_on_during_overrun(self):
+        """The dehumidifying-active indicator stays on during the overrun."""
+        device_id = "32_123456"
+        self.manager._overrun_states[device_id] = {
+            "speed": "fan_medium",
+            "minutes": 15.0,
+            "triggers": [],
+        }
+        binary_sensor = MagicMock()
+        sensor_key = f"binary_sensor.dehumidifying_active_{device_id}"
+        self.hass.data.get.return_value = {"entities": {sensor_key: binary_sensor}}
+
+        await self.manager._update_automation_status(
+            device_id, self._neutral_decision()
+        )
+
+        assert binary_sensor.set_state.call_args[0][0] is True
+        attrs = binary_sensor.set_state.call_args[0][1]
+        assert attrs["control_mode"] == "overrun"
+        assert attrs["overrun_active"] is True

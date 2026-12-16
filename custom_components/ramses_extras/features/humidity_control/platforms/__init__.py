@@ -20,6 +20,13 @@ from .number import (
 from .number import (
     async_setup_entry as number_async_setup_entry,
 )
+from .select import (
+    HumidityControlSelect,
+    create_humidity_control_select,
+)
+from .select import (
+    async_setup_entry as select_async_setup_entry,
+)
 from .sensor import (
     async_setup_entry as sensor_async_setup_entry,
 )
@@ -50,4 +57,8 @@ __all__ = [
     "HumidityControlNumber",
     "number_async_setup_entry",
     "create_humidity_number",
+    # Select platform
+    "HumidityControlSelect",
+    "select_async_setup_entry",
+    "create_humidity_control_select",
 ]

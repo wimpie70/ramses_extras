@@ -14,6 +14,9 @@ from custom_components.ramses_extras.features.humidity_control.platforms import 
     number as humidity_number_platform,
 )
 from custom_components.ramses_extras.features.humidity_control.platforms import (
+    select as humidity_select_platform,
+)
+from custom_components.ramses_extras.features.humidity_control.platforms import (
     sensor as humidity_sensor_platform,
 )
 from custom_components.ramses_extras.features.humidity_control.platforms import (
@@ -214,7 +217,7 @@ class TestHumidityPlatforms:
         numbers = await humidity_number_platform.create_humidity_number(
             self.hass, self.device_id, self.config_entry
         )
-        assert len(numbers) == 3
+        assert len(numbers) == 4
         assert any(n._entity_type == "relative_humidity_minimum" for n in numbers)
 
     async def test_humidity_binary_sensor(self):
@@ -610,3 +613,74 @@ class TestHumidityPlatforms:
             )
 
         mock_helper.assert_called_once()
+
+
+class TestHumiditySelectPlatform:
+    """Test cases for the humidity control select platform."""
+
+    def setup_method(self):
+        """Set up test fixtures."""
+        self.hass = MagicMock(spec=HomeAssistant)
+        self.hass.data = {"integrations": {}}
+        self.hass.states = MagicMock()
+        import threading
+
+        self.hass.loop_thread_id = threading.get_ident()
+        self.hass.bus = MagicMock()
+        self.hass.config_entries = MagicMock()
+
+        self.config_entry = MagicMock(spec=ConfigEntry)
+        self.config_entry.options = {}
+        self.config_entry.data = {}
+        self.config_entry.entry_id = "test_entry_id"
+        self.device_id = "32_123456"
+
+    async def test_create_humidity_control_select(self):
+        """Factory creates the overrun speed select."""
+        selects = await humidity_select_platform.create_humidity_control_select(
+            self.hass, self.device_id, self.config_entry
+        )
+        assert len(selects) == 1
+        assert selects[0]._entity_type == "overrun_speed"
+
+    def test_overrun_speed_options_and_default(self):
+        """Overrun speed select offers low/medium, defaulting to medium."""
+        from custom_components.ramses_extras.features.humidity_control.const import (
+            HUMIDITY_SELECT_CONFIGS,
+        )
+
+        config = HUMIDITY_SELECT_CONFIGS["overrun_speed"]
+        entity = humidity_select_platform.HumidityControlSelect(
+            self.hass,
+            self.device_id,
+            "overrun_speed",
+            config,
+            self.config_entry,
+        )
+        assert entity._attr_options == ["low", "medium"]
+        assert entity.current_option == "medium"
+
+    async def test_select_option_persists_to_config(self):
+        """Selecting an option saves it to the config entry options."""
+        from custom_components.ramses_extras.features.humidity_control.const import (
+            HUMIDITY_SELECT_CONFIGS,
+        )
+
+        config = HUMIDITY_SELECT_CONFIGS["overrun_speed"]
+        entity = humidity_select_platform.HumidityControlSelect(
+            self.hass,
+            self.device_id,
+            "overrun_speed",
+            config,
+            self.config_entry,
+        )
+        entity.hass = self.hass
+
+        await entity.async_select_option("low")
+
+        self.hass.config_entries.async_update_entry.assert_called_once()
+        _, kwargs = self.hass.config_entries.async_update_entry.call_args
+        assert (
+            kwargs["options"]["humidity_control"][self.device_id]["overrun_speed"]
+            == "low"
+        )

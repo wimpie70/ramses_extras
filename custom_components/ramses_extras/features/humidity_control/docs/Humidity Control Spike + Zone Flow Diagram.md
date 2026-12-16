@@ -99,6 +99,26 @@ flowchart TD
     WETTER -->|NO| BALLOW3[Set fan LOW<br/>Mode = idle]
 ```
 
+## Post-boost overrun
+
+When a boost (spike or balance) ends because humidity is back in range, the fan
+can keep running at a reduced, configurable speed for a configurable time
+instead of stepping aside immediately — similar to the built-in overrun of
+e.g. Orcon humidity control.
+
+- controlled by `number.overrun_minutes_{device_id}` (0 = disabled, default)
+  and `select.overrun_speed_{device_id}` (`low`/`medium`, default `medium`)
+- implemented as a normal fan-speed-arbiter demand (`reason: humidity_overrun`,
+  same `(feature, source)` slot as the boost demand), so re-activation, vetoes
+  and other features compose without arbiter changes
+- a veto always wins: no overrun starts and a running overrun is cancelled when
+  ventilating would make humidity worse
+- the triggering zone demands stay registered for the duration of the overrun,
+  so future zone valves would remain open for the triggering room
+- `binary_sensor.dehumidifying_active` stays on with `control_mode = overrun`
+- switching Balance off cancels the overrun; setting minutes to 0 mid-overrun
+  ends it immediately
+
 ## Responsibilities by feature
 
 ### `sensor_control`
