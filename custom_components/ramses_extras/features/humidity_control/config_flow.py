@@ -97,13 +97,14 @@ async def async_step_humidity_control_config(
 ) -> ConfigFlowResult:
     """Handle humidity_control configuration.
 
-    Stage machine (state kept on the flow object):
-    - ``devices``: pick which fans the feature is enabled for
-    - ``pick_fan``: choose a fan to configure (only when several are
-      enabled) or finish
-    - ``settings``: per-fan overrun settings — the same values the
+    Menu structure (state kept on the flow object):
+    - ``pick_fan``: list the fans, annotated with their enabled state —
+      skipped when zero or one fan is available.  Everything after this
+      step explicitly applies to the picked fan only.
+    - ``settings``: per-fan configuration — an enable toggle plus the
+      overrun settings.  The overrun values are the same ones the
       ``number.overrun_minutes_*`` / ``select.overrun_speed_*`` entities
-      expose, stored under the same option keys
+      expose, stored under the same option keys.
     """
 
     feature_id = "humidity_control"
@@ -123,19 +124,15 @@ async def async_step_humidity_control_config(
 
     devices = flow._get_all_devices()  # noqa: SLF001
     filtered_devices = helper.get_devices_for_feature_selection(feature_config, devices)
-    current_enabled = helper.get_enabled_devices_for_feature(feature_id)
 
-    device_options = [
-        selector.SelectOptionDict(
-            value=dev_id,
-            label=flow._get_device_label(dev),  # noqa: SLF001
-        )
-        for dev in filtered_devices
-        if (dev_id := flow._extract_device_id(dev))  # noqa: SLF001
-    ]
-
-    option_values = {opt["value"] for opt in device_options}
-    current_enabled = [d for d in current_enabled if d in option_values]
+    fan_ids: list[str] = []
+    fan_labels: dict[str, str] = {}
+    for dev in filtered_devices:
+        dev_id = flow._extract_device_id(dev)  # noqa: SLF001
+        if not dev_id:
+            continue
+        fan_ids.append(dev_id)
+        fan_labels[dev_id] = flow._get_device_label(dev)  # noqa: SLF001
 
     async def _finish() -> ConfigFlowResult:
         flow._selected_feature = feature_id  # noqa: SLF001
@@ -149,90 +146,47 @@ async def async_step_humidity_control_config(
 
     def _enabled_fans() -> list[str]:
         enabled = helper.get_enabled_devices_for_feature(feature_id)
-        return [d for d in enabled if d in option_values]
+        return [d for d in enabled if d in fan_ids]
 
-    stage = getattr(flow, "_humidity_stage", None) or "devices"
+    if not fan_ids:
+        return await _finish()
 
-    # ------------------------------------------------------------------
-    # Stage: device selection
-    # ------------------------------------------------------------------
-    if stage == "devices":
-        if user_input is not None:
-            selected_device_ids = user_input.get("enabled_devices", [])
-            helper.set_enabled_devices_for_feature(feature_id, selected_device_ids)
-            fans = [d for d in selected_device_ids if d in option_values]
-            if not fans:
-                return await _finish()
-            if len(fans) == 1:
-                flow._humidity_fan = fans[0]  # noqa: SLF001
-                flow._humidity_stage = "settings"  # noqa: SLF001
-            else:
-                flow._humidity_stage = "pick_fan"  # noqa: SLF001
-            return await async_step_humidity_control_config(flow, None)
-
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    "enabled_devices", default=current_enabled
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=device_options,
-                        multiple=True,
-                        mode=selector.SelectSelectorMode.LIST,
-                    )
-                ),
-            }
-        )
-        info_text = f"💧 **{feature_name}**\n\n"
-        info_text += (
-            "Select the fans humidity control is enabled for. Per-fan "
-            "settings (overrun) follow in the next step. Spike detection "
-            "sensitivity is configured in Sensor Control — per sensor in "
-            "Internal Fan Sensors and per area in the area editor, which "
-            "also holds per-area overrun overrides."
-        )
-        return cast(
-            "ConfigFlowResult",
-            flow.async_show_form(
-                step_id="feature_config",
-                data_schema=schema,
-                description_placeholders={"info": info_text},
-            ),
-        )
+    stage = getattr(flow, "_humidity_stage", None) or "pick_fan"
 
     # ------------------------------------------------------------------
-    # Stage: pick a fan (multi-fan installs only)
+    # Stage: pick a fan — skipped automatically for single-fan installs
     # ------------------------------------------------------------------
     if stage == "pick_fan":
-        fans = _enabled_fans()
-        if len(fans) <= 1:
-            if fans:
-                flow._humidity_fan = fans[0]  # noqa: SLF001
-                flow._humidity_stage = "settings"  # noqa: SLF001
-                return await async_step_humidity_control_config(flow, None)
-            return await _finish()
+        if len(fan_ids) == 1:
+            flow._humidity_fan = fan_ids[0]  # noqa: SLF001
+            flow._humidity_stage = "settings"  # noqa: SLF001
+            return await async_step_humidity_control_config(flow, None)
 
         if user_input is not None:
             picked = str(user_input.get("fan") or "")
-            if picked == "done" or picked not in fans:
+            if picked == "done" or picked not in fan_ids:
                 return await _finish()
             flow._humidity_fan = picked  # noqa: SLF001
             flow._humidity_stage = "settings"  # noqa: SLF001
             return await async_step_humidity_control_config(flow, None)
 
+        enabled = set(_enabled_fans())
         fan_options = [
             selector.SelectOptionDict(
                 value=device_id,
-                label=flow._get_device_label(device_id),  # noqa: SLF001
+                label=(
+                    f"{fan_labels[device_id]}"
+                    + (" (enabled)" if device_id in enabled else "")
+                ),
             )
-            for device_id in fans
+            for device_id in fan_ids
         ]
         fan_options.append(
             selector.SelectOptionDict(value="done", label="✔ Done — finish")
         )
         schema = vol.Schema(
             {
-                vol.Required("fan", default=fans[0]): selector.SelectSelector(
+                vol.Required("fan", default="done"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=fan_options,
                         mode=selector.SelectSelectorMode.LIST,
@@ -240,7 +194,14 @@ async def async_step_humidity_control_config(
                 ),
             }
         )
-        info_text = f"💧 **{feature_name}**\n\nSelect a fan to configure."
+        info_text = f"💧 **{feature_name}**\n\n"
+        info_text += (
+            "Select a fan to configure its humidity control. Enabled fans "
+            "are marked. Spike detection sensitivity is configured in "
+            "Sensor Control — per sensor in Internal Fan Sensors and per "
+            "area in the area editor, which also holds per-area overrun "
+            "overrides."
+        )
         return cast(
             "ConfigFlowResult",
             flow.async_show_form(
@@ -251,15 +212,24 @@ async def async_step_humidity_control_config(
         )
 
     # ------------------------------------------------------------------
-    # Stage: per-fan settings
+    # Stage: per-fan settings — everything here applies to one fan only
     # ------------------------------------------------------------------
-    fans = _enabled_fans()
-    device_id = getattr(flow, "_humidity_fan", None) or (fans[0] if fans else None)
-    if device_id is None:
-        return await _finish()
-    flow._humidity_fan = device_id  # noqa: SLF001
+    device_id = getattr(flow, "_humidity_fan", None)
+    if device_id not in fan_ids:
+        flow._humidity_stage = "pick_fan"  # noqa: SLF001
+        return await async_step_humidity_control_config(flow, None)
+
+    label = fan_labels.get(device_id, device_id)
 
     if user_input is not None:
+        # Enablement is per fan: rewrite the enabled list accordingly
+        enabled_now = set(helper.get_enabled_devices_for_feature(feature_id))
+        if user_input.get("enabled"):
+            enabled_now.add(device_id)
+        else:
+            enabled_now.discard(device_id)
+        helper.set_enabled_devices_for_feature(feature_id, sorted(enabled_now))
+
         settings: dict[str, Any] = {}
         if user_input.get("overrun_minutes") is not None:
             settings["overrun_minutes"] = float(user_input["overrun_minutes"])
@@ -267,15 +237,17 @@ async def async_step_humidity_control_config(
             settings["overrun_speed"] = str(user_input["overrun_speed"])
         if settings:
             _persist_overrun_settings(flow, device_id, settings)
-        if len(fans) > 1:
+
+        if len(fan_ids) > 1:
             flow._humidity_stage = "pick_fan"  # noqa: SLF001
             return await async_step_humidity_control_config(flow, None)
         return await _finish()
 
     defaults = _get_device_overrun_defaults(flow, device_id)
-    label = flow._get_device_label(device_id)  # noqa: SLF001
+    is_enabled = device_id in _enabled_fans()
     schema = vol.Schema(
         {
+            vol.Required("enabled", default=is_enabled): bool,
             vol.Required(
                 "overrun_minutes", default=defaults["overrun_minutes"]
             ): selector.NumberSelector(
@@ -302,11 +274,11 @@ async def async_step_humidity_control_config(
     )
     info_text = f"💧 **{feature_name}** — `{label}`\n\n"
     info_text += (
-        "Post-boost overrun settings for this fan. These are the same "
-        "values as the `number.overrun_minutes_*` / `select.overrun_speed_*` "
-        "entities — editing either side updates both. overrun_minutes 0 "
-        "disables the fallback overrun. Per-area overrides live in the "
-        "sensor_control area editor."
+        "Humidity control settings for this fan. The overrun values are "
+        "the same as the `number.overrun_minutes_*` / "
+        "`select.overrun_speed_*` entities — editing either side updates "
+        "both. overrun_minutes 0 disables the fallback overrun. Per-area "
+        "overrides live in the sensor_control area editor."
     )
     return cast(
         "ConfigFlowResult",
