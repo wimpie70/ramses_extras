@@ -35,8 +35,16 @@ def mock_flow():
     helper.get_devices_for_feature_selection = MagicMock(
         return_value=[{"id": "32:153289"}]
     )
-    helper.get_enabled_devices_for_feature = MagicMock(return_value=["32:153289"])
-    helper.set_enabled_devices_for_feature = MagicMock()
+    # Stateful enablement: set_enabled_devices_for_feature writes through
+    helper._enabled = ["32:153289"]
+    helper.get_enabled_devices_for_feature = MagicMock(
+        side_effect=lambda fid: list(helper._enabled)
+    )
+
+    def _set_enabled(fid, devices):
+        helper._enabled = list(devices)
+
+    helper.set_enabled_devices_for_feature = MagicMock(side_effect=_set_enabled)
     helper.get_feature_device_matrix_state = MagicMock(return_value={})
     flow._get_config_flow_helper.return_value = helper
 
@@ -111,26 +119,37 @@ class TestPersistOverrunSettings:
 
 
 class TestHumidityControlConfigStep:
-    """End-to-end step behaviour."""
+    """Stage-machine behaviour of the config step."""
 
-    async def test_shows_form_with_device_fields(self, mock_flow):
+    async def test_initial_form_is_device_selection(self, mock_flow):
+        mock_flow._humidity_stage = None
         await async_step_humidity_control_config(mock_flow, None)
 
         mock_flow.async_show_form.assert_called_once()
         schema = mock_flow.async_show_form.call_args.kwargs["data_schema"]
         keys = {str(k) for k in schema.schema}
-        assert "overrun_minutes_32_153289" in keys
-        assert "overrun_speed_32_153289" in keys
-        assert "enabled_devices" in keys
+        assert keys == {"enabled_devices"}
 
-    async def test_submit_persists_per_device(self, mock_flow):
+    async def test_single_fan_goes_straight_to_settings(self, mock_flow):
+        mock_flow._humidity_stage = None
         await async_step_humidity_control_config(
-            mock_flow,
-            {
-                "enabled_devices": ["32:153289"],
-                "overrun_minutes_32_153289": 15,
-                "overrun_speed_32_153289": "low",
-            },
+            mock_flow, {"enabled_devices": ["32:153289"]}
+        )
+
+        # re-rendered as the settings form: plain per-fan field keys
+        schema = mock_flow.async_show_form.call_args.kwargs["data_schema"]
+        keys = {str(k) for k in schema.schema}
+        assert "overrun_minutes" in keys
+        assert "overrun_speed" in keys
+        assert mock_flow._humidity_stage == "settings"
+        assert mock_flow._humidity_fan == "32:153289"
+
+    async def test_settings_submit_persists_and_finishes(self, mock_flow):
+        mock_flow._humidity_stage = "settings"
+        mock_flow._humidity_fan = "32:153289"
+
+        await async_step_humidity_control_config(
+            mock_flow, {"overrun_minutes": 15, "overrun_speed": "low"}
         )
 
         options = mock_flow.hass.config_entries.async_update_entry.call_args.kwargs[
@@ -142,3 +161,60 @@ class TestHumidityControlConfigStep:
         canonical = options["ramses_extras"]["features"]["humidity_control"]
         assert canonical["32_153289"]["overrun_minutes"] == 15.0
         mock_flow._show_matrix_based_confirmation.assert_called_once()
+        # stage state is reset for the next flow session
+        assert mock_flow._humidity_stage is None
+
+    async def test_multi_fan_goes_through_picker(self, mock_flow):
+        helper = mock_flow._get_config_flow_helper()
+        helper.get_devices_for_feature_selection.return_value = [
+            {"id": "32:153289"},
+            {"id": "32:999999"},
+        ]
+        mock_flow._extract_device_id = MagicMock(side_effect=lambda dev: dev.get("id"))
+        mock_flow._humidity_stage = None
+
+        await async_step_humidity_control_config(
+            mock_flow, {"enabled_devices": ["32:153289", "32:999999"]}
+        )
+
+        assert mock_flow._humidity_stage == "pick_fan"
+        # picker form lists both fans plus done
+        schema = mock_flow.async_show_form.call_args.kwargs["data_schema"]
+        assert any(str(k) == "fan" for k in schema.schema)
+
+    async def test_picker_done_finishes_without_settings(self, mock_flow):
+        helper = mock_flow._get_config_flow_helper()
+        helper.get_devices_for_feature_selection.return_value = [
+            {"id": "32:153289"},
+            {"id": "32:999999"},
+        ]
+        helper._enabled = ["32:153289", "32:999999"]
+        mock_flow._extract_device_id = MagicMock(side_effect=lambda dev: dev.get("id"))
+        mock_flow._humidity_stage = "pick_fan"
+
+        await async_step_humidity_control_config(mock_flow, {"fan": "done"})
+
+        mock_flow._show_matrix_based_confirmation.assert_called_once()
+        mock_flow.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_no_fans_finishes_immediately(self, mock_flow):
+        mock_flow._humidity_stage = None
+        await async_step_humidity_control_config(mock_flow, {"enabled_devices": []})
+
+        mock_flow._show_matrix_based_confirmation.assert_called_once()
+
+    async def test_settings_defaults_reflect_stored_values(self, mock_flow):
+        mock_flow._config_entry.options = {
+            "humidity_control": {
+                "32_153289": {"overrun_minutes": 20, "overrun_speed": "low"}
+            }
+        }
+        mock_flow._humidity_stage = "settings"
+        mock_flow._humidity_fan = "32:153289"
+
+        await async_step_humidity_control_config(mock_flow, None)
+
+        schema = mock_flow.async_show_form.call_args.kwargs["data_schema"]
+        defaults = {str(k): k.default() for k in schema.schema}
+        assert defaults["overrun_minutes"] == 20
+        assert defaults["overrun_speed"] == "low"
