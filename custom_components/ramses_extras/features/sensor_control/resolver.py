@@ -285,6 +285,10 @@ class SensorControlResolver:
                 "trigger_on_high_humidity": bool(
                     item.get("trigger_on_high_humidity", False)
                 ),
+                # Per-area post-boost overrun overrides (None = device-level
+                # fallback); consumed by humidity_control.
+                "overrun_minutes": item.get("overrun_minutes"),
+                "overrun_speed": item.get("overrun_speed"),
                 "weight": self._coerce_weight(item.get("weight")),
                 "valid": valid,
             }
