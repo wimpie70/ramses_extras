@@ -2596,6 +2596,44 @@ class TestHumidityOverrun:
         assert device_id not in self.manager._overrun_states
         mock_off.assert_called_once()
 
+    async def test_overrun_finished_with_remaining_refreshes_indicator(self):
+        """When one of several overruns expires, the indicator is refreshed
+        immediately so the stepped-down overrun_speed becomes visible —
+        nothing re-evaluates the automation while spikes are inactive."""
+        device_id = "32_123456"
+        self._seed_overrun(device_id, key="kitchen", speed="fan_medium")
+        # Add a second, longer overrun for the bathroom.
+        self.manager._overrun_states[device_id]["bathroom"] = {
+            "speed": "fan_low",
+            "minutes": 30.0,
+            "minutes_source": "area",
+            "trigger": None,
+        }
+        self.manager._overrun_timer_handles[device_id]["bathroom"] = MagicMock()
+
+        binary_sensor = MagicMock()
+        sensor_key = f"binary_sensor.dehumidifying_active_{device_id}"
+        stored = {
+            "enabled_features": {"humidity_control": True},
+            "entities": {sensor_key: binary_sensor},
+        }
+        self.hass.data.get.return_value = stored
+        self.fan_speed_arbiter.get_active_demands.return_value = [
+            self._overrun_demand()
+        ]
+
+        with patch.object(self.manager, "_process_automation_logic", new=AsyncMock()):
+            await self.manager._async_overrun_finished(device_id, "kitchen")
+
+        # Kitchen is gone, bathroom still runs — no re-evaluation happens.
+        assert list(self.manager._overrun_states[device_id]) == ["bathroom"]
+        binary_sensor.set_state.assert_called_once()
+        is_on, attrs = binary_sensor.set_state.call_args[0]
+        assert is_on is True
+        assert attrs["control_mode"] == "overrun"
+        assert attrs["overrun_speed"] == "fan_low"
+        assert attrs["overrun_areas"] == ["bathroom"]
+
     async def test_overrun_finished_does_not_clear_foreign_demand(self):
         """Timer expiry must not clear a demand that is no longer the overrun."""
         device_id = "32_123456"
@@ -2641,6 +2679,37 @@ class TestHumidityOverrun:
         attrs = binary_sensor.set_state.call_args[0][1]
         assert attrs["control_mode"] == "overrun"
         assert attrs["overrun_active"] is True
+
+    async def test_overrun_speed_attr_is_highest_concurrent_speed(self):
+        """With several overruns, overrun_speed is the effective (highest)
+        speed — what the arbiter actually runs the fan at."""
+        device_id = "32_123456"
+        self.manager._overrun_states[device_id] = {
+            "bathroom": {
+                "speed": "fan_low",
+                "minutes": 30.0,
+                "minutes_source": "area",
+                "trigger": None,
+            },
+            "kitchen": {
+                "speed": "fan_medium",
+                "minutes": 15.0,
+                "minutes_source": "area",
+                "trigger": None,
+            },
+        }
+        binary_sensor = MagicMock()
+        sensor_key = f"binary_sensor.dehumidifying_active_{device_id}"
+        self.hass.data.get.return_value = {"entities": {sensor_key: binary_sensor}}
+
+        await self.manager._update_automation_status(
+            device_id, self._neutral_decision()
+        )
+
+        attrs = binary_sensor.set_state.call_args[0][1]
+        assert attrs["overrun_speed"] == "fan_medium"
+        assert attrs["overrun_speeds"] == ["fan_low", "fan_medium"]
+        assert attrs["overrun_areas"] == ["bathroom", "kitchen"]
 
     def _area_trigger(self, area_id, **cfg):
         """Build a boost trigger dict for an area, optionally with config."""

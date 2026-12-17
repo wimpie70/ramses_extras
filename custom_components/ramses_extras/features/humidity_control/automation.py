@@ -1673,14 +1673,11 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
 
         started: list[str] = []
         try:
-            # The v1 overrun overwrote the boost demand's own slot; the
-            # per-area slots do not, so the boost demand must be cleared
-            # explicitly or the fan would stay at boost speed forever.
-            await self.fan_speed_arbiter.async_clear_demand(
-                device_id,
-                feature_id=self.feature_id,
-                source_id="humidity_control",
-            )
+            # Post the overrun demands before clearing the boost slot:
+            # while the boost demand is still active it wins the resolution,
+            # so no intermediate-speed commands reach the fan.  Clearing the
+            # boost slot afterwards resolves straight to the winning overrun
+            # speed in a single step.
             for entry in plan:
                 success = await self.fan_speed_arbiter.async_set_demand(
                     device_id,
@@ -1728,6 +1725,15 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
             if not started:
                 await self._clear_demand_and_binary_off(device_id, decision)
                 return
+
+            # The v1 overrun overwrote the boost demand's own slot; the
+            # per-area slots do not, so the boost demand must be cleared
+            # explicitly or the fan would stay at boost speed forever.
+            await self.fan_speed_arbiter.async_clear_demand(
+                device_id,
+                feature_id=self.feature_id,
+                source_id="humidity_control",
+            )
 
             self._dehumidify_active = False
             _LOGGER.info(
@@ -1781,13 +1787,24 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
 
         remaining = self._overrun_states.get(device_id) or {}
         if remaining:
-            # Other overruns still run — keep their zone demands alive.
+            # Other overruns still run — keep their zone demands alive and
+            # refresh the indicator: nothing re-evaluates the automation
+            # while spikes are inactive, so the stepped-down overrun_speed
+            # attribute would otherwise go stale until the final expiry.
             remaining_triggers = [
                 entry["trigger"] for entry in remaining.values() if entry.get("trigger")
             ]
             self._sync_zone_demands(
                 device_id,
                 {"active_triggers": remaining_triggers} if remaining_triggers else None,
+            )
+            await self._update_automation_status(
+                device_id,
+                {
+                    "action": "stop",
+                    "reasoning": [f"Overrun {key} finished"],
+                    "confidence": 1.0,
+                },
             )
         else:
             self._sync_zone_demands(device_id, None)
@@ -2030,10 +2047,18 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
             )
 
             if binary_sensor_entity:
-                binary_sensor_entity.set_state(
+                attrs = self._build_indicator_attributes(device_id, decision)
+                _LOGGER.debug(
+                    "Updating indicator %s: is_on=%s overrun_speed=%s "
+                    "control_mode=%s (entity obj %x, entity_id=%s)",
+                    entity_id,
                     is_active,
-                    self._build_indicator_attributes(device_id, decision),
+                    attrs.get("overrun_speed"),
+                    attrs.get("control_mode"),
+                    id(binary_sensor_entity),
+                    getattr(binary_sensor_entity, "entity_id", "?"),
                 )
+                binary_sensor_entity.set_state(is_active, attrs)
             else:
                 _LOGGER.warning(
                     "Binary sensor entity %s not found in stored entities",
@@ -2148,9 +2173,15 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
         if overrun_state:
             attrs["control_mode"] = "overrun"
             attrs["overrun_active"] = True
-            attrs["overrun_speed"] = ",".join(
-                sorted({entry.get("speed", "") for entry in overrun_state.values()})
+            # overrun_speed is the effective speed — the highest concurrent
+            # one, which is what the arbiter actually runs the fan at;
+            # overrun_speeds lists every active overrun for detail.
+            speed_order = {"fan_low": 0, "fan_medium": 1, "fan_high": 2}
+            speeds = [str(entry.get("speed", "")) for entry in overrun_state.values()]
+            attrs["overrun_speed"] = max(
+                speeds, key=lambda s: speed_order.get(s, 0), default=""
             )
+            attrs["overrun_speeds"] = sorted(set(speeds))
             attrs["overrun_areas"] = sorted(overrun_state)
 
         return attrs
