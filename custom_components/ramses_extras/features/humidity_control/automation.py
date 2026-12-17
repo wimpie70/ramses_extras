@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from homeassistant.core import Event, HomeAssistant, State
 from homeassistant.helpers import entity_registry
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
 from custom_components.ramses_extras.const import DOMAIN
 from custom_components.ramses_extras.framework.base_classes.base_automation import (
@@ -105,6 +105,21 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
 
         self._balance_switch_retry_handles: dict[str, asyncio.Handle] = {}
         self._balance_switch_retry_attempts: dict[str, int] = {}
+
+        # Overrun tracking: after a boost ends, keep the fan running at a
+        # configurable (lower) speed for a configurable time.  Each boost
+        # trigger (area sensor or indoor) gets its own overrun demand and
+        # end timer so concurrent overruns can run at different speeds and
+        # durations per area — the fan speed arbiter resolves them exactly
+        # like cross-feature demands.  ``minutes_source`` records whether
+        # the duration came from the device-level entity or the area config
+        # so the entity kill-switch only cancels default-governed overruns.
+        # device_id -> {overrun_key: {"speed", "minutes", "minutes_source",
+        # "trigger"}}
+        self._overrun_states: dict[str, dict[str, dict[str, Any]]] = {}
+        # device_id -> {overrun_key: cancel_callback}
+        self._overrun_timer_handles: dict[str, dict[str, Callable[[], None]]] = {}
+        self._last_boost_triggers: dict[str, list[dict[str, Any]]] = {}
 
         # Re-entrancy guard: prevent concurrent _process_automation_logic runs
         # for the same device (state changes from our own commands would
@@ -631,6 +646,8 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
         _LOGGER.info("Stopping humidity control automation")
 
         self._automation_active = False
+        for device_id in list(self._overrun_states):
+            await self._cancel_overrun(device_id)
         for device_id in list(self._active_area_spikes):
             self._clear_active_area_spike(device_id)
 
@@ -793,18 +810,71 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
                 offset,
             )
 
-            self._sync_zone_demands(device_id, decision)
+            # Remember the triggers of the latest boost so the overrun can
+            # keep the associated zone demands alive while it runs.
+            decision_triggers = decision.get("active_triggers")
+            if decision_triggers:
+                self._last_boost_triggers[device_id] = list(decision_triggers)
+
+            device_overruns = self._overrun_states.get(device_id) or {}
+            start_overrun = (
+                decision["action"] == "stop"
+                and decision.get("humidity_role", "neutral") != "veto"
+                and not device_overruns
+                and bool(self._build_overrun_plan(device_id))
+                and self._has_active_boost_demand(device_id)
+            )
+
+            # While an overrun is active (or about to start), retain the
+            # zone demands of the still-running overrun triggers so zone
+            # valves would stay open for the areas that triggered the boost.
+            overrun_triggers: list[dict[str, Any]] | None = None
+            if device_overruns:
+                overrun_triggers = [
+                    entry["trigger"]
+                    for entry in device_overruns.values()
+                    if entry.get("trigger")
+                ] or None
+            elif start_overrun:
+                overrun_triggers = self._last_boost_triggers.get(device_id)
+            if overrun_triggers:
+                zone_decision = {**decision, "active_triggers": overrun_triggers}
+            else:
+                zone_decision = decision
+            self._sync_zone_demands(device_id, zone_decision)
 
             # Apply decision
             if decision["action"] == "dehumidify":
                 # Activate dehumidification: set fan HIGH, binary sensor ON
+                await self._cancel_overrun(device_id)
                 await self._activate_dehumidification(device_id, decision)
             elif decision["action"] == "stop":
                 role = decision.get("humidity_role", "neutral")
                 if role == "veto":
                     # Ventilating would make humidity worse — veto other
-                    # features' ventilation demands.
+                    # features' ventilation demands.  A veto always wins
+                    # over a running or pending overrun.
+                    await self._cancel_overrun(device_id)
                     await self._set_fan_veto_and_binary_off(device_id, decision)
+                elif device_overruns:
+                    # Overrun in progress — the demands are already applied;
+                    # the end timers clear them.  Setting the device-level
+                    # minutes entity to 0 is a kill-switch for the overruns
+                    # that use it as their source — area-configured overruns
+                    # are unaffected because they do not track the entity.
+                    if self._get_overrun_minutes(device_id) <= 0:
+                        default_keys = [
+                            key
+                            for key, entry in device_overruns.items()
+                            if entry.get("minutes_source") == "default"
+                        ]
+                        for key in default_keys:
+                            await self._cancel_overrun(device_id, key)
+                        device_overruns = self._overrun_states.get(device_id) or {}
+                        if not device_overruns:
+                            await self._clear_demand_and_binary_off(device_id, decision)
+                elif start_overrun:
+                    await self._start_overrun(device_id, decision)
                 else:
                     # Neutral: humidity is fine, step aside and let other
                     # features (temp_control, co2_control) decide fan speed.
@@ -938,6 +1008,7 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
             "Balance switch OFF for %s - clearing humidity control fan demand",
             device_id,
         )
+        await self._cancel_overrun(device_id)
         success = await self.fan_speed_arbiter.async_clear_demand(
             device_id,
             feature_id=self.feature_id,
@@ -1439,6 +1510,324 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
         except Exception as e:
             _LOGGER.error("Failed to activate dehumidification: %s", e)
 
+    def _get_overrun_minutes(self, device_id: str) -> float:
+        """Return the configured overrun duration in minutes (0 = disabled)."""
+        device_key = device_id.replace(":", "_")
+        entity_id = f"number.overrun_minutes_{device_key}"
+        state = self.hass.states.get(entity_id)
+        if state and state.state not in ("unavailable", "unknown"):
+            try:
+                return max(0.0, float(state.state))
+            except ValueError, TypeError:
+                pass
+        return 0.0
+
+    def _get_overrun_speed(self, device_id: str) -> str:
+        """Return the configured overrun fan speed command name."""
+        device_key = device_id.replace(":", "_")
+        entity_id = f"select.overrun_speed_{device_key}"
+        state = self.hass.states.get(entity_id)
+        if state and state.state in ("low", "medium"):
+            return f"fan_{state.state}"
+        return "fan_medium"
+
+    def _has_active_boost_demand(self, device_id: str) -> bool:
+        """Return True if humidity control currently boosts this device."""
+        demands = self.fan_speed_arbiter.get_active_demands(device_id)
+        return any(
+            demand.feature_id == self.feature_id
+            and demand.requested_speed == "fan_high"
+            for demand in demands
+        )
+
+    async def _cancel_overrun(self, device_id: str, key: str | None = None) -> None:
+        """Cancel running or pending overruns for a device.
+
+        :param device_id: Device identifier
+        :param key: When given, cancel only that overrun; otherwise all.
+        """
+        device_handles = self._overrun_timer_handles.get(device_id) or {}
+        device_states = self._overrun_states.get(device_id) or {}
+        keys = [key] if key is not None else list(device_states)
+        for overrun_key in keys:
+            handle = device_handles.pop(overrun_key, None)
+            if handle is not None:
+                handle()
+            entry = device_states.pop(overrun_key, None)
+            if entry is None:
+                continue
+            # Clear the overrun's own demand slot — unlike the v1 shared
+            # slot, per-area demands are not implicitly overwritten by a
+            # subsequent boost/veto, so cancellation must be explicit.
+            await self.fan_speed_arbiter.async_clear_demand(
+                device_id,
+                feature_id=self.feature_id,
+                source_id=f"humidity_overrun:{overrun_key}",
+            )
+        if not device_states:
+            self._overrun_states.pop(device_id, None)
+            self._overrun_timer_handles.pop(device_id, None)
+
+    def _resolve_overrun_params(
+        self, device_id: str, trigger: dict[str, Any] | None
+    ) -> tuple[float, str, str]:
+        """Resolve the overrun minutes/speed for one boost trigger.
+
+        Area sensor config may carry ``overrun_minutes``/``overrun_speed``
+        overrides; otherwise the device-level entities apply.
+
+        :param device_id: Device identifier
+        :param trigger: Boost trigger dict (or None for the fallback)
+        :return: (minutes, fan speed command, minutes source) where the
+            source is ``"area"`` for a config override or ``"default"``.
+        """
+        minutes_cfg = trigger.get("overrun_minutes") if trigger else None
+        if minutes_cfg is not None:
+            try:
+                minutes = max(0.0, float(minutes_cfg))
+                minutes_source = "area"
+            except ValueError, TypeError:
+                minutes = self._get_overrun_minutes(device_id)
+                minutes_source = "default"
+        else:
+            minutes = self._get_overrun_minutes(device_id)
+            minutes_source = "default"
+
+        speed_cfg = str(trigger.get("overrun_speed") or "") if trigger else ""
+        if speed_cfg in ("low", "medium"):
+            speed = f"fan_{speed_cfg}"
+        else:
+            speed = self._get_overrun_speed(device_id)
+        return minutes, speed, minutes_source
+
+    def _build_overrun_plan(self, device_id: str) -> list[dict[str, Any]]:
+        """Build the per-trigger overrun plan for a device.
+
+        Every trigger of the ending boost gets its own overrun demand and
+        timer, so concurrent overruns can run at different speeds and
+        durations per area.  Without retained triggers (e.g. the boost
+        started before a restart) a single default-keyed entry preserves
+        the device-level behaviour.
+
+        :param device_id: Device identifier
+        :return: Plan entries with key/minutes/speed/minutes_source/trigger,
+            excluding entries that resolve to zero minutes.
+        """
+        triggers = list(self._last_boost_triggers.get(device_id) or [])
+        if not triggers:
+            minutes, speed, minutes_source = self._resolve_overrun_params(
+                device_id, None
+            )
+            if minutes <= 0:
+                return []
+            return [
+                {
+                    "key": "indoor",
+                    "minutes": minutes,
+                    "speed": speed,
+                    "minutes_source": minutes_source,
+                    "trigger": None,
+                }
+            ]
+
+        plan: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for trigger in triggers:
+            key = str(trigger.get("area_id") or "indoor")
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            minutes, speed, minutes_source = self._resolve_overrun_params(
+                device_id, trigger
+            )
+            if minutes <= 0:
+                continue
+            plan.append(
+                {
+                    "key": key,
+                    "minutes": minutes,
+                    "speed": speed,
+                    "minutes_source": minutes_source,
+                    "trigger": trigger,
+                }
+            )
+        return plan
+
+    async def _start_overrun(self, device_id: str, decision: dict[str, Any]) -> None:
+        """Start the post-boost overrun for a device.
+
+        The fan keeps running at the configured (lower) speed for the
+        configured number of minutes after a boost ends, similar to the
+        built-in overrun of e.g. Orcon humidity control.  Each trigger of
+        the boost gets its own demand slot (``humidity_overrun:<key>``) and
+        end timer; the arbiter resolves concurrent overruns by highest
+        speed exactly like cross-feature demands.
+
+        :param device_id: Device identifier
+        :param decision: Decision information
+        """
+        plan = self._build_overrun_plan(device_id)
+        if not plan:
+            await self._clear_demand_and_binary_off(device_id, decision)
+            return
+
+        started: list[str] = []
+        try:
+            # Post the overrun demands before clearing the boost slot:
+            # while the boost demand is still active it wins the resolution,
+            # so no intermediate-speed commands reach the fan.  Clearing the
+            # boost slot afterwards resolves straight to the winning overrun
+            # speed in a single step.
+            for entry in plan:
+                success = await self.fan_speed_arbiter.async_set_demand(
+                    device_id,
+                    feature_id=self.feature_id,
+                    requested_speed=entry["speed"],
+                    source_id=f"humidity_overrun:{entry['key']}",
+                    priority=10,
+                    reason="humidity_overrun",
+                    metadata=decision,
+                )
+                if not success:
+                    _LOGGER.warning(
+                        "Failed to start humidity overrun %s for device %s",
+                        entry["key"],
+                        device_id,
+                    )
+                    continue
+
+                device_states = self._overrun_states.setdefault(device_id, {})
+                device_states[entry["key"]] = {
+                    "speed": entry["speed"],
+                    "minutes": entry["minutes"],
+                    "minutes_source": entry["minutes_source"],
+                    "trigger": entry["trigger"],
+                }
+
+                def _on_timer(_: datetime, key: str = entry["key"]) -> None:
+                    def _create_task() -> None:
+                        self.hass.async_create_task(
+                            self._async_overrun_finished(device_id, key)
+                        )
+
+                    self.hass.loop.call_soon_threadsafe(_create_task)
+
+                device_handles = self._overrun_timer_handles.setdefault(device_id, {})
+                device_handles[entry["key"]] = async_call_later(
+                    self.hass,
+                    timedelta(minutes=entry["minutes"]),
+                    _on_timer,
+                )
+                started.append(
+                    f"{entry['key']}={entry['speed']}/{entry['minutes']:.0f}m"
+                )
+
+            if not started:
+                await self._clear_demand_and_binary_off(device_id, decision)
+                return
+
+            # The v1 overrun overwrote the boost demand's own slot; the
+            # per-area slots do not, so the boost demand must be cleared
+            # explicitly or the fan would stay at boost speed forever.
+            await self.fan_speed_arbiter.async_clear_demand(
+                device_id,
+                feature_id=self.feature_id,
+                source_id="humidity_control",
+            )
+
+            self._dehumidify_active = False
+            _LOGGER.info(
+                "Humidity overrun started for %s: %s",
+                device_id,
+                ", ".join(started),
+            )
+
+        except Exception as e:
+            _LOGGER.error("Failed to start humidity overrun: %s", e)
+
+    async def _async_overrun_finished(self, device_id: str, key: str) -> None:
+        """Finish one overrun: clear its fan demand and re-evaluate.
+
+        Other areas' overruns may still be running — only when the last
+        one ends are the retained triggers dropped and conditions
+        re-evaluated.
+
+        :param device_id: Device identifier
+        :param key: Overrun key (area id or ``"indoor"``)
+        """
+        device_states = self._overrun_states.get(device_id) or {}
+        device_handles = self._overrun_timer_handles.get(device_id) or {}
+        state = device_states.pop(key, None)
+        device_handles.pop(key, None)
+        if not device_states:
+            self._overrun_states.pop(device_id, None)
+            self._overrun_timer_handles.pop(device_id, None)
+        if state is None:
+            return
+
+        # Only clear the demand if it is still our overrun demand — a
+        # newer boost or veto may have replaced it in the meantime.
+        demands = self.fan_speed_arbiter.get_active_demands(device_id)
+        overrun_active = any(
+            demand.feature_id == self.feature_id and demand.reason == "humidity_overrun"
+            for demand in demands
+        )
+        if overrun_active:
+            success = await self.fan_speed_arbiter.async_clear_demand(
+                device_id,
+                feature_id=self.feature_id,
+                source_id=f"humidity_overrun:{key}",
+            )
+            if not success:
+                _LOGGER.warning(
+                    "Failed to clear humidity overrun demand %s for device %s",
+                    key,
+                    device_id,
+                )
+
+        remaining = self._overrun_states.get(device_id) or {}
+        if remaining:
+            # Other overruns still run — keep their zone demands alive and
+            # refresh the indicator: nothing re-evaluates the automation
+            # while spikes are inactive, so the stepped-down overrun_speed
+            # attribute would otherwise go stale until the final expiry.
+            remaining_triggers = [
+                entry["trigger"] for entry in remaining.values() if entry.get("trigger")
+            ]
+            self._sync_zone_demands(
+                device_id,
+                {"active_triggers": remaining_triggers} if remaining_triggers else None,
+            )
+            await self._update_automation_status(
+                device_id,
+                {
+                    "action": "stop",
+                    "reasoning": [f"Overrun {key} finished"],
+                    "confidence": 1.0,
+                },
+            )
+        else:
+            self._sync_zone_demands(device_id, None)
+            self._last_boost_triggers.pop(device_id, None)
+        _LOGGER.info("Humidity overrun %s finished for %s", key, device_id)
+
+        # Re-evaluate immediately once the last overrun ends: humidity may
+        # have risen again in the meantime, in which case the normal
+        # decision logic takes over.  While other overruns still run, the
+        # demand change alone is enough.
+        if self._overrun_states.get(device_id):
+            return
+        if not self._automation_active or not self._is_feature_enabled():
+            await self._set_indicator_off(device_id)
+            return
+        try:
+            entity_states = await self._get_device_entity_states(device_id)
+        except ValueError as err:
+            _LOGGER.debug("Skipping post-overrun evaluation for %s: %s", device_id, err)
+            await self._set_indicator_off(device_id)
+            return
+        await self._process_automation_logic(device_id, entity_states)
+
     async def _deactivate_dehumidification(
         self, device_id: str, decision: dict[str, Any]
     ) -> None:
@@ -1607,6 +1996,8 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
             "Stopping dehumidification for %s (switch OFF) - clearing fan demand",
             device_id,
         )
+        # An explicit switch-off ends the whole program — no overrun.
+        await self._cancel_overrun(device_id)
 
         try:
             _LOGGER.debug("Clearing humidity control fan demand for %s", device_id)
@@ -1643,7 +2034,9 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
         """
         # Update binary sensor directly via stored entity reference
         try:
-            is_active = decision["action"] == "dehumidify"
+            is_active = decision["action"] == "dehumidify" or (
+                device_id in self._overrun_states
+            )
             entity_id = f"binary_sensor.dehumidifying_active_{device_id}"
 
             # Get entity from stored references
@@ -1654,10 +2047,18 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
             )
 
             if binary_sensor_entity:
-                binary_sensor_entity.set_state(
+                attrs = self._build_indicator_attributes(device_id, decision)
+                _LOGGER.debug(
+                    "Updating indicator %s: is_on=%s overrun_speed=%s "
+                    "control_mode=%s (entity obj %x, entity_id=%s)",
+                    entity_id,
                     is_active,
-                    self._build_indicator_attributes(device_id, decision),
+                    attrs.get("overrun_speed"),
+                    attrs.get("control_mode"),
+                    id(binary_sensor_entity),
+                    getattr(binary_sensor_entity, "entity_id", "?"),
                 )
+                binary_sensor_entity.set_state(is_active, attrs)
             else:
                 _LOGGER.warning(
                     "Binary sensor entity %s not found in stored entities",
@@ -1767,6 +2168,21 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
                     attrs["active_trigger_source_ids"] = [str(indoor_area_id)]
                 # Override control_mode for indoor spike
                 attrs["control_mode"] = "spike_boost"
+
+        overrun_state = self._overrun_states.get(device_id)
+        if overrun_state:
+            attrs["control_mode"] = "overrun"
+            attrs["overrun_active"] = True
+            # overrun_speed is the effective speed — the highest concurrent
+            # one, which is what the arbiter actually runs the fan at;
+            # overrun_speeds lists every active overrun for detail.
+            speed_order = {"fan_low": 0, "fan_medium": 1, "fan_high": 2}
+            speeds = [str(entry.get("speed", "")) for entry in overrun_state.values()]
+            attrs["overrun_speed"] = max(
+                speeds, key=lambda s: speed_order.get(s, 0), default=""
+            )
+            attrs["overrun_speeds"] = sorted(set(speeds))
+            attrs["overrun_areas"] = sorted(overrun_state)
 
         return attrs
 
@@ -1949,6 +2365,9 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
                     "temperature_entity": item.get("temperature_entity"),
                     "humidity_entity": item.get("humidity_entity"),
                     "zone_id": item.get("zone_id"),
+                    # Per-area overrun overrides (absent = device-level fallback)
+                    "overrun_minutes": item.get("overrun_minutes"),
+                    "overrun_speed": item.get("overrun_speed"),
                     "triggered_at": time.time(),
                 }
             )
@@ -2035,6 +2454,9 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
                     "temperature_entity": item.get("temperature_entity"),
                     "humidity_entity": item.get("humidity_entity"),
                     "zone_id": item.get("zone_id"),
+                    # Per-area overrun overrides (absent = device-level fallback)
+                    "overrun_minutes": item.get("overrun_minutes"),
+                    "overrun_speed": item.get("overrun_speed"),
                     "triggered_at": time.time(),
                 }
             )

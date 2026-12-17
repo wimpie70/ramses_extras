@@ -983,6 +983,14 @@ async def async_step_sensor_control_config(
                     user_input.get("comfort_temperature_entity") or ""
                 ).strip(),
             }
+            # -1 means "inherit the device-level overrun entities" — not stored
+            overrun_minutes = user_input.get("overrun_minutes")
+            if overrun_minutes is not None and int(overrun_minutes) >= 0:
+                updated_area_sensor["overrun_minutes"] = int(overrun_minutes)
+            overrun_speed = str(user_input.get("overrun_speed") or "inherit")
+            if overrun_speed in ("low", "medium"):
+                updated_area_sensor["overrun_speed"] = overrun_speed
+
             zone_id = str(user_input.get("zone_id") or "").strip()
             if zone_id:
                 updated_area_sensor["zone_id"] = zone_id
@@ -1217,6 +1225,27 @@ async def async_step_sensor_control_config(
                         else 0
                     ),
                 ): vol.All(vol.Coerce(int), vol.Range(min=0, max=2500)),
+                vol.Required(
+                    "overrun_minutes",
+                    default=int(
+                        selected_area_sensor.get("overrun_minutes", -1)
+                        if selected_area_sensor
+                        else -1
+                    ),
+                ): vol.All(vol.Coerce(int), vol.Range(min=-1, max=120)),
+                vol.Required(
+                    "overrun_speed",
+                    default=str(
+                        selected_area_sensor.get("overrun_speed", "inherit")
+                        if selected_area_sensor
+                        else "inherit"
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["inherit", "low", "medium"],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
             }
         )
 

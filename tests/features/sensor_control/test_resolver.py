@@ -398,6 +398,31 @@ class TestSensorControlResolver:
         assert self.resolver._resolve_area_sensors("invalid") == []
         assert self.resolver._resolve_area_sensors([None, "bad"]) == []
 
+    def test_resolve_area_sensors_preserves_overrun_overrides(self):
+        """Per-area overrun config must survive resolution for humidity_control."""
+        result = self.resolver._resolve_area_sensors(
+            [
+                {
+                    "area_id": "bathroom",
+                    "temperature_entity": "sensor.bt",
+                    "humidity_entity": "sensor.bh",
+                    "overrun_minutes": 30,
+                    "overrun_speed": "low",
+                },
+                {
+                    "area_id": "kitchen",
+                    "temperature_entity": "sensor.kt",
+                    "humidity_entity": "sensor.kh",
+                },
+            ]
+        )
+
+        assert result[0]["overrun_minutes"] == 30
+        assert result[0]["overrun_speed"] == "low"
+        # No override configured — keys present but None (fallback applies)
+        assert result[1]["overrun_minutes"] is None
+        assert result[1]["overrun_speed"] is None
+
     def test_get_sensor_control_config_no_entry(self):
         """Test getting sensor control config when no config entry exists."""
         self.hass.data = {}

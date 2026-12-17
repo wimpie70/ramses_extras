@@ -96,6 +96,32 @@ HUMIDITY_NUMBER_CONFIGS: dict[str, dict[str, Any]] = {
         "supported_device_types": ["HvacVentilator"],
         "entity_template": "absolute_humidity_offset_{device_id}",
     },
+    "overrun_minutes": {
+        "name_template": "Overrun Minutes {device_id}",
+        "entity_category": EntityCategory.CONFIG,
+        "unit": "min",
+        "icon": "mdi:timer-outline",
+        "device_class": None,
+        "min_value": 0,
+        "max_value": 120,
+        "step": 1,
+        "default_value": 0,
+        "supported_device_types": ["HvacVentilator"],
+        "entity_template": "overrun_minutes_{device_id}",
+    },
+}
+
+# Feature-specific select configurations
+HUMIDITY_SELECT_CONFIGS: dict[str, dict[str, Any]] = {
+    "overrun_speed": {
+        "name_template": "Overrun Speed {device_id}",
+        "icon": "mdi:fan-chevron-down",
+        "entity_category": EntityCategory.CONFIG,
+        "supported_device_types": ["HvacVentilator"],
+        "entity_template": "overrun_speed_{device_id}",
+        "options": ["low", "medium"],
+        "default_option": "medium",
+    },
 }
 
 # Feature-specific binary sensor configurations
@@ -118,7 +144,9 @@ HUMIDITY_DEVICE_ENTITY_MAPPING = {
             "relative_humidity_minimum",
             "relative_humidity_maximum",
             "absolute_humidity_offset",
+            "overrun_minutes",
         ],
+        "select": ["overrun_speed"],
         "binary_sensor": ["dehumidifying_active"],
     },
 }
@@ -135,6 +163,11 @@ ENHANCED_HUMIDITY_SWITCH_CONFIGS = {
 ENHANCED_HUMIDITY_NUMBER_CONFIGS = {
     key: {**config, "default_enabled": True}
     for key, config in HUMIDITY_NUMBER_CONFIGS.items()
+}
+
+ENHANCED_HUMIDITY_SELECT_CONFIGS = {
+    key: {**config, "default_enabled": True}
+    for key, config in HUMIDITY_SELECT_CONFIGS.items()
 }
 
 ENHANCED_HUMIDITY_BOOLEAN_CONFIGS = {
@@ -194,6 +227,7 @@ FEATURE_DEFINITION = {
     "sensor_configs": {},
     "switch_configs": HUMIDITY_SWITCH_CONFIGS,
     "number_configs": HUMIDITY_NUMBER_CONFIGS,
+    "select_configs": HUMIDITY_SELECT_CONFIGS,
     "boolean_configs": HUMIDITY_BOOLEAN_CONFIGS,
     "device_entity_mapping": HUMIDITY_DEVICE_ENTITY_MAPPING,
     "websocket_commands": HUMIDITY_CONTROL_WEBSOCKET_COMMANDS,
@@ -202,7 +236,9 @@ FEATURE_DEFINITION = {
             "relative_humidity_minimum",
             "relative_humidity_maximum",
             "absolute_humidity_offset",
+            "overrun_minutes",
         ],
+        "select": ["overrun_speed"],
         "switch": ["dehumidify"],
         "binary_sensor": ["dehumidifying_active"],
     },
@@ -228,6 +264,7 @@ def load_feature() -> None:
     # Register entity configurations
     extras_registry.register_switch_configs(HUMIDITY_SWITCH_CONFIGS)
     extras_registry.register_number_configs(HUMIDITY_NUMBER_CONFIGS)
+    extras_registry.register_select_configs(HUMIDITY_SELECT_CONFIGS)
     extras_registry.register_boolean_configs(HUMIDITY_BOOLEAN_CONFIGS)
     extras_registry.register_device_mappings(HUMIDITY_DEVICE_ENTITY_MAPPING)
 
@@ -249,6 +286,7 @@ __all__ = [
     "FEATURE_DEFINITION",
     "HUMIDITY_SWITCH_CONFIGS",
     "HUMIDITY_NUMBER_CONFIGS",
+    "HUMIDITY_SELECT_CONFIGS",
     "HUMIDITY_BOOLEAN_CONFIGS",
     "HUMIDITY_DEVICE_ENTITY_MAPPING",
     "HUMIDITY_CONTROL_WEBSOCKET_COMMANDS",
@@ -258,6 +296,7 @@ __all__ = [
     "ZEHNDER_DEVICE_MODELS",
     "ENHANCED_HUMIDITY_SWITCH_CONFIGS",
     "ENHANCED_HUMIDITY_NUMBER_CONFIGS",
+    "ENHANCED_HUMIDITY_SELECT_CONFIGS",
     "ENHANCED_HUMIDITY_BOOLEAN_CONFIGS",
     "load_feature",
 ]
