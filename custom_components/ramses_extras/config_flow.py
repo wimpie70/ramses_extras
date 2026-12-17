@@ -1,4 +1,3 @@
-import asyncio
 import inspect
 import json
 import logging
@@ -1270,7 +1269,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 config_function = getattr(feature_config_flow, config_function_name)
                 _LOGGER.info(f"📦 Using feature-specific config flow for {feature_id}")
                 # Support both async and sync feature-specific config flows.
-                if asyncio.iscoroutinefunction(config_function):
+                if inspect.iscoroutinefunction(config_function):
                     return cast(
                         "ConfigFlowResult", await config_function(self, user_input)
                     )
