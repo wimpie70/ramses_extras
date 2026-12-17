@@ -1,11 +1,16 @@
 """R147: humidity_control post-boost overrun end-to-end.
 
 After a humidity boost ends on a neutral stop decision, the fan demand
-must drop to the configured lower speed (``select.overrun_speed_*``) for
-``number.overrun_minutes_*`` minutes instead of clearing immediately —
-the binary sensor stays on with ``control_mode == "overrun"``, a 22F1
-fan_medium packet is emitted, and once the overrun timer expires the
-demand clears (22F1 fan_auto) and the sensor turns off.
+must drop to the configured lower speed for the configured overrun
+minutes instead of clearing immediately — the binary sensor stays on
+with ``control_mode == "overrun"``, a 22F1 packet at the overrun speed
+is emitted, and once the overrun timer expires the demand clears
+(22F1 fan_auto) and the sensor turns off.
+
+The bathroom area sensor carries per-area overrides
+(``overrun_minutes``/``overrun_speed``) while the device-level entities
+are set to different values — the fan_low packet proves the per-area
+config wins over the device-level fallback.
 """
 
 import json
@@ -132,6 +137,10 @@ def _write_extras_options(enable: bool) -> None:
                         "spike_rise_percent": 90.0,
                         "spike_window_minutes": 5,
                         "check_interval_minutes": 1,
+                        # Per-area overrun overrides: the area config must
+                        # win over the device-level entities (medium/1).
+                        "overrun_minutes": 1,
+                        "overrun_speed": "low",
                     },
                 ],
             }
@@ -301,7 +310,8 @@ class R147HumidityOverrun(Recipe):
             if minutes_eid is None or speed_eid is None:
                 return
 
-            # 1 minute overrun at medium speed — the minimum the entity allows.
+            # Device-level fallback values — the bathroom area config
+            # (low/1min) must override the medium speed configured here.
             call_service(
                 ctx.token,
                 "number",
@@ -447,20 +457,30 @@ class R147HumidityOverrun(Recipe):
             if not in_overrun:
                 return
 
-            medium_sent = wait_for(
+            low_sent = wait_for(
                 lambda: any(
-                    f" I --- {hgi_id} 32:150000 --:------ 22F1 003 000207" in line
+                    f" I --- {hgi_id} 32:150000 --:------ 22F1 003 000107" in line
                     for line in log_lines_since("packet_log.log*", tx_baseline_overrun)
                 ),
                 timeout=60,
                 interval=3,
-                msg="for fan_medium 22F1 packet",
+                msg="for fan_low 22F1 packet",
                 floor=5.0,
             )
             ctx.check(
-                "fan_medium 22F1 command sent during overrun",
-                medium_sent,
-                "no 22F1 000207 in packet log",
+                "fan_low 22F1 command sent during overrun (area override wins)",
+                low_sent,
+                "no 22F1 000107 in packet log",
+            )
+
+            # The binary sensor exposes the active overrun speed
+            state_attrs = (_get_state(ctx.token, _DEHUMIDIFYING) or {}).get(
+                "attributes", {}
+            )
+            ctx.check(
+                "overrun_speed attribute reflects the per-area speed",
+                state_attrs.get("overrun_speed") == "fan_low",
+                f"overrun_speed={state_attrs.get('overrun_speed')}",
             )
 
             # --- wait out the 1-minute overrun timer ----------------------
