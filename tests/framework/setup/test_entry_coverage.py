@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.const import Platform
 
 from custom_components.ramses_extras.const import DOMAIN
 from custom_components.ramses_extras.framework.setup.entry import (
@@ -349,6 +350,41 @@ class TestAsyncUpdateListener:
 
 class TestAsyncUnloadEntry:
     """Tests for async_unload_entry."""
+
+    @pytest.mark.asyncio
+    async def test_unload_platforms_match_forwarded_platforms(self, hass):
+        """Unload must cover every platform forwarded on setup.
+
+        Regression test: BUTTON was forwarded in
+        ``async_forward_entry_setups`` but missing from
+        ``async_unload_platforms``, so every entry reload leaked the
+        button platform setup and the re-setup raised "Config entry …
+        for ramses_extras.button has already been setup!".
+        """
+        entry = MagicMock()
+        entry.entry_id = "test_entry"
+        hass.data = {DOMAIN: {}}
+
+        with (
+            patch(
+                "custom_components.ramses_extras.services_integration.async_unload_feature_services"
+            ),
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                new=AsyncMock(return_value=True),
+            ) as mock_unload,
+        ):
+            await async_unload_entry(hass, entry)
+
+        from custom_components.ramses_extras.framework.setup.features import (
+            EXTRAS_PLATFORMS,
+        )
+
+        mock_unload.assert_awaited_once()
+        unloaded = mock_unload.await_args.args[1]
+        assert list(unloaded) == list(EXTRAS_PLATFORMS)
+        assert Platform.BUTTON in unloaded
 
     @pytest.mark.asyncio
     async def test_unload_entry_basic(self, hass):
