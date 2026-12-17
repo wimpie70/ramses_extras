@@ -32,6 +32,7 @@ from .devices import (
     setup_entity_registry_device_refresh,
 )
 from .features import (
+    EXTRAS_PLATFORMS,
     create_and_start_feature_instances,
     load_feature_definitions_and_platforms,
 )
@@ -569,14 +570,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await async_unload_feature_services(hass)
 
     unload_ok = await hass.config_entries.async_unload_platforms(
-        entry,
-        [
-            Platform.SENSOR,
-            Platform.SWITCH,
-            Platform.BINARY_SENSOR,
-            Platform.NUMBER,
-            Platform.SELECT,
-        ],
+        entry, EXTRAS_PLATFORMS
     )
 
     if unload_ok:
