@@ -13,6 +13,9 @@ on:
       [
         '.github/workflows/tests.yml',
         'requirements_dev.txt',
+        'package.json',
+        'config/package.json',
+        'config/package-lock.json',
         'custom_components/**.py',
         'tests/**',
         'tools/**',
@@ -24,6 +27,9 @@ on:
       [
         '.github/workflows/tests.yml',
         'requirements_dev.txt',
+        'package.json',
+        'config/package.json',
+        'config/package-lock.json',
         'custom_components/**.py',
         'tests/**',
         'tools/**',
