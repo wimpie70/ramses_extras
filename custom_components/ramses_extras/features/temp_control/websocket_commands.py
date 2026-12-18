@@ -9,7 +9,10 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 
 from ...const import DOMAIN
-from ...framework.helpers.config.migration import get_migrated_feature_section
+from ...framework.helpers.config.migration import (
+    get_migrated_feature_section,
+    get_per_device_settings,
+)
 from .const import TEMP_CONTROL_DEFAULTS
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,13 +46,15 @@ async def ws_get_temp_control_device_config(
 
         merged: dict[str, Any] = dict(config_entry.data or {})
         merged.update(config_entry.options or {})
-        section = get_migrated_feature_section(merged, "temp_control")
+
+        # Per-device subsection wins over leftover global section keys.
+        device_cfg = get_per_device_settings(merged, "temp_control", device_id)
 
         settings: dict[str, Any] = {}
         for key, default in TEMP_CONTROL_DEFAULTS.items():
             if key == "enabled":
                 continue
-            settings[key] = section.get(key, default)
+            settings[key] = device_cfg.get(key, default)
 
         # Also include the comfort_temp_entity from sensor_control if
         # configured, so the card can display the actual source.
@@ -170,7 +175,7 @@ async def ws_set_temp_control_device_config(
                 self._config_entry = entry
 
         flow = _FlowShim(hass, config_entry)
-        _persist_temp_control_settings(flow, settings)
+        _persist_temp_control_settings(flow, device_id, settings)
 
         _LOGGER.info(
             "Updated temp_control settings for device %s: %s",

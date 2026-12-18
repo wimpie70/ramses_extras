@@ -394,6 +394,182 @@ def migrate_indoor_spike_to_humidity_control(
     return new_options, changed
 
 
+# Settings keys that move from the global feature section into per-device
+# subsections (issue: per-fan co2/temp configuration).  Anything else at the
+# section top level that matches a device-key shape is left alone.
+CO2_CONTROL_SETTING_KEYS = (
+    "high_threshold",
+    "default_threshold",
+    "activation_hysteresis",
+    "deactivation_hysteresis",
+    "priority_over_humidity",
+)
+
+TEMP_CONTROL_SETTING_KEYS = (
+    "comfort_delta_activate",
+    "comfort_delta_deactivate",
+    "cooling_delta_activate",
+    "cooling_delta_deactivate",
+    "min_outdoor_temp",
+    "min_bypass_mode_interval_seconds",
+    "default_desired_speed",
+    "dewpoint_guard_enabled",
+    "dewpoint_margin_c",
+    "supply_cooler_delta_activate",
+    "supply_cooler_delta_deactivate",
+    "min_supply_temp",
+)
+
+
+def _matrix_fan_device_keys(options: dict[str, Any]) -> list[str]:
+    """Collect fan device keys (underscored) known to the config entry.
+
+    Fans are ventilation units — ramses device type ``32``.  The
+    device-feature matrix is the only device knowledge available in
+    options at migration time; devices already present as per-device
+    subsections are included as well by the caller.
+    """
+    matrix = options.get("device_feature_matrix")
+    if not isinstance(matrix, dict):
+        return []
+    return sorted(
+        str(dev).replace(":", "_")
+        for dev in matrix
+        if str(dev).startswith(("32:", "32_"))
+    )
+
+
+def migrate_feature_settings_to_per_device(
+    options: dict[str, Any],
+    feature_id: str,
+    setting_keys: tuple[str, ...],
+) -> tuple[dict[str, Any], bool]:
+    """Move global feature settings into per-device subsections.
+
+    For every known fan (device-feature matrix entries of type ``32`` plus
+    devices already having a per-device subsection), copies the global
+    settings values into ``section[device_key]`` unless that device already
+    has the key set explicitly.  Global keys are removed afterwards.
+
+    Both stores (legacy loose section and canonical
+    ``ramses_extras.features`` section) are migrated; per-device values are
+    written to both stores regardless of which store the globals were in.
+
+    :param options: Config entry options (not mutated)
+    :param feature_id: Feature identifier (e.g. ``"co2_control"``)
+    :param setting_keys: Setting keys to move
+    :return: Tuple of (new options, whether anything changed)
+    """
+    new_options = deepcopy(options)
+    changed = False
+
+    root = new_options.get(CONFIG_ROOT_KEY)
+    root = root if isinstance(root, dict) else {}
+    features = root.get(CONFIG_FEATURES_KEY)
+    features = features if isinstance(features, dict) else {}
+
+    legacy_section = new_options.get(feature_id)
+    legacy_section = legacy_section if isinstance(legacy_section, dict) else {}
+    canonical_section = features.get(feature_id)
+    canonical_section = canonical_section if isinstance(canonical_section, dict) else {}
+
+    def _global_settings(section: dict[str, Any]) -> dict[str, Any]:
+        return {k: section[k] for k in setting_keys if k in section}
+
+    # Merge globals from both stores — canonical wins on conflict (it is
+    # the newer write target).
+    globals_merged = _global_settings(legacy_section)
+    globals_merged.update(_global_settings(canonical_section))
+    if not globals_merged:
+        return new_options, False
+
+    # Target devices: matrix fans plus devices already having a subsection.
+    device_keys = set(_matrix_fan_device_keys(new_options))
+    for section in (legacy_section, canonical_section):
+        for key, value in section.items():
+            if isinstance(value, dict) and key not in setting_keys:
+                device_keys.add(str(key).replace(":", "_"))
+
+    if not device_keys:
+        return new_options, False
+
+    def _apply(section: dict[str, Any]) -> None:
+        nonlocal changed
+        for device_key in sorted(device_keys):
+            device_cfg = section.setdefault(device_key, {})
+            if not isinstance(device_cfg, dict):
+                continue
+            for key, value in globals_merged.items():
+                if key not in device_cfg:
+                    device_cfg[key] = deepcopy(value)
+                    changed = True
+        for key in setting_keys:
+            if key in section:
+                section.pop(key)
+                changed = True
+
+    if legacy_section:
+        _apply(legacy_section)
+    else:
+        new_options[feature_id] = {}
+        _apply(new_options[feature_id])
+
+    if canonical_section:
+        _apply(canonical_section)
+    else:
+        canonical_features = root.setdefault(CONFIG_FEATURES_KEY, {})
+        if isinstance(canonical_features, dict):
+            canonical_features[feature_id] = {}
+            _apply(canonical_features[feature_id])
+            new_options[CONFIG_ROOT_KEY] = root
+
+    return new_options, changed
+
+
+def migrate_co2_temp_settings_to_per_device(
+    options: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Migrate global co2_control/temp_control settings to per-fan sections.
+
+    :param options: Config entry options (not mutated)
+    :return: Tuple of (new options, whether anything changed)
+    """
+    new_options, changed_co2 = migrate_feature_settings_to_per_device(
+        options, "co2_control", CO2_CONTROL_SETTING_KEYS
+    )
+    new_options, changed_temp = migrate_feature_settings_to_per_device(
+        new_options, "temp_control", TEMP_CONTROL_SETTING_KEYS
+    )
+    return new_options, changed_co2 or changed_temp
+
+
+def get_per_device_settings(
+    merged_config: dict[str, Any], feature_id: str, device_id: str
+) -> dict[str, Any]:
+    """Resolve per-device feature settings with fallback layering.
+
+    Layers (later overrides earlier): feature defaults are the caller's
+    concern; here we return per-device subsection values merged over any
+    leftover global section keys (pre-migration yaml/configs).  Most callers
+    should apply their own defaults on top of an empty result.
+
+    :param merged_config: Merged config entry data+options
+    :param feature_id: Feature identifier
+    :param device_id: Device identifier (colon or underscore format)
+    :return: Settings dict for the device (may be empty)
+    """
+    section: Any = get_migrated_feature_section(merged_config, feature_id)
+    if not isinstance(section, dict):
+        return {}
+    device_key = str(device_id).replace(":", "_")
+    device_cfg = section.get(device_key)
+    if isinstance(device_cfg, dict):
+        return dict(device_cfg)
+    # Fallback: global keys remaining at section top level (pre-migration
+    # or yaml-sourced configs).
+    return {k: v for k, v in section.items() if not isinstance(v, dict)}
+
+
 def get_migrated_feature_section(
     raw_config: dict[str, Any], feature_id: str
 ) -> dict[str, Any]:

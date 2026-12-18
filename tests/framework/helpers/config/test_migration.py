@@ -486,3 +486,140 @@ class TestMigrateIndoorSpikeToHumidityControl:
         assert hum["overrun_minutes"] == 30
         assert hum["overrun_speed"] == "low"
         assert hum["spike_enabled"] is True
+
+
+class TestMigrateCo2TempSettingsToPerDevice:
+    """Global co2/temp settings move into per-fan subsections, globals removed."""
+
+    def _options_with_globals(self) -> dict:
+        return {
+            "device_feature_matrix": {
+                "32:150000": {"co2_control": True},
+                "37:169161": {"default": True},
+            },
+            "co2_control": {
+                "high_threshold": 1300,
+                "default_threshold": 850,
+                "priority_over_humidity": False,
+            },
+            "temp_control": {"comfort_delta_activate": 1.5, "min_outdoor_temp": 8.0},
+        }
+
+    def test_copies_to_matrix_fans_and_removes_globals(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = self._options_with_globals()
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+
+        assert changed is True
+        # fan got the values in both stores
+        for store in (
+            new_options["co2_control"],
+            new_options["ramses_extras"]["features"]["co2_control"],
+        ):
+            dev = store["32_150000"]
+            assert dev["high_threshold"] == 1300
+            assert dev["default_threshold"] == 850
+            assert dev["priority_over_humidity"] is False
+            # globals removed
+            assert "high_threshold" not in store
+            assert "default_threshold" not in store
+        # temp too
+        dev_temp = new_options["temp_control"]["32_150000"]
+        assert dev_temp["comfort_delta_activate"] == 1.5
+        assert dev_temp["min_outdoor_temp"] == 8.0
+        assert "comfort_delta_activate" not in new_options["temp_control"]
+        # REM device not treated as a fan
+        assert "37_169161" not in new_options["co2_control"]
+        # input not mutated
+        assert "high_threshold" in options["co2_control"]
+
+    def test_noop_without_globals(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = {"co2_control": {"32_150000": {"high_threshold": 1100}}}
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        assert changed is False
+        assert new_options == options
+
+    def test_noop_without_fans(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = {"co2_control": {"high_threshold": 1300}}
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        assert changed is False
+        # globals preserved when there is nowhere to copy to
+        assert new_options["co2_control"]["high_threshold"] == 1300
+
+    def test_explicit_device_values_win(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = self._options_with_globals()
+        options["co2_control"]["32_150000"] = {"default_threshold": 999}
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        dev = new_options["co2_control"]["32_150000"]
+        assert dev["default_threshold"] == 999  # explicit wins
+        assert dev["high_threshold"] == 1300  # global copied in
+
+    def test_canonical_only_store(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = {
+            "device_feature_matrix": {"32:150000": {"co2_control": True}},
+            "ramses_extras": {"features": {"co2_control": {"high_threshold": 1400}}},
+        }
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        assert changed is True
+        canon = new_options["ramses_extras"]["features"]["co2_control"]
+        assert canon["32_150000"]["high_threshold"] == 1400
+        assert "high_threshold" not in canon
+        # legacy store got the copy too (dual-write pattern)
+        assert new_options["co2_control"]["32_150000"]["high_threshold"] == 1400
+
+    def test_idempotent(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = self._options_with_globals()
+        once, _ = migrate_co2_temp_settings_to_per_device(options)
+        twice, changed = migrate_co2_temp_settings_to_per_device(once)
+        assert changed is False
+        assert twice == once
+
+
+class TestGetPerDeviceSettings:
+    def test_per_device_wins(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            get_per_device_settings,
+        )
+
+        merged = {"co2_control": {"32_150000": {"high_threshold": 1100}}}
+        result = get_per_device_settings(merged, "co2_control", "32:150000")
+        assert result == {"high_threshold": 1100}
+
+    def test_global_fallback(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            get_per_device_settings,
+        )
+
+        merged = {"co2_control": {"high_threshold": 1100, "default_threshold": 800}}
+        result = get_per_device_settings(merged, "co2_control", "32:150000")
+        assert result["high_threshold"] == 1100
+
+    def test_empty_when_nothing(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            get_per_device_settings,
+        )
+
+        assert get_per_device_settings({}, "co2_control", "32:150000") == {}

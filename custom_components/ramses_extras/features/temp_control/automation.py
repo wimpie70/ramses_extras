@@ -680,7 +680,7 @@ class TempControlAutomationManager(ExtrasBaseAutomation):
             )
             return
 
-        settings = self.config.get_settings()
+        settings = self.config.get_settings(device_id)
         now = time.time()
 
         # indoor_temp and comfort_temp are required —
@@ -989,7 +989,7 @@ class TempControlAutomationManager(ExtrasBaseAutomation):
         if state and state.state in {"low", "medium", "high"}:
             return str(state.state)
         # Fall back to the configured default
-        settings = self.config.get_settings()
+        settings = self.config.get_settings(device_id)
         default_speed = getattr(settings, "default_desired_speed", "high")
         return default_speed if default_speed in {"low", "medium", "high"} else "high"
 

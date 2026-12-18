@@ -481,6 +481,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # and before feature instances read their config (issue 365).
     try:
         from ..helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
             migrate_indoor_spike_to_humidity_control,
         )
 
@@ -489,11 +490,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             merged_options
         )
         if spike_migrated:
-            hass.config_entries.async_update_entry(entry, options=new_options)
             _LOGGER.info(
                 "Migrated indoor spike detection config to the humidity_control "
                 "section (one-way, old location emptied)"
             )
+        new_options, per_fan_migrated = migrate_co2_temp_settings_to_per_device(
+            new_options
+        )
+        if per_fan_migrated:
+            _LOGGER.info(
+                "Migrated global co2_control/temp_control settings to per-fan "
+                "sections (one-way, global keys removed)"
+            )
+        if spike_migrated or per_fan_migrated:
+            hass.config_entries.async_update_entry(entry, options=new_options)
     except Exception as err:  # migration must never break setup
         _LOGGER.warning("Indoor spike config migration failed: %s", err)
 

@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import selector
 
 from ...const import AVAILABLE_FEATURES, DOMAIN
-from ...framework.helpers.config.migration import get_migrated_feature_section
+from ...framework.helpers.config.migration import get_per_device_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,33 +77,43 @@ async def async_validate_co2_config(
     return errors
 
 
-def _get_section_defaults(flow: Any) -> dict[str, Any]:
-    """Read current CO2 control settings from config entry."""
+def _get_device_settings_defaults(flow: Any, device_id: str) -> dict[str, Any]:
+    """Read stored per-device CO2 settings (defaults when unset).
+
+    Per-device subsection wins; leftover global section keys (pre-migration
+    or yaml-sourced configs) are the fallback.
+    """
     options = dict(flow._config_entry.options or {})  # noqa: SLF001
     merged = dict(flow._config_entry.data or {})  # noqa: SLF001
     merged.update(options)
 
-    section = get_migrated_feature_section(merged, "co2_control")
+    device_cfg = get_per_device_settings(merged, "co2_control", device_id)
 
     return {
-        "high_threshold": int(section.get("high_threshold", 1200)),
-        "default_threshold": int(section.get("default_threshold", 800)),
-        "activation_hysteresis": int(section.get("activation_hysteresis", 25)),
-        "deactivation_hysteresis": int(section.get("deactivation_hysteresis", -25)),
-        "priority_over_humidity": bool(section.get("priority_over_humidity", True)),
+        "high_threshold": int(device_cfg.get("high_threshold", 1200)),
+        "default_threshold": int(device_cfg.get("default_threshold", 800)),
+        "activation_hysteresis": int(device_cfg.get("activation_hysteresis", 25)),
+        "deactivation_hysteresis": int(device_cfg.get("deactivation_hysteresis", -25)),
+        "priority_over_humidity": bool(device_cfg.get("priority_over_humidity", True)),
     }
 
 
-def _persist_co2_control_settings(flow: Any, settings: dict[str, Any]) -> None:
-    """Persist CO2 control settings to config entry options."""
+def _persist_co2_control_settings(
+    flow: Any, device_id: str, settings: dict[str, Any]
+) -> None:
+    """Persist per-device CO2 control settings to config entry options."""
     config_entry = flow._config_entry  # noqa: SLF001
     options = dict(config_entry.options)
+    dev_key = device_id.replace(":", "_")
 
     # Legacy store
     legacy_section = options.get("co2_control")
     legacy_section = legacy_section if isinstance(legacy_section, dict) else {}
     legacy_section = dict(legacy_section)
-    legacy_section.update(settings)
+    legacy_dev = legacy_section.get(dev_key)
+    legacy_dev = dict(legacy_dev) if isinstance(legacy_dev, dict) else {}
+    legacy_dev.update(settings)
+    legacy_section[dev_key] = legacy_dev
     options["co2_control"] = legacy_section
 
     # Canonical store
@@ -116,23 +126,28 @@ def _persist_co2_control_settings(flow: Any, settings: dict[str, Any]) -> None:
     canonical = features.get("co2_control")
     canonical = canonical if isinstance(canonical, dict) else {}
     canonical = dict(canonical)
-    canonical.update(settings)
+    canonical_dev = canonical.get(dev_key)
+    canonical_dev = dict(canonical_dev) if isinstance(canonical_dev, dict) else {}
+    canonical_dev.update(settings)
+    canonical[dev_key] = canonical_dev
     features["co2_control"] = canonical
     root["features"] = features
     options["ramses_extras"] = root
 
     flow.hass.config_entries.async_update_entry(config_entry, options=options)  # noqa: SLF001
 
-    # Sync saved settings to existing number entities so they take
+    # Sync saved settings to this device's number entities so they take
     # effect immediately without requiring a reload.
-    _sync_settings_to_number_entities(flow.hass, settings)
+    _sync_settings_to_number_entities(flow.hass, settings, device_id)
 
     refresh = getattr(flow, "_refresh_config_entry", None)  # noqa: SLF001
     if callable(refresh):
         refresh(flow.hass)  # noqa: SLF001
 
 
-def _sync_settings_to_number_entities(hass: Any, settings: dict[str, Any]) -> None:
+def _sync_settings_to_number_entities(
+    hass: Any, settings: dict[str, Any], device_id: str | None = None
+) -> None:
     """Update existing CO2 number entities with new config flow values."""
     from .const import CO2_NUMBER_CONFIGS
 
@@ -143,6 +158,9 @@ def _sync_settings_to_number_entities(hass: Any, settings: dict[str, Any]) -> No
         "deactivation_hysteresis": "co2_deactivation_hysteresis",
     }
 
+    device_suffix = (
+        device_id.replace(":", "_").lower() if device_id is not None else None
+    )
     entities = hass.data.get(DOMAIN, {}).get("entities", {})
     for config_key, value in settings.items():
         number_type = key_to_number_type.get(config_key)
@@ -153,9 +171,13 @@ def _sync_settings_to_number_entities(hass: Any, settings: dict[str, Any]) -> No
         )
         if not entity_template:
             continue
-        # Update all CO2 number entities of this type
+        # Update the CO2 number entities of this type (per device when given)
         for entity_id, entity in list(entities.items()):
-            if number_type in entity_id and hasattr(entity, "async_set_native_value"):
+            if number_type not in entity_id:
+                continue
+            if device_suffix is not None and device_suffix not in entity_id:
+                continue
+            if hasattr(entity, "async_set_native_value"):
                 try:
                     hass.loop.call_soon_threadsafe(
                         lambda e=entity, v=value: hass.async_create_task(
@@ -169,9 +191,10 @@ def _sync_settings_to_number_entities(hass: Any, settings: dict[str, Any]) -> No
 async def async_step_co2_control_config(
     flow: Any, user_input: dict[str, Any] | None = None
 ) -> ConfigFlowResult:
-    """Handle co2_control configuration.
+    """Handle co2_control configuration — fan-first, per-fan settings.
 
-    Combined device-selection + threshold/hysteresis settings form.
+    Stage machine mirroring the humidity flow: pick a fan (skipped when
+    only one), then edit that fan's settings including its enable toggle.
     """
     feature_id = "co2_control"
 
@@ -190,64 +213,146 @@ async def async_step_co2_control_config(
 
     devices = flow._get_all_devices()  # noqa: SLF001
     filtered_devices = helper.get_devices_for_feature_selection(feature_config, devices)
-    current_enabled = helper.get_enabled_devices_for_feature(feature_id)
 
-    device_options = [
-        selector.SelectOptionDict(
-            value=dev_id,
-            label=flow._get_device_label(dev),  # noqa: SLF001
-        )
-        for dev in filtered_devices
-        if (dev_id := flow._extract_device_id(dev))  # noqa: SLF001
-    ]
+    fan_ids: list[str] = []
+    fan_labels: dict[str, str] = {}
+    for dev in filtered_devices:
+        dev_id = flow._extract_device_id(dev)  # noqa: SLF001
+        if not dev_id:
+            continue
+        fan_ids.append(dev_id)
+        fan_labels[dev_id] = flow._get_device_label(dev)  # noqa: SLF001
 
-    option_values = {opt["value"] for opt in device_options}
-    current_enabled = [d for d in current_enabled if d in option_values]
-
-    defaults = _get_section_defaults(flow)
-
-    if user_input is not None:
-        selected_device_ids = user_input.get("enabled_devices", [])
-        helper.set_enabled_devices_for_feature(feature_id, selected_device_ids)
-
-        settings = {
-            "high_threshold": int(
-                user_input.get("high_threshold", defaults.get("high_threshold", 1200))
-            ),
-            "default_threshold": int(user_input["default_threshold"]),
-            "activation_hysteresis": int(user_input["activation_hysteresis"]),
-            "deactivation_hysteresis": int(user_input["deactivation_hysteresis"]),
-            "priority_over_humidity": bool(
-                user_input.get(
-                    "priority_over_humidity", defaults["priority_over_humidity"]
-                )
-            ),
-        }
-        _persist_co2_control_settings(flow, settings)
-
+    async def _finish() -> ConfigFlowResult:
         flow._selected_feature = feature_id  # noqa: SLF001
         flow._temp_matrix_state = helper.get_feature_device_matrix_state()  # noqa: SLF001
+        flow._co2_stage = None  # noqa: SLF001
+        flow._co2_fan = None  # noqa: SLF001
+        return cast(
+            "ConfigFlowResult",
+            await flow._show_matrix_based_confirmation(),  # noqa: SLF001
+        )
 
-        return cast("ConfigFlowResult", await flow._show_matrix_based_confirmation())  # noqa: SLF001
+    def _enabled_fans() -> list[str]:
+        enabled = helper.get_enabled_devices_for_feature(feature_id)
+        return [d for d in enabled if d in fan_ids]
 
+    if not fan_ids:
+        return await _finish()
+
+    stage = getattr(flow, "_co2_stage", None) or "pick_fan"
+
+    # ------------------------------------------------------------------
+    # Stage: pick a fan — skipped automatically for single-fan installs
+    # ------------------------------------------------------------------
+    if stage == "pick_fan":
+        if len(fan_ids) == 1:
+            flow._co2_fan = fan_ids[0]  # noqa: SLF001
+            flow._co2_stage = "settings"  # noqa: SLF001
+            return await async_step_co2_control_config(flow, None)
+
+        if user_input is not None:
+            picked = str(user_input.get("fan") or "")
+            if picked == "done" or picked not in fan_ids:
+                return await _finish()
+            flow._co2_fan = picked  # noqa: SLF001
+            flow._co2_stage = "settings"  # noqa: SLF001
+            return await async_step_co2_control_config(flow, None)
+
+        enabled = set(_enabled_fans())
+        fan_options = [
+            selector.SelectOptionDict(
+                value=device_id,
+                label=(
+                    f"{fan_labels[device_id]}"
+                    + (" (enabled)" if device_id in enabled else "")
+                ),
+            )
+            for device_id in fan_ids
+        ]
+        fan_options.append(
+            selector.SelectOptionDict(value="done", label="✔ Done — finish")
+        )
+        schema = vol.Schema(
+            {
+                vol.Required("fan", default="done"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=fan_options,
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+            }
+        )
+        info_text = f"🌫️ **{feature_name}**\n\n"
+        info_text += (
+            "Select a fan to configure its CO2 control. Enabled fans are "
+            "marked. CO2 control has priority over humidity control unless "
+            "disabled per fan."
+        )
+        return cast(
+            "ConfigFlowResult",
+            flow.async_show_form(
+                step_id="feature_config",
+                data_schema=schema,
+                description_placeholders={"info": info_text},
+            ),
+        )
+
+    # ------------------------------------------------------------------
+    # Stage: per-fan settings — everything here applies to one fan only
+    # ------------------------------------------------------------------
+    device_id = getattr(flow, "_co2_fan", None)
+    if device_id not in fan_ids:
+        flow._co2_stage = "pick_fan"  # noqa: SLF001
+        return await async_step_co2_control_config(flow, None)
+
+    label = fan_labels.get(device_id, device_id)
+
+    if user_input is not None:
+        enabled_now = set(helper.get_enabled_devices_for_feature(feature_id))
+        if user_input.get("enabled"):
+            enabled_now.add(device_id)
+        else:
+            enabled_now.discard(device_id)
+        helper.set_enabled_devices_for_feature(feature_id, sorted(enabled_now))
+
+        settings = {
+            "high_threshold": int(user_input.get("high_threshold") or 1200),
+            "default_threshold": int(user_input.get("default_threshold") or 800),
+            "activation_hysteresis": int(user_input.get("activation_hysteresis") or 0),
+            "deactivation_hysteresis": int(
+                user_input.get("deactivation_hysteresis") or 0
+            ),
+            "priority_over_humidity": bool(
+                user_input.get("priority_over_humidity", False)
+            ),
+        }
+        # activation hysteresis may legitimately be 0 — read raw values
+        if user_input.get("activation_hysteresis") is not None:
+            settings["activation_hysteresis"] = int(user_input["activation_hysteresis"])
+        if user_input.get("deactivation_hysteresis") is not None:
+            settings["deactivation_hysteresis"] = int(
+                user_input["deactivation_hysteresis"]
+            )
+        _persist_co2_control_settings(flow, device_id, settings)
+
+        if len(fan_ids) > 1:
+            flow._co2_stage = "pick_fan"  # noqa: SLF001
+            return await async_step_co2_control_config(flow, None)
+        return await _finish()
+
+    defaults = _get_device_settings_defaults(flow, device_id)
+    is_enabled = device_id in _enabled_fans()
     schema = vol.Schema(
         {
-            vol.Required(
-                "enabled_devices", default=current_enabled
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=device_options,
-                    multiple=True,
-                    mode=selector.SelectSelectorMode.LIST,
-                )
-            ),
+            vol.Required("enabled", default=is_enabled): bool,
             vol.Required(
                 "default_threshold",
                 default=defaults["default_threshold"],
             ): vol.All(vol.Coerce(int), vol.Range(min=400, max=2000)),
             vol.Required(
                 "high_threshold",
-                default=defaults.get("high_threshold", 1200),
+                default=defaults["high_threshold"],
             ): vol.All(vol.Coerce(int), vol.Range(min=400, max=2500)),
             vol.Required(
                 "activation_hysteresis",
@@ -263,11 +368,14 @@ async def async_step_co2_control_config(
             ): bool,
         }
     )
-
-    info_text = f"🌫️ **{feature_name}**\n\n"
-    info_text += "CO2-based ventilation control with priority over humidity.\n"
-    info_text += "Set the threshold and hysteresis values (ppm).\n"
-
+    info_text = f"🌫️ **{feature_name}** — `{label}`\n\n"
+    info_text += (
+        "CO2-based ventilation control settings for this fan. The threshold "
+        "and hysteresis values (ppm) are the same as the "
+        "`number.co2_threshold_*` / hysteresis entities — editing either "
+        "side updates both. Priority over humidity decides whether CO2 "
+        "demand wins over humidity demand on this fan."
+    )
     return cast(
         "ConfigFlowResult",
         flow.async_show_form(
