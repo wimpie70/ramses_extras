@@ -1,0 +1,104 @@
+"""Web Panel - The parts of ramses_cc the panel uses.
+
+ramses_cc is a separate integration, with no type information for
+other integrations.  The protocols here describe only what the panel
+reads and writes of it, so the rest of the feature is typed.
+
+Its schema helpers are optional: without them (an older ramses_cc),
+the schema is saved without the ramses_cc validation and key order.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Final, Protocol
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+try:
+    from custom_components.ramses_cc.schemas import (
+        order_schema,
+        strip_traits_for_validation,
+    )
+except ImportError:  # pragma: no cover - ramses_cc without the helpers
+    order_schema = None
+    strip_traits_for_validation = None
+
+CC_DOMAIN: Final = "ramses_cc"
+
+# The ramses_cc schema helpers, when this ramses_cc has them.
+ORDER_SCHEMA: Final[Callable[[dict[str, Any]], Any] | None] = order_schema
+STRIP_TRAITS: Final[Callable[[dict[str, Any]], Any] | None] = (
+    strip_traits_for_validation
+)
+
+
+class CcDeviceMetadata(Protocol):
+    """The ramses_cc metadata of a device of the passive scan."""
+
+    weak_signal: str | None
+    weak_signal_dismissed: bool
+
+
+class CcScanEntry(Protocol):
+    """A device of the ramses_cc passive device scan."""
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the scan data and metadata of the device.
+
+        :returns: The device as ramses_cc serializes it.
+        :rtype: dict[str, Any]
+        """
+
+
+class CcDiscoveryManager(Protocol):
+    """The ramses_cc passive device scan."""
+
+    metadata: Mapping[str, CcDeviceMetadata]
+
+    def get_devices(self) -> Iterable[CcScanEntry]:
+        """Return the devices of the scan.
+
+        :returns: The scan entries.
+        :rtype: Iterable[CcScanEntry]
+        """
+
+
+class CcCoordinator(Protocol):
+    """The coordinator of a loaded ramses_cc config entry.
+
+    ``zones`` and ``devices`` are ramses_rf objects, which the panel
+    reads by attribute (``getattr``), as they differ between ramses_rf
+    versions.
+    """
+
+    hass: HomeAssistant
+    entry: ConfigEntry
+    options: dict[str, Any]
+    suppress_reload: int
+    zones: Iterable[Any]
+    devices: Iterable[Any]
+    entities: Mapping[str, Any]
+    discovery_manager: CcDiscoveryManager | None
+
+    @property
+    def active_hgi_id(self) -> str | None:
+        """Return the gateway ramses_cc sends through.
+
+        :returns: The gateway's device id, if known.
+        :rtype: str | None
+        """
+
+    def get_pool_child_status(self) -> list[dict[str, object]]:
+        """Return the status of each gateway of the gateway pool.
+
+        :returns: One status dict per gateway.
+        :rtype: list[dict[str, object]]
+        """
+
+    async def async_save_client_state(self) -> None:
+        """Save the ramses_cc state (discovery metadata included).
+
+        :rtype: None
+        """

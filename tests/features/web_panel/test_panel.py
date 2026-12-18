@@ -1,0 +1,240 @@
+"""Tests for the sidebar panel and dashboard card manager."""
+
+from typing import Self
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from custom_components.ramses_extras.features.web_panel import panel
+from custom_components.ramses_extras.features.web_panel.const import (
+    CARDS_FILE,
+    ICONS_FILE,
+    OPT_CARD,
+    OPT_SIDEBAR,
+    PANEL_URL_PATH,
+    STATIC_URL,
+)
+from custom_components.ramses_extras.features.web_panel.panel import (
+    DATA_STATIC_SERVED,
+    WebPanel,
+    find_cc_entry,
+    frontend_hash,
+)
+
+
+def _hass(cc_entries: list[MagicMock] | None = None) -> MagicMock:
+    """Return a Home Assistant mock with the given ramses_cc entries."""
+    hass = MagicMock()
+    hass.data = {}
+    hass.config_entries.async_entries.side_effect = lambda domain: (
+        cc_entries or [] if domain == "ramses_cc" else []
+    )
+    hass.http.async_register_static_paths = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(return_value="abc123")
+    return hass
+
+
+def _cc_entry() -> MagicMock:
+    """Return a ramses_cc config entry mock."""
+    entry = MagicMock()
+    entry.domain = "ramses_cc"
+    return entry
+
+
+def _extras_entry(**options: bool) -> MagicMock:
+    """Return a Ramses Extras config entry mock with options."""
+    entry = MagicMock()
+    entry.domain = "ramses_extras"
+    entry.options = options
+    return entry
+
+
+class _Frontend:
+    """Patches of the HA frontend calls the panel manager makes."""
+
+    def __init__(self) -> None:
+        """Start the patches."""
+        self.frontend = patch.object(panel, "frontend")
+        self.panel_custom = patch.object(panel, "panel_custom")
+        self.dispatcher = patch.object(panel, "async_dispatcher_connect")
+
+    def __enter__(self) -> Self:
+        """Return the mocks as attributes."""
+        self.fe = self.frontend.start()
+        self.fe.DATA_PANELS = "frontend_panels"
+        self.pc = self.panel_custom.start()
+        self.pc.async_register_panel = AsyncMock()
+        self.connect = self.dispatcher.start()
+        self.unsub = MagicMock()
+        self.connect.return_value = self.unsub
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Stop the patches."""
+        patch.stopall()
+
+
+def test_frontend_hash_is_short_and_stable() -> None:
+    # Act
+    first, second = frontend_hash(), frontend_hash()
+
+    # Assert
+    assert first == second
+    assert len(first) == 12
+    int(first, 16)
+
+
+def test_find_cc_entry() -> None:
+    # Arrange
+    entry = _cc_entry()
+
+    # Act / Assert
+    assert find_cc_entry(_hass([entry])) is entry
+    assert find_cc_entry(_hass()) is None
+
+
+def test_wanted_defaults_on_with_ramses_cc() -> None:
+    # Arrange
+    web = WebPanel(_hass([_cc_entry()]), _extras_entry())
+
+    # Act / Assert
+    assert web.wanted() == ("ramses_cc", True, True)
+
+
+def test_wanted_follows_switches() -> None:
+    # Arrange
+    extras = _extras_entry(**{OPT_SIDEBAR: False, OPT_CARD: True})
+    web = WebPanel(_hass([_cc_entry()]), extras)
+
+    # Act / Assert
+    assert web.wanted() == ("ramses_cc", False, True)
+
+
+def test_wanted_nothing_without_ramses_cc() -> None:
+    # Arrange
+    web = WebPanel(_hass(), _extras_entry())
+
+    # Act / Assert
+    assert web.wanted() == (None, False, False)
+
+
+async def test_start_serves_files_and_shows_panel_and_card() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    web = WebPanel(hass, _extras_entry())
+
+    # Act
+    with _Frontend() as fe:
+        await web.async_start()
+
+        # Assert: files served once, panel and both scripts added
+        hass.http.async_register_static_paths.assert_awaited_once()
+        assert hass.data[DATA_STATIC_SERVED] is True
+        fe.pc.async_register_panel.assert_awaited_once()
+        kwargs = fe.pc.async_register_panel.await_args.kwargs
+        assert kwargs["frontend_url_path"] == PANEL_URL_PATH
+        assert kwargs["require_admin"] is True
+        added = {c.args[1] for c in fe.fe.add_extra_js_url.call_args_list}
+    assert added == {
+        f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc",
+        f"{STATIC_URL}/{CARDS_FILE}?v=abc123&cc=ramses_cc",
+    }
+    assert web.as_dict()["panel_domain"] == "ramses_cc"
+
+
+async def test_start_serves_files_only_once() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    hass.data[DATA_STATIC_SERVED] = True
+    web = WebPanel(hass, _extras_entry())
+
+    # Act
+    with _Frontend():
+        await web.async_start()
+
+    # Assert
+    hass.http.async_register_static_paths.assert_not_awaited()
+
+
+async def test_start_without_http_does_nothing() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    hass.http = None
+    web = WebPanel(hass, _extras_entry())
+
+    # Act
+    with _Frontend() as fe:
+        await web.async_start()
+
+        # Assert
+        fe.pc.async_register_panel.assert_not_awaited()
+    assert web.as_dict() == {"panel_domain": None, "js_urls": []}
+
+
+async def test_sync_switches_off_panel_and_card() -> None:
+    # Arrange: started with both on, then both switched off
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry()
+    web = WebPanel(hass, extras)
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data[fe.fe.DATA_PANELS] = {PANEL_URL_PATH: object()}
+        extras.options = {OPT_SIDEBAR: False, OPT_CARD: False}
+
+        # Act
+        await web.async_sync()
+
+        # Assert
+        fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
+        assert fe.fe.remove_extra_js_url.call_count == 2
+    assert web.as_dict() == {"panel_domain": None, "js_urls": []}
+
+
+async def test_sync_card_only() -> None:
+    # Arrange
+    extras = _extras_entry(**{OPT_SIDEBAR: False})
+    web = WebPanel(_hass([_cc_entry()]), extras)
+
+    # Act
+    with _Frontend() as fe:
+        await web.async_start()
+
+        # Assert
+        fe.pc.async_register_panel.assert_not_awaited()
+    assert web.as_dict()["js_urls"] == [
+        f"{STATIC_URL}/{CARDS_FILE}?v=abc123&cc=ramses_cc"
+    ]
+
+
+async def test_entry_change_resyncs_for_relevant_entries() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry()
+    web = WebPanel(hass, extras)
+    other = MagicMock()
+    other.domain = "light"
+
+    # Act
+    with patch.object(web, "async_sync", MagicMock()):
+        web._on_entry_changed(MagicMock(), _cc_entry())
+        web._on_entry_changed(MagicMock(), extras)
+        web._on_entry_changed(MagicMock(), other)
+
+    # Assert: only ramses_cc and our own entry
+    assert hass.async_create_task.call_count == 2
+
+
+async def test_stop_removes_everything() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    web = WebPanel(hass, _extras_entry())
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data[fe.fe.DATA_PANELS] = {PANEL_URL_PATH: object()}
+
+        # Act
+        web.async_stop()
+
+        # Assert
+        fe.unsub.assert_called_once_with()
+        assert fe.fe.remove_extra_js_url.call_count == 2
+        fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
+    assert web.as_dict() == {"panel_domain": None, "js_urls": []}

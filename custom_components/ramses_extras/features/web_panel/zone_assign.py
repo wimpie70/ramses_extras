@@ -1,0 +1,381 @@
+"""Web Panel - Put a device in a zone, move it, or take it out.
+
+A zone has one sensor (a thermostat or other room sensor) and any number
+of actuators (radiator valves, relays).  Assigning a device writes it in
+the ramses_cc system schema, as the ramses_cc options flow would, and
+takes it out of the orphan lists and any other zone first, so a device
+is never in two places.  The device type chosen in the panel is saved as
+the device's ``_class``, and a zone with radiator valves and no class
+yet becomes a radiator valve zone.  ramses_cc reloads to apply the new
+schema.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Mapping
+from typing import Any, Final
+
+from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+
+SZ_CLASS_TRAIT: Final = "_class"
+SZ_OWNER_TRAIT: Final = "_owner"
+SZ_DEVICE_COMMENTS: Final = "device_comments"
+_COMMENT_ZONE: Final = re.compile(r"\bzone [0-9A-Fa-f]{2}\b")
+SZ_ZONE_CLASS: Final = "class"
+ZONE_CLASS_RADIATOR: Final = "radiator_valve"
+SZ_ORPHANS: Final = "orphans"
+SZ_ORPHANS_HEAT: Final = "orphans_heat"
+SZ_ORPHANS_HVAC: Final = "orphans_hvac"
+
+ROLE_SENSOR: Final = "sensor"
+ROLE_ACTUATOR: Final = "actuator"
+
+# The ramses_rf heat device types a zone can hold, with their role and
+# a name for the panel; other types are not zone devices.
+ZONE_DEVICE_TYPES: Final[dict[str, tuple[str, str]]] = {
+    "THM": (ROLE_SENSOR, "Thermostat"),
+    "DTS": (ROLE_SENSOR, "Digital thermostat (DTS92)"),
+    "DT2": (ROLE_SENSOR, "Digital thermostat (DTS92E)"),
+    "RND": (ROLE_SENSOR, "Round thermostat (TR87RF)"),
+    "HCW": (ROLE_SENSOR, "Analog thermostat"),
+    "TRV": (ROLE_ACTUATOR, "Radiator valve"),
+    "TR0": (ROLE_ACTUATOR, "Radiator valve (00:)"),
+    "BDR": (ROLE_ACTUATOR, "Relay (BDR91)"),
+}
+RADIATOR_TYPES: Final = frozenset({"TRV", "TR0"})
+
+# The zone classes ramses_rf accepts, with a name for the panel.
+ZONE_CLASSES: Final[dict[str, str]] = {
+    "radiator_valve": "Radiator valves",
+    "underfloor_heating": "Underfloor heating",
+    "zone_valve": "Zone valve",
+    "mixing_valve": "Mixing valve",
+    "electric_heat": "Electric heat",
+}
+
+
+class ZoneAssignError(ValueError):
+    """The device cannot be put in that zone; ``code`` says why."""
+
+    def __init__(self, code: str, message: str) -> None:
+        """Initialize the error.
+
+        :param code: A short error code for the websocket result.
+        :type code: str
+        :param message: A sentence for the user.
+        :type message: str
+        :rtype: None
+        """
+        super().__init__(message)
+        self.code = code
+
+
+def zone_role(device_type: str | None) -> str | None:
+    """Return the role a device type has in a zone, if any.
+
+    :param device_type: The device type, like ``TRV`` or ``THM``.
+    :type device_type: str | None
+    :returns: ``sensor``, ``actuator``, or None if the type is not a
+        zone device.
+    :rtype: str | None
+    """
+    entry = ZONE_DEVICE_TYPES.get(str(device_type or "").upper())
+    return entry[0] if entry else None
+
+
+def zone_index(value: Any) -> str | None:
+    """Return a zone index as the schema writes it, or None.
+
+    Zone indexes are hexadecimal, ``00`` to ``0F``.
+
+    :param value: A zone index, like ``7``, ``07`` or ``0a``.
+    :type value: Any
+    :returns: The index with two upper-case digits (``07``, ``0A``),
+        or None if it is not a zone index.
+    :rtype: str | None
+    """
+    text = str(value or "").strip().upper()
+    if not text:
+        return None
+    try:
+        number = int(text, 16)
+    except ValueError:
+        return None
+    return f"{number:02X}" if 0 <= number < 0x10 else None
+
+
+def _without(items: list[Any], device_id: str) -> list[Any]:
+    """Return a list without a device."""
+    return [d for d in items if d != device_id]
+
+
+def _remove_device(schema: dict[str, Any], device_id: str) -> None:
+    """Take a device out of every zone and orphan list of a schema."""
+    for key in (SZ_ORPHANS_HEAT, SZ_ORPHANS_HVAC):
+        if isinstance(schema.get(key), list):
+            schema[key] = _without(schema[key], device_id)
+    for value in schema.values():
+        if not isinstance(value, dict):
+            continue
+        # A system can have its own orphan lists too.
+        for key in (SZ_ORPHANS, SZ_ORPHANS_HEAT, SZ_ORPHANS_HVAC):
+            if isinstance(value.get(key), list):
+                value[key] = _without(value[key], device_id)
+        zones = value.get(SZ_ZONES)
+        if not isinstance(zones, dict):
+            continue
+        for zone in zones.values():
+            if not isinstance(zone, dict):
+                continue
+            if zone.get(SZ_SENSOR) == device_id:
+                del zone[SZ_SENSOR]
+            if isinstance(zone.get(SZ_ACTUATORS), list):
+                zone[SZ_ACTUATORS] = _without(zone[SZ_ACTUATORS], device_id)
+
+
+def assign_to_zone(
+    schema: Mapping[str, Any],
+    device_id: str,
+    device_type: str | None,
+    controller_id: str,
+    index: str,
+) -> dict[str, Any]:
+    """Return a copy of a schema with a device in a zone.
+
+    The device is first taken out of every other zone and orphan list.
+    A sensor type becomes the zone's sensor, replacing a radiator
+    valve that stood in as sensor; other sensors are not replaced.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param device_id: The device to place.
+    :type device_id: str
+    :param device_type: Its type (``THM``, ``TRV``, ...): saved as its
+        ``_class``, and decides sensor or actuator.
+    :type device_type: str | None
+    :param controller_id: The controller of the zone.
+    :type controller_id: str
+    :param index: The zone index (``07``).
+    :type index: str
+    :returns: The new schema; the given one is not changed.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: When the device cannot go in that zone.
+    """
+    role = zone_role(device_type)
+    if role is None:
+        raise ZoneAssignError(
+            "not_zone_device",
+            f"{device_id} ({device_type or 'unknown type'}) is not a zone "
+            "sensor or actuator.",
+        )
+    if (idx := zone_index(index)) is None:
+        raise ZoneAssignError("invalid_zone", f"{index} is not a zone index.")
+    if device_id == controller_id:
+        raise ZoneAssignError(
+            "invalid_zone",
+            "A controller is not a zone device.",
+        )
+
+    new = copy.deepcopy(dict(schema))
+    system = new.get(controller_id)
+    if not isinstance(system, dict):
+        system = new[controller_id] = {}
+    zones = system.get(SZ_ZONES)
+    if not isinstance(zones, dict):
+        zones = system[SZ_ZONES] = {}
+    zone = zones.get(idx)
+    if not isinstance(zone, dict):
+        zone = zones[idx] = {}
+
+    # A radiator valve of the zone can stand in as its sensor; a real
+    # sensor (a thermostat) replaces it; the valve stays an actuator.
+    current = zone.get(SZ_SENSOR)
+    stand_in = current in (zone.get(SZ_ACTUATORS) or [])
+    taken = current not in (None, device_id) and not stand_in
+    if role == ROLE_SENSOR and taken:
+        raise ZoneAssignError(
+            "sensor_taken",
+            f"Zone {idx} already has a sensor, {zone[SZ_SENSOR]}.",
+        )
+
+    _remove_device(new, device_id)
+    if role == ROLE_SENSOR:
+        zone[SZ_SENSOR] = device_id
+    else:
+        zone[SZ_ACTUATORS] = [*(zone.get(SZ_ACTUATORS) or []), device_id]
+    dev_type = str(device_type).upper()
+    if dev_type in RADIATOR_TYPES and not zone.get(SZ_ZONE_CLASS):
+        zone[SZ_ZONE_CLASS] = ZONE_CLASS_RADIATOR
+    traits = new.get(device_id)
+    traits = dict(traits) if isinstance(traits, dict) else {}
+    traits[SZ_CLASS_TRAIT] = dev_type
+    # As the ramses_cc schema editor does: a device with no owner gets
+    # the schema's owner.
+    if not isinstance(traits.get(SZ_OWNER_TRAIT), str) and isinstance(
+        owner := new.get(SZ_OWNER_TRAIT), str
+    ):
+        traits[SZ_OWNER_TRAIT] = owner
+    new[device_id] = traits
+    # Keep the device's comment on the new zone, as the ramses_cc
+    # schema editor does: a stale "zone XX" would put it back in the
+    # old zone.
+    comments = new.get(SZ_DEVICE_COMMENTS)
+    if isinstance(comments, dict) and isinstance(comments.get(device_id), str):
+        comments[device_id] = _COMMENT_ZONE.sub(
+            f"zone {idx}",
+            comments[device_id],
+        )
+    return new
+
+
+def add_zone(
+    schema: Mapping[str, Any],
+    controller_id: str,
+    index: str,
+    zone_class: str | None = None,
+) -> dict[str, Any]:
+    """Return a copy of a schema with an empty zone added.
+
+    For a zone ramses_rf did not find by itself.  The zone has no
+    sensor or actuators yet; devices are put in it afterwards.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param controller_id: The controller of the zone.
+    :type controller_id: str
+    :param index: The zone index (``07``).
+    :type index: str
+    :param zone_class: A key of ``ZONE_CLASSES``, or None to leave the
+        class to ramses_rf.
+    :type zone_class: str | None
+    :returns: The new schema; the given one is not changed.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: When the zone cannot be added.
+    """
+    if (idx := zone_index(index)) is None:
+        raise ZoneAssignError("invalid_zone", f"{index} is not a zone index.")
+    if zone_class is not None and zone_class not in ZONE_CLASSES:
+        msg = f"{zone_class} is not a zone class."
+        raise ZoneAssignError("invalid_class", msg)
+    new = copy.deepcopy(dict(schema))
+    system = new.get(controller_id)
+    if not isinstance(system, dict):
+        raise ZoneAssignError(
+            "unknown_controller", f"Unknown controller {controller_id}."
+        )
+    zones = system.get(SZ_ZONES)
+    if not isinstance(zones, dict):
+        zones = system[SZ_ZONES] = {}
+    if idx in zones:
+        raise ZoneAssignError(
+            "zone_exists", f"Zone {idx} already exists on {controller_id}."
+        )
+    zones[idx] = {SZ_ZONE_CLASS: zone_class} if zone_class else {}
+    return new
+
+
+def delete_zone(
+    schema: Mapping[str, Any],
+    controller_id: str,
+    index: Any,
+) -> dict[str, Any]:
+    """Return a copy of a schema without one zone of a controller.
+
+    Every device in the zone goes to ``orphans_heat``, as when it is
+    taken out of the zone, so no device is lost from the schema and each
+    can be put in another zone again.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param controller_id: The controller the zone belongs to.
+    :type controller_id: str
+    :param index: The zone number, such as ``"03"``.
+    :type index: Any
+    :returns: The new schema; the given one is not changed.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: When the zone number is invalid, the
+        controller is not in the schema or it has no such zone.
+    """
+    idx = zone_index(index)
+    if idx is None:
+        raise ZoneAssignError("invalid_zone", f"{index!r} is not a zone.")
+    system = schema.get(controller_id)
+    if not isinstance(system, dict):
+        msg = f"{controller_id} is not in the schema."
+        raise ZoneAssignError("unknown_controller", msg)
+    zones = system.get(SZ_ZONES)
+    zone = zones.get(idx) if isinstance(zones, dict) else None
+    if zone is None:
+        msg = f"{controller_id} has no zone {idx}."
+        raise ZoneAssignError("no_such_zone", msg)
+    new = copy.deepcopy(dict(schema))
+    devices = [zone.get(SZ_SENSOR), *(zone.get(SZ_ACTUATORS) or [])]
+    for device_id in devices:
+        if isinstance(device_id, str) and zone_of(new, device_id):
+            new = remove_from_zone(new, device_id)
+    del new[controller_id][SZ_ZONES][idx]
+    return new
+
+
+def zone_of(
+    schema: Mapping[str, Any],
+    device_id: str,
+) -> tuple[str, str] | None:
+    """Return the controller and zone index a device is in, if any.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param device_id: The device to look for.
+    :type device_id: str
+    :returns: (controller id, zone index), or None if it is in no zone.
+    :rtype: tuple[str, str] | None
+    """
+    for ctl_id, value in schema.items():
+        zones = value.get(SZ_ZONES) if isinstance(value, dict) else None
+        if not isinstance(zones, dict):
+            continue
+        for idx, zone in zones.items():
+            if isinstance(zone, dict) and (
+                zone.get(SZ_SENSOR) == device_id
+                or device_id in (zone.get(SZ_ACTUATORS) or [])
+            ):
+                return str(ctl_id), str(idx)
+    return None
+
+
+def remove_from_zone(
+    schema: Mapping[str, Any],
+    device_id: str,
+) -> dict[str, Any]:
+    """Return a copy of a schema with a device taken out of its zone.
+
+    The device goes to ``orphans_heat``, where ramses_cc puts a heating
+    device it cannot place, so it stays known (with its ``_class``) and
+    can be put in a zone again.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param device_id: The device to take out.
+    :type device_id: str
+    :returns: The new schema; the given one is not changed.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: When the device is in no zone.
+    """
+    if zone_of(schema, device_id) is None:
+        raise ZoneAssignError("not_in_zone", f"{device_id} is in no zone.")
+    new = copy.deepcopy(dict(schema))
+    _remove_device(new, device_id)
+    orphans = new.get(SZ_ORPHANS_HEAT)
+    new[SZ_ORPHANS_HEAT] = [
+        *(orphans if isinstance(orphans, list) else []),
+        device_id,
+    ]
+    # As the ramses_cc schema editor does: no zone in its comment.
+    comments = new.get(SZ_DEVICE_COMMENTS)
+    if isinstance(comments, dict) and isinstance(comments.get(device_id), str):
+        comments[device_id] = re.sub(
+            r"\s*\bzone [0-9A-Fa-f]{2}\.?", "", comments[device_id]
+        ).strip()
+    return new

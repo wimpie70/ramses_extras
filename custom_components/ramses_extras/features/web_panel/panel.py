@@ -1,0 +1,235 @@
+# Part of the Ramses Extra integration
+# See https://github.com/wimpie70/ramses_extras for more information
+#
+"""Sidebar panel and dashboard card of the Web Panel feature.
+
+The frontend files are served as static files from ``frontend/``; they
+have no build step.  The panel is for administrators only.  It is not
+linked to the ramses_cc integration card: its Configure button keeps
+opening the ramses_cc options.
+
+What is shown follows the feature's two switches, *Sidebar panel* and
+*Dashboard card*, and changes as soon as one of them does (no
+restart).  Nothing is shown without a ramses_cc config entry.
+
+:platform: Home Assistant
+:feature: Web Panel
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from homeassistant.components import frontend, panel_custom
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+from .const import (
+    CARDS_FILE,
+    CC_DOMAINS,
+    ICONS_FILE,
+    OPT_CARD,
+    OPT_SIDEBAR,
+    PANEL_ELEMENT,
+    PANEL_FILE,
+    PANEL_ICON,
+    PANEL_TITLE,
+    PANEL_URL_PATH,
+    STATIC_URL,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+FRONTEND_PATH = Path(__file__).parent / "frontend"
+
+# HA cannot unregister a static path, so serve it once per process.
+DATA_STATIC_SERVED = "ramses_extras_web_panel_static_served"
+
+
+def frontend_hash() -> str:
+    """Return a short hash of all frontend files, for cache busting.
+
+    One version for all of them: the modules import each other with
+    the query of the importing file, so they always match.
+
+    :returns: The first 12 hex digits of a sha256 over the files.
+    :rtype: str
+    """
+    digest = hashlib.sha256()
+    for path in sorted(FRONTEND_PATH.glob("*.js")):
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def find_cc_entry(hass: HomeAssistant) -> ConfigEntry | None:
+    """Return the ramses_cc config entry to use, if any.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :returns: The first entry of the first domain in ``CC_DOMAINS``.
+    :rtype: ConfigEntry | None
+    """
+    for domain in CC_DOMAINS:
+        if entries := hass.config_entries.async_entries(domain):
+            return entries[0]
+    return None
+
+
+class WebPanel:
+    """Adds and removes the sidebar panel and the dashboard card."""
+
+    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+        """Initialise; nothing is shown until :meth:`async_start`.
+
+        :param hass: Home Assistant instance.
+        :type hass: HomeAssistant
+        :param config_entry: The Ramses Extras config entry.
+        :type config_entry: ConfigEntry
+        :rtype: None
+        """
+        self.hass = hass
+        self.config_entry = config_entry
+        self._version = ""
+        self._js_urls: set[str] = set()
+        self._panel_domain: str | None = None
+        self._unsub: Callable[[], None] | None = None
+
+    def wanted(self) -> tuple[str | None, bool, bool]:
+        """Return the ramses_cc domain, and what is switched on.
+
+        Nothing is on without a ramses_cc config entry.
+
+        :returns: ``(cc domain or None, sidebar panel on, card on)``.
+        :rtype: tuple[str | None, bool, bool]
+        """
+        cc_entry = find_cc_entry(self.hass)
+        if cc_entry is None:
+            return None, False, False
+        options = self.config_entry.options
+        return (
+            cc_entry.domain,
+            bool(options.get(OPT_SIDEBAR, True)),
+            bool(options.get(OPT_CARD, True)),
+        )
+
+    async def async_start(self) -> None:
+        """Serve the files, show what is on, and follow changes.
+
+        The files are served once per Home Assistant process; later
+        changes of the ramses_cc or Ramses Extras entries re-sync.
+
+        :rtype: None
+        """
+        if self.hass.http is None:
+            return
+        if not self.hass.data.get(DATA_STATIC_SERVED):
+            await self.hass.http.async_register_static_paths(
+                [StaticPathConfig(STATIC_URL, str(FRONTEND_PATH), True)]
+            )
+            self.hass.data[DATA_STATIC_SERVED] = True
+        self._version = await self.hass.async_add_executor_job(frontend_hash)
+
+        self._unsub = async_dispatcher_connect(
+            self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._on_entry_changed
+        )
+        await self.async_sync()
+
+    @callback
+    def _on_entry_changed(
+        self,
+        change: ConfigEntryChange,
+        entry: ConfigEntry,
+    ) -> None:
+        """Re-check the switches when a relevant entry changes."""
+        if entry.domain in CC_DOMAINS or entry is self.config_entry:
+            self.hass.async_create_task(self.async_sync())
+
+    def _url(self, name: str, cc_domain: str) -> str:
+        """Return the URL of a frontend file, version and domain."""
+        return f"{STATIC_URL}/{name}?v={self._version}&cc={cc_domain}"
+
+    async def async_sync(self) -> None:
+        """Show or hide the panel and the card, as the switches say.
+
+        :rtype: None
+        """
+        cc_domain, sidebar, card = self.wanted()
+
+        js_urls: set[str] = set()
+        if cc_domain is not None:
+            if sidebar:
+                js_urls.add(self._url(ICONS_FILE, cc_domain))
+            if card:
+                js_urls.add(self._url(CARDS_FILE, cc_domain))
+        # Scripts loaded on every page (they apply on the next page
+        # load).
+        for url in self._js_urls - js_urls:
+            frontend.remove_extra_js_url(self.hass, url)
+        for url in js_urls - self._js_urls:
+            frontend.add_extra_js_url(self.hass, url)
+        self._js_urls = js_urls
+
+        panel_domain = cc_domain if sidebar else None
+        if panel_domain == self._panel_domain:
+            return
+        self._remove_panel()
+        if panel_domain is not None:
+            await panel_custom.async_register_panel(
+                self.hass,
+                frontend_url_path=PANEL_URL_PATH,
+                webcomponent_name=PANEL_ELEMENT,
+                module_url=self._url(PANEL_FILE, panel_domain),
+                sidebar_title=PANEL_TITLE,
+                sidebar_icon=PANEL_ICON,
+                require_admin=True,
+            )
+            self._panel_domain = panel_domain
+        _LOGGER.debug(
+            "Web panel: ramses_cc=%s sidebar=%s card=%s",
+            cc_domain,
+            sidebar,
+            card,
+        )
+
+    @callback
+    def _remove_panel(self) -> None:
+        """Remove the panel from the sidebar, if it is there."""
+        if PANEL_URL_PATH in self.hass.data.get(frontend.DATA_PANELS, {}):
+            frontend.async_remove_panel(self.hass, PANEL_URL_PATH)
+        self._panel_domain = None
+
+    @callback
+    def async_stop(self) -> None:
+        """Remove the panel and the card, and stop following changes.
+
+        :rtype: None
+        """
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+        for url in self._js_urls:
+            frontend.remove_extra_js_url(self.hass, url)
+        self._js_urls = set()
+        self._remove_panel()
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the current state, for diagnostics and tests.
+
+        :returns: The panel's cc domain and the scripts it added.
+        :rtype: dict[str, Any]
+        """
+        return {
+            "panel_domain": self._panel_domain,
+            "js_urls": sorted(self._js_urls),
+        }

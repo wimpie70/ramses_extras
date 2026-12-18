@@ -51,7 +51,8 @@
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
           "feature_device_simulator": "Feature: Device Simulator",
-          "feature_floorplan_helper": "Feature: Floorplan Helper"
+          "feature_floorplan_helper": "Feature: Floorplan Helper",
+          "feature_web_panel": "Feature: RAMSES RF Web Panel"
         }
       },
       "device_simulator_warning": {
@@ -72,6 +73,14 @@
         "data": {
           "frontend_log_level": "Frontend log level",
           "log_level": "Log level (backend)"
+        }
+      },
+      "feature_web_panel": {
+        "title": "RAMSES RF Web Panel",
+        "description": "{info}",
+        "data": {
+          "web_panel_sidebar": "Show the sidebar panel",
+          "web_panel_card": "Offer the dashboard card and dashboard"
         }
       },
       "feature_ramses_debugger": {
