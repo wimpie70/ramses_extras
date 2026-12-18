@@ -153,7 +153,10 @@ async def test_calculate_entity_changes_no_spurious_removals(hass) -> None:
     Old state: empty matrix, hello globally enabled -> entities for all devices.
     New state: matrix has temp_control, hello still globally enabled but not
     in the matrix. The diff should only show temp_control entities to create,
-    NOT hello entities to remove.
+    NOT hello entities to remove.  Fallback-generated entities (hello) are
+    excluded from the diff entirely on both sides — they are not owned by
+    the matrix, so they must neither inflate the create list nor trigger
+    removals (issue 364).
     """
     hass.data.setdefault(DOMAIN, {})["devices"] = [MagicMock(id="01:123456")]
 
@@ -186,7 +189,6 @@ async def test_calculate_entity_changes_no_spurious_removals(hass) -> None:
 
     assert set(to_create) == {
         "default.01:123456",
-        "hello.01:123456",
         "temp_control.01:123456",
     }
     assert to_remove == []
@@ -297,6 +299,68 @@ async def test_calculate_entity_changes_explicit_removal(hass) -> None:
     # they cancel out in the diff.  Only temp_control for B is removed.
     assert to_create == []
     assert set(to_remove) == {"temp_control.02:222222"}
+
+
+@pytest.mark.asyncio
+async def test_device_type_filtering_excludes_unsupported(hass) -> None:
+    """Entities are only enumerated for device types that support them.
+
+    humidity_control declares supported_device_types=["HvacVentilator"] —
+    the enumeration must produce entities for a fan but nothing for an
+    HGI gateway, even when the matrix (incorrectly) tracks it (issue 364).
+    """
+    hass.data.setdefault(DOMAIN, {})["devices"] = [
+        MagicMock(id="32:153289"),
+        MagicMock(id="18:149488"),
+    ]
+
+    def fake_tokens(device_id: str) -> set[str] | None:
+        if device_id.replace("_", ":") == "32:153289":
+            return {"HvacVentilator", "FAN"}
+        return {"HgiGateway", "HGI"}
+
+    with patch.object(
+        SimpleEntityManager, "_resolve_device_type_tokens", side_effect=fake_tokens
+    ):
+        manager = SimpleEntityManager(hass, enabled_features={"humidity_control": True})
+        fan_entities = await manager._generate_entity_ids_for_combination(
+            "humidity_control", "32:153289"
+        )
+        hgi_entities = await manager._generate_entity_ids_for_combination(
+            "humidity_control", "18:149488"
+        )
+
+    assert fan_entities, "fan must produce humidity entities"
+    assert all("_32_153289" in e for e in fan_entities)
+    assert hgi_entities == [], "non-fan device must produce no humidity entities"
+
+
+@pytest.mark.asyncio
+async def test_device_type_filtering_unknown_device_unfiltered(hass) -> None:
+    """An unresolvable device must not be filtered (safe direction).
+
+    When the device type cannot be resolved (device offline, ramses_cc not
+    ready, tests), enumeration falls back to including everything rather
+    than risking dropping entities that should exist.
+    """
+    hass.data.setdefault(DOMAIN, {})["devices"] = [MagicMock(id="32:153289")]
+
+    with patch.object(
+        SimpleEntityManager, "_resolve_device_type_tokens", return_value=None
+    ):
+        manager = SimpleEntityManager(hass, enabled_features={"humidity_control": True})
+        entities = await manager._generate_entity_ids_for_combination(
+            "humidity_control", "32:153289"
+        )
+
+    assert len(entities) > 0
+
+
+def test_resolve_device_type_tokens_mock_device_returns_none(hass) -> None:
+    """Mock/unresolvable devices yield None — the no-filtering sentinel."""
+    manager = SimpleEntityManager(hass)
+    # No ramses_cc entries in the test harness — nothing resolves.
+    assert manager._resolve_device_type_tokens("32:153289") is None
 
 
 @pytest.mark.asyncio

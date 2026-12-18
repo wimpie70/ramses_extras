@@ -1837,10 +1837,24 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             info_text += "Entities will be created/updated automatically based"
             info_text += " on your device selections.\n"
 
-        # Add matrix state summary
-        info_text += "\n📊 **Configuration Summary**: "
-        info_text += f"{len(matrix.get_all_enabled_combinations())} "
-        info_text += "active device-feature combinations"
+        # Add matrix state summary — scoped to the feature just configured:
+        # counting the whole matrix here is meaningless to the user, who
+        # only changed one feature's device selection (issue 364).
+        if hasattr(self, "_selected_feature") and self._selected_feature:
+            feature_devices = matrix.get_enabled_devices_for_feature(
+                self._selected_feature
+            )
+            summary_name = AVAILABLE_FEATURES.get(self._selected_feature, {}).get(
+                "name", self._selected_feature
+            )
+            info_text += "\n📊 **Configuration Summary**: "
+            info_text += f"{summary_name} enabled for "
+            info_text += f"{len(feature_devices)} device"
+            info_text += "s" if len(feature_devices) != 1 else ""
+        else:
+            info_text += "\n📊 **Configuration Summary**: "
+            info_text += f"{len(matrix.get_all_enabled_combinations())} "
+            info_text += "active device-feature combinations"
 
         return self.async_show_form(
             step_id="matrix_confirm",
