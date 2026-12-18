@@ -833,7 +833,7 @@ class CO2AutomationManager(ExtrasBaseAutomation):
             label = str(area_sensor.get("label") or area_id)
             zone_id = str(area_sensor.get("zone_id") or "").strip() or None
             threshold = self._resolve_area_threshold(area_sensor, threshold_default)
-            t2 = self._resolve_area_high_threshold(area_sensor)
+            t2 = self._resolve_area_high_threshold(area_sensor, device_id)
 
             source_result = self._evaluate_source_trigger(
                 source_states,
@@ -867,7 +867,9 @@ class CO2AutomationManager(ExtrasBaseAutomation):
             deactivation_hysteresis=deact_hyst,
         )
         if internal_result is not None:
-            internal_result["high_threshold"] = self.config.high_threshold
+            internal_result["high_threshold"] = int(
+                self.config.get_device_value(device_id, "high_threshold", 1200)
+            )
             triggered.append(internal_result)
 
         if not triggered:
@@ -910,17 +912,20 @@ class CO2AutomationManager(ExtrasBaseAutomation):
     def _resolve_area_high_threshold(
         self,
         area_sensor: dict[str, Any],
+        device_id: str = "",
     ) -> int:
         """Resolve the per-area high band threshold (issue 357).
 
-        ``co2_high_threshold`` on the area mapping overrides the global
-        config value; absent or zero means inherit the global setting.
+        ``co2_high_threshold`` on the area mapping overrides the per-device
+        config value; absent or zero means inherit the device setting.
         """
         try:
             t2 = int(area_sensor.get("co2_high_threshold") or 0)
         except TypeError, ValueError:
             t2 = 0
-        return t2 or self.config.high_threshold
+        if t2:
+            return t2
+        return int(self.config.get_device_value(device_id, "high_threshold", 1200))
 
     def _evaluate_source_trigger(
         self,
@@ -1029,7 +1034,7 @@ class CO2AutomationManager(ExtrasBaseAutomation):
                 return int(float(state.state))
             except TypeError, ValueError:
                 pass
-        return int(self.config.default_threshold)
+        return int(self.config.get_device_value(device_id, "default_threshold", 800))
 
     def _get_activation_hysteresis(self, device_id: str) -> int:
         """Resolve activation hysteresis from number entity when available."""
@@ -1042,7 +1047,7 @@ class CO2AutomationManager(ExtrasBaseAutomation):
                 return int(float(state.state))
             except TypeError, ValueError:
                 pass
-        return int(self.config.activation_hysteresis)
+        return int(self.config.get_device_value(device_id, "activation_hysteresis", 25))
 
     def _get_deactivation_hysteresis(self, device_id: str) -> int:
         """Resolve deactivation hysteresis from number entity when available."""
@@ -1055,7 +1060,9 @@ class CO2AutomationManager(ExtrasBaseAutomation):
                 return int(float(state.state))
             except TypeError, ValueError:
                 pass
-        return int(self.config.deactivation_hysteresis)
+        return int(
+            self.config.get_device_value(device_id, "deactivation_hysteresis", -25)
+        )
 
     async def _update_automation_status(
         self,
@@ -1146,8 +1153,13 @@ class CO2AutomationManager(ExtrasBaseAutomation):
         the hysteresis.  State is tracked per device.  A per-area high
         threshold overrides the global config when given.
         """
-        t2 = high_threshold or self.config.high_threshold
-        margin = max(self.config.activation_hysteresis, 0)
+        t2 = high_threshold or int(
+            self.config.get_device_value(device_id, "high_threshold", 1200)
+        )
+        margin = max(
+            int(self.config.get_device_value(device_id, "activation_hysteresis", 25)),
+            0,
+        )
         bands: dict[str, str] | None = getattr(self, "_bands_by_device", None)
         if bands is None:
             bands = {}
