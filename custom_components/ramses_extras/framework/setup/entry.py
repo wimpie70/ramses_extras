@@ -503,6 +503,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "sections (one-way, global keys removed)"
             )
         if spike_migrated or per_fan_migrated:
+            from ..helpers.config.backup import (
+                async_backup_options_before_migration,
+            )
+
+            names = []
+            if spike_migrated:
+                names.append("indoor_spike_to_humidity_control")
+            if per_fan_migrated:
+                names.append("co2_temp_settings_to_per_device")
+            await async_backup_options_before_migration(hass, entry, names)
             hass.config_entries.async_update_entry(entry, options=new_options)
     except Exception as err:  # migration must never break setup
         _LOGGER.warning("Indoor spike config migration failed: %s", err)
