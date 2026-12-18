@@ -286,6 +286,114 @@ def migrate_zones_section(section: dict[str, Any]) -> dict[str, Any]:
     return {CONFIG_FANS_KEY: migrated_fans}
 
 
+# Indoor spike detection config historically lived in sensor_control under
+# ``sources.indoor_humidity.spike_*``.  It is detection tuning for the
+# humidity_control decision logic, so it now lives in the humidity_control
+# feature section (per device, alongside the overrun settings).  The move is
+# one-way: the old location is emptied by the startup migration, and the
+# sensor_control resolver keeps reading it as a deprecated fallback during
+# the transition (issue 365).
+INDOOR_SPIKE_KEYS = (
+    "spike_enabled",
+    "spike_rise_percent",
+    "spike_window_minutes",
+    "spike_ignore_outdoor",
+)
+
+
+def migrate_indoor_spike_to_humidity_control(
+    options: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Move indoor spike config from sensor_control to humidity_control.
+
+    Scans both sensor_control stores (the legacy loose section and the
+    canonical ``ramses_extras.features`` section) for ``spike_*`` keys in
+    ``sources.indoor_humidity``, moves them into the humidity_control
+    sections (both stores, same dual-write pattern the config flow uses),
+    and removes them from the old location.  Existing keys in the new
+    location win — the move never overwrites explicit new-style config.
+
+    :param options: Config entry options (not mutated)
+    :return: Tuple of (new options, whether anything changed)
+    """
+    new_options = deepcopy(options)
+    changed = False
+    moved: dict[str, dict[str, Any]] = {}
+
+    def _extract(indoor_humidity: Any, device_key: str) -> None:
+        nonlocal changed
+        if not isinstance(indoor_humidity, dict):
+            return
+        collected = {
+            key: indoor_humidity.pop(key)
+            for key in INDOOR_SPIKE_KEYS
+            if key in indoor_humidity
+        }
+        if collected:
+            moved.setdefault(normalize_device_id(device_key), {}).update(collected)
+            changed = True
+
+    # Legacy loose store: options["sensor_control"]["sources"][device_key]
+    # ["indoor_humidity"] — grouped by section key rather than by device.
+    legacy_sc = new_options.get(FEATURE_SENSOR_CONTROL)
+    if isinstance(legacy_sc, dict):
+        sources = legacy_sc.get("sources")
+        if isinstance(sources, dict):
+            for device_key, source_cfg in sources.items():
+                if isinstance(source_cfg, dict):
+                    _extract(source_cfg.get("indoor_humidity"), str(device_key))
+
+    # Canonical store: ramses_extras.features.sensor_control.devices[device]
+    # .sources.indoor_humidity
+    root = new_options.get(CONFIG_ROOT_KEY)
+    root = root if isinstance(root, dict) else {}
+    features = root.get(CONFIG_FEATURES_KEY)
+    features = features if isinstance(features, dict) else {}
+    canonical_sc = features.get(FEATURE_SENSOR_CONTROL)
+    if isinstance(canonical_sc, dict):
+        devices = canonical_sc.get(CONFIG_DEVICES_KEY)
+        if isinstance(devices, dict):
+            for device_key, device_cfg in devices.items():
+                if not isinstance(device_cfg, dict):
+                    continue
+                dev_sources = device_cfg.get("sources")
+                if isinstance(dev_sources, dict):
+                    _extract(dev_sources.get("indoor_humidity"), str(device_key))
+
+    if not moved:
+        return new_options, changed
+
+    # Write into both humidity_control stores without overwriting keys that
+    # are already set there explicitly.
+    def _write_humidity_section(section: Any) -> None:
+        if not isinstance(section, dict):
+            return
+        for device_id, spike in moved.items():
+            device_key = device_id.replace(":", "_")
+            device_cfg = section.setdefault(device_key, {})
+            if not isinstance(device_cfg, dict):
+                continue
+            for key, value in spike.items():
+                device_cfg.setdefault(key, deepcopy(value))
+
+    legacy_hum = new_options.get("humidity_control")
+    if isinstance(legacy_hum, dict):
+        _write_humidity_section(legacy_hum)
+    else:
+        new_options["humidity_control"] = {}
+        _write_humidity_section(new_options["humidity_control"])
+
+    # Write the (possibly newly created) root back — it may not have
+    # existed in the input options at all.
+    new_options[CONFIG_ROOT_KEY] = root
+    canonical_features = root.setdefault(CONFIG_FEATURES_KEY, {})
+    if isinstance(canonical_features, dict):
+        canonical_hum = canonical_features.setdefault("humidity_control", {})
+        _write_humidity_section(canonical_hum)
+
+    return new_options, changed
+
+
 def get_migrated_feature_section(
     raw_config: dict[str, Any], feature_id: str
 ) -> dict[str, Any]:
@@ -294,7 +402,9 @@ def get_migrated_feature_section(
 
 
 __all__ = [
+    "INDOOR_SPIKE_KEYS",
     "get_migrated_feature_section",
+    "migrate_indoor_spike_to_humidity_control",
     "migrate_feature_section",
     "migrate_remote_binding_section",
     "migrate_sensor_control_section",

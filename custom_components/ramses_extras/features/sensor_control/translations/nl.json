@@ -66,7 +66,7 @@
     "zone_details": "Zone Details:",
     "review_before_saving": "Controleer de zone details hierboven voordat je opslaat.",
     "copy_yaml_save": "Kopieer de YAML hieronder om je zone configuratie op te slaan:",
-    "internal_sensors_description": "Configureer interne sensorbronnen voor apparaat: `{device_id}`\n\nDefinieer welke sensoren gebruikt moeten worden. In plaats van de standaard interne sensoren kun je andere (externe) sensoren van jouw keuze toewijzen.",
+    "internal_sensors_description": "Configureer interne sensorbronnen voor apparaat: `{device_id}`\n\nDefinieer welke sensoren gebruikt moeten worden. In plaats van de standaard interne sensoren kun je andere (externe) sensoren van jouw keuze toewijzen.\n\n**Let op:** spike-detectie-instellingen zijn verplaatst naar de Humidity Control feature — configureer ze per ventilator in de humidity-instellingenstap. Spike-afstelling per gebied blijft in de gebiedseditor.",
     "edit_zone_title": "Zone Bewerken",
     "add_zone_title": "Zone Toevoegen",
     "zone_id_unique_note": "Zone ID moet uniek zijn binnen deze FAN.",

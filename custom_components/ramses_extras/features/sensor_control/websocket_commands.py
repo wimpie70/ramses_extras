@@ -213,9 +213,6 @@ async def ws_set_spike_ignore_outdoor(
     spike_ignore_outdoor = bool(msg.get("spike_ignore_outdoor", False))
 
     try:
-        from ...framework.helpers.config.migration import (
-            get_migrated_feature_section,
-        )
         from ...framework.helpers.config.model import normalize_device_id
 
         config_entry = hass.data.get(DOMAIN, {}).get("config_entry")
@@ -225,37 +222,37 @@ async def ws_set_spike_ignore_outdoor(
             )
             return
 
+        # Spike config lives in the humidity_control per-device section
+        # since issue 365 — write both stores like the humidity config flow.
         options = dict(config_entry.options)
-        sc_section = get_migrated_feature_section(options, "sensor_control")
-        devices = sc_section.get("devices", {})
-        if not isinstance(devices, dict):
-            devices = {}
-        norm_id = normalize_device_id(device_id)
-        dev_cfg = devices.get(norm_id, {})
-        if not isinstance(dev_cfg, dict):
-            dev_cfg = {}
-        sources = dev_cfg.get("sources", {})
-        if not isinstance(sources, dict):
-            sources = {}
-        indoor_hum = sources.get("indoor_humidity", {})
-        if not isinstance(indoor_hum, dict):
-            indoor_hum = {}
-        indoor_hum["spike_ignore_outdoor"] = spike_ignore_outdoor
-        sources["indoor_humidity"] = indoor_hum
-        dev_cfg["sources"] = sources
-        devices[norm_id] = dev_cfg
-        sc_section["devices"] = devices
+        dev_key = normalize_device_id(device_id).replace(":", "_")
 
-        from .config_flow import _persist_sensor_control_section
+        legacy_section = options.get("humidity_control")
+        legacy_section = legacy_section if isinstance(legacy_section, dict) else {}
+        legacy_section = dict(legacy_section)
+        legacy_dev = legacy_section.get(dev_key)
+        legacy_dev = dict(legacy_dev) if isinstance(legacy_dev, dict) else {}
+        legacy_dev["spike_ignore_outdoor"] = spike_ignore_outdoor
+        legacy_section[dev_key] = legacy_dev
+        options["humidity_control"] = legacy_section
 
-        # Build a minimal flow-like object with the required attributes
-        class _FlowShim:
-            def __init__(self, hass: Any, entry: Any) -> None:
-                self.hass = hass
-                self._config_entry = entry
+        root = options.get("ramses_extras")
+        root = dict(root) if isinstance(root, dict) else {}
+        features = root.get("features")
+        features = dict(features) if isinstance(features, dict) else {}
+        canonical_section = features.get("humidity_control")
+        canonical_section = (
+            dict(canonical_section) if isinstance(canonical_section, dict) else {}
+        )
+        canonical_dev = canonical_section.get(dev_key)
+        canonical_dev = dict(canonical_dev) if isinstance(canonical_dev, dict) else {}
+        canonical_dev["spike_ignore_outdoor"] = spike_ignore_outdoor
+        canonical_section[dev_key] = canonical_dev
+        features["humidity_control"] = canonical_section
+        root["features"] = features
+        options["ramses_extras"] = root
 
-        flow = _FlowShim(hass, config_entry)
-        _persist_sensor_control_section(flow, options, sc_section)
+        hass.config_entries.async_update_entry(config_entry, options=options)
 
         _LOGGER.info(
             "Set spike_ignore_outdoor=%s for device %s",

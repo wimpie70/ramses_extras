@@ -354,3 +354,135 @@ def test_migrate_to_canonical_config_ramses_extras_framework() -> None:
 
     framework = result["ramses_extras"]["framework"]
     assert "debug_levels" in framework
+
+
+class TestMigrateIndoorSpikeToHumidityControl:
+    """One-way migration of spike keys: sensor_control sources.indoor_humidity
+    -> humidity_control per-device section (issue 365)."""
+
+    def _legacy_sc_sources(self) -> dict:
+        """Legacy loose shape: sensor_control["sources"][dev]["indoor_humidity"]."""
+        return {
+            "indoor_humidity": {
+                "kind": "internal",
+                "spike_enabled": True,
+                "spike_rise_percent": 15.0,
+                "spike_window_minutes": 3,
+                "spike_ignore_outdoor": True,
+            }
+        }
+
+    def test_moves_spike_keys_from_legacy_loose_sections(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}},
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+
+        assert changed is True
+        hum = new_options["humidity_control"]["32_153289"]
+        assert hum["spike_enabled"] is True
+        assert hum["spike_rise_percent"] == 15.0
+        assert hum["spike_window_minutes"] == 3
+        assert hum["spike_ignore_outdoor"] is True
+        # old location emptied, non-spike keys preserved
+        indoor = new_options["sensor_control"]["sources"]["32_153289"][
+            "indoor_humidity"
+        ]
+        assert indoor == {"kind": "internal"}
+        # input not mutated
+        assert (
+            options["sensor_control"]["sources"]["32_153289"]["indoor_humidity"][
+                "spike_enabled"
+            ]
+            is True
+        )
+
+    def test_moves_from_canonical_devices_shape(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "ramses_extras": {
+                "features": {
+                    "sensor_control": {
+                        "devices": {
+                            "32:153289": {
+                                "sources": {
+                                    "indoor_humidity": {
+                                        "spike_enabled": True,
+                                        "spike_rise_percent": 20.0,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+
+        assert changed is True
+        canonical_hum = new_options["ramses_extras"]["features"]["humidity_control"]
+        dev = canonical_hum.get("32_153289") or canonical_hum.get("32:153289")
+        assert dev is not None
+        assert dev["spike_enabled"] is True
+        assert dev["spike_rise_percent"] == 20.0
+
+    def test_writes_both_humidity_stores(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}}
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+
+        assert "32_153289" in new_options["humidity_control"]
+        canonical = new_options["ramses_extras"]["features"]["humidity_control"]
+        assert "32_153289" in canonical
+
+    def test_noop_when_no_spike_keys(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {"sensor_control": {"sources": {"32_153289": {}}}}
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+        assert changed is False
+        assert new_options == options
+
+    def test_noop_when_already_migrated(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}}
+        }
+        once, _ = migrate_indoor_spike_to_humidity_control(options)
+        twice, changed = migrate_indoor_spike_to_humidity_control(once)
+        assert changed is False
+        assert twice == once
+
+    def test_preserves_existing_humidity_settings(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}},
+            "humidity_control": {
+                "32_153289": {"overrun_minutes": 30, "overrun_speed": "low"}
+            },
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+        hum = new_options["humidity_control"]["32_153289"]
+        assert hum["overrun_minutes"] == 30
+        assert hum["overrun_speed"] == "low"
+        assert hum["spike_enabled"] is True

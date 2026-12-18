@@ -66,7 +66,7 @@
     "zone_details": "Zone Details:",
     "review_before_saving": "Review the zone details above before saving.",
     "copy_yaml_save": "Copy the YAML below to save your zone configuration:",
-    "internal_sensors_description": "Configure internal sensor sources for device: `{device_id}`\n\nDefine what sensors should be used. Instead of the standard internal sensors you can map other (external) sensors of your choice.",
+    "internal_sensors_description": "Configure internal sensor sources for device: `{device_id}`\n\nDefine what sensors should be used. Instead of the standard internal sensors you can map other (external) sensors of your choice.\n\n**Note:** spike detection tuning moved to the Humidity Control feature — configure it per fan in the humidity settings step. Per-area spike tuning stays in the area editor.",
     "edit_zone_title": "Edit Zone",
     "add_zone_title": "Add Zone",
     "zone_id_unique_note": "Zone ID must be unique within this FAN.",

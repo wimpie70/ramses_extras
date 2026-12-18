@@ -97,7 +97,14 @@
           "svg_mode": "SVG mode",
           "custom_svg_path": "Custom SVG path (e.g. /local/.../my-plan.svg)",
           "icon_overrides": "Icon overrides (TARGET=icon per line)",
-          "editor": "Plan editor (the source of truth for the map)"
+          "editor": "Plan editor (the source of truth for the map)",
+          "enabled": "Enabled",
+          "overrun_minutes": "Overrun minutes (0 = disabled)",
+          "overrun_speed": "Overrun fan speed",
+          "spike_enabled": "Indoor humidity spike detection",
+          "spike_rise_percent": "Spike rise threshold (%RH)",
+          "spike_window_minutes": "Spike detection window (minutes)",
+          "spike_ignore_outdoor": "Suppress spike when outdoor humidity is high"
         }
       },
       "device_selection": {

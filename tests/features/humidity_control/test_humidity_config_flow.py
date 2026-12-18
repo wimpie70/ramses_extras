@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.ramses_extras.features.humidity_control.config_flow import (
-    _get_device_overrun_defaults,
+    _get_device_settings_defaults,
     _persist_overrun_settings,
     async_step_humidity_control_config,
 )
@@ -55,7 +55,7 @@ class TestDeviceOverrunDefaults:
     """Reading defaults must use the same keys the entities write."""
 
     def test_defaults_when_unset(self, mock_flow):
-        defaults = _get_device_overrun_defaults(mock_flow, "32:153289")
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
         assert defaults["overrun_minutes"] == 0
         assert defaults["overrun_speed"] == "medium"
 
@@ -65,7 +65,7 @@ class TestDeviceOverrunDefaults:
                 "32_153289": {"overrun_minutes": 15, "overrun_speed": "low"}
             }
         }
-        defaults = _get_device_overrun_defaults(mock_flow, "32:153289")
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
         assert defaults["overrun_minutes"] == 15
         assert defaults["overrun_speed"] == "low"
 
@@ -79,7 +79,7 @@ class TestDeviceOverrunDefaults:
                 }
             }
         }
-        defaults = _get_device_overrun_defaults(mock_flow, "32:153289")
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
         assert defaults["overrun_minutes"] == 30
         assert defaults["overrun_speed"] == "low"
 
@@ -252,3 +252,120 @@ class TestHumidityControlConfigStep:
         helper.set_enabled_devices_for_feature.assert_called_with(
             "humidity_control", ["32:153289", "32:999999"]
         )
+
+
+class TestSpikeDefaults:
+    """Spike defaults: new location first, deprecated sensor_control fallback
+    for pre-migration configs (issue 365)."""
+
+    def test_spike_defaults_when_unset(self, mock_flow):
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
+        assert defaults["spike_enabled"] is False
+        assert defaults["spike_rise_percent"] == 10.0
+        assert defaults["spike_window_minutes"] == 5
+        assert defaults["spike_ignore_outdoor"] is False
+
+    def test_spike_defaults_from_humidity_section(self, mock_flow):
+        mock_flow._config_entry.options = {
+            "humidity_control": {
+                "32_153289": {
+                    "spike_enabled": True,
+                    "spike_rise_percent": 22.0,
+                    "spike_window_minutes": 7,
+                    "spike_ignore_outdoor": True,
+                }
+            }
+        }
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
+        assert defaults["spike_enabled"] is True
+        assert defaults["spike_rise_percent"] == 22.0
+        assert defaults["spike_window_minutes"] == 7
+        assert defaults["spike_ignore_outdoor"] is True
+
+    def test_spike_defaults_fallback_to_deprecated_sensor_control(self, mock_flow):
+        """Pre-migration configs still surface their values in the form."""
+        mock_flow._config_entry.options = {
+            "ramses_extras": {
+                "features": {
+                    "sensor_control": {
+                        "devices": {
+                            "32:153289": {
+                                "sources": {
+                                    "indoor_humidity": {
+                                        "kind": "internal",
+                                        "spike_enabled": True,
+                                        "spike_rise_percent": 18.0,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
+        assert defaults["spike_enabled"] is True
+        assert defaults["spike_rise_percent"] == 18.0
+        # untouched keys fall back to defaults, not deprecated noise
+        assert defaults["spike_window_minutes"] == 5
+
+    def test_new_location_wins_over_deprecated(self, mock_flow):
+        mock_flow._config_entry.options = {
+            "humidity_control": {"32_153289": {"spike_rise_percent": 30.0}},
+            "ramses_extras": {
+                "features": {
+                    "sensor_control": {
+                        "devices": {
+                            "32:153289": {
+                                "sources": {
+                                    "indoor_humidity": {"spike_rise_percent": 5.0}
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        defaults = _get_device_settings_defaults(mock_flow, "32:153289")
+        assert defaults["spike_rise_percent"] == 30.0
+
+    async def test_settings_schema_includes_spike_fields(self, mock_flow):
+        mock_flow._humidity_stage = None
+        await async_step_humidity_control_config(mock_flow, None)
+
+        schema = mock_flow.async_show_form.call_args.kwargs["data_schema"]
+        keys = {str(k) for k in schema.schema}
+        assert {
+            "spike_enabled",
+            "spike_rise_percent",
+            "spike_window_minutes",
+            "spike_ignore_outdoor",
+        } <= keys
+
+    async def test_settings_submit_persists_spike_keys(self, mock_flow):
+        mock_flow._humidity_stage = "settings"
+        mock_flow._humidity_fan = "32:153289"
+        helper = mock_flow._get_config_flow_helper()
+        helper.get_enabled_devices_for_feature.return_value = ["32:153289"]
+
+        await async_step_humidity_control_config(
+            mock_flow,
+            {
+                "enabled": True,
+                "overrun_minutes": 10,
+                "overrun_speed": "medium",
+                "spike_enabled": True,
+                "spike_rise_percent": 20.0,
+                "spike_window_minutes": 6,
+                "spike_ignore_outdoor": True,
+            },
+        )
+
+        options = mock_flow.hass.config_entries.async_update_entry.call_args.kwargs[
+            "options"
+        ]
+        dev = options["humidity_control"]["32_153289"]
+        assert dev["spike_enabled"] is True
+        assert dev["spike_rise_percent"] == 20.0
+        assert dev["spike_window_minutes"] == 6
+        assert dev["spike_ignore_outdoor"] is True
