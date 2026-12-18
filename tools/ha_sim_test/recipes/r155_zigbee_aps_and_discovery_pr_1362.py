@@ -307,6 +307,10 @@ async def test_ramses_cc_pr_1362():
     )
 
     hass, _, _, _, _ = make_zha_hass()
+    zha_cfg_entry = SimpleNamespace(entry_id="zha_cfg_entry_1")
+    hass.config_entries.async_entries = lambda domain=None: (
+        [zha_cfg_entry] if domain == "zha" else []
+    )
     dev_entry = SimpleNamespace(
         id="dev_zha_esp32c6",
         model="Ramses_esp32c6",
@@ -314,12 +318,21 @@ async def test_ramses_cc_pr_1362():
         name_by_user=None,
         identifiers={("zha", IEEE)},
         sw_version="0x00060000",
+        config_entry_id="zha_cfg_entry_1",
     )
     fake_reg = MagicMock()
-    fake_reg.devices = {"dev_zha_esp32c6": dev_entry}
+
+    class _FakeDevices(dict):
+        def get_devices_for_config_entry_id(self, entry_id):
+            return [dev_entry] if entry_id == "zha_cfg_entry_1" else []
+
+    fake_reg.devices = _FakeDevices({"dev_zha_esp32c6": dev_entry})
     fake_reg.async_get.side_effect = lambda d_id: fake_reg.devices.get(d_id)
     fake_reg.async_get_device.side_effect = lambda identifiers=None: (
         dev_entry if identifiers == {("zha", IEEE)} else None
+    )
+    fake_reg.async_get_devices.side_effect = lambda identifiers=None, **_kw: (
+        [dev_entry] if identifiers == {("zha", IEEE)} else []
     )
 
     with (
