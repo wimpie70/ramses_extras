@@ -250,3 +250,54 @@ async def test_ws_set_abs_temperature_kind_preserves_existing(hass, connection):
     assert out["temperature"]["kind"] == "internal_supply"
     assert out["humidity"] == {"kind": "external", "entity": "sensor.x"}
     assert "32:000000" in cfg
+
+
+ws_set_spike_ignore_outdoor = websocket.ws_set_spike_ignore_outdoor.__wrapped__
+
+
+async def test_ws_set_spike_ignore_outdoor_writes_humidity_section(hass, connection):
+    """spike_ignore_outdoor writes to the humidity_control per-device section
+    in both stores since issue 365 — never the sensor_control sources."""
+    entry = hass.data[DOMAIN]["config_entry"]
+    entry.options = {}
+    hass.config_entries = MagicMock()
+
+    await ws_set_spike_ignore_outdoor(
+        hass,
+        connection,
+        {"id": 40, "device_id": "32:153289", "spike_ignore_outdoor": True},
+    )
+
+    connection.send_result.assert_called_once()
+    update_call = hass.config_entries.async_update_entry.call_args
+    assert update_call is not None
+    options = update_call.kwargs["options"]
+    legacy = options["humidity_control"]["32_153289"]
+    assert legacy["spike_ignore_outdoor"] is True
+    canonical = options["ramses_extras"]["features"]["humidity_control"]["32_153289"]
+    assert canonical["spike_ignore_outdoor"] is True
+    # nothing written to the deprecated location
+    assert "sensor_control" not in options.get("ramses_extras", {}).get("features", {})
+
+
+async def test_ws_set_spike_ignore_outdoor_preserves_existing(hass, connection):
+    """Existing humidity settings for the device survive the write."""
+    entry = hass.data[DOMAIN]["config_entry"]
+    entry.options = {
+        "humidity_control": {
+            "32_153289": {"overrun_minutes": 25, "spike_enabled": True}
+        }
+    }
+    hass.config_entries = MagicMock()
+
+    await ws_set_spike_ignore_outdoor(
+        hass,
+        connection,
+        {"id": 41, "device_id": "32:153289", "spike_ignore_outdoor": False},
+    )
+
+    options = hass.config_entries.async_update_entry.call_args.kwargs["options"]
+    dev = options["humidity_control"]["32_153289"]
+    assert dev["overrun_minutes"] == 25
+    assert dev["spike_enabled"] is True
+    assert dev["spike_ignore_outdoor"] is False

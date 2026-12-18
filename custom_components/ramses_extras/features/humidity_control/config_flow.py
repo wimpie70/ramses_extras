@@ -32,7 +32,14 @@ def _device_key(device_id: str) -> str:
     return str(device_id).replace(":", "_")
 
 
-def _get_device_overrun_defaults(flow: Any, device_id: str) -> dict[str, Any]:
+def _get_device_settings_defaults(flow: Any, device_id: str) -> dict[str, Any]:
+    """Read stored per-device settings (defaults when unset).
+
+    Spike detection tuning moved here from sensor_control's Internal Fan
+    Sensors editor (issue 365); for configs that predate the startup
+    migration, fall back to reading the deprecated sensor_control location
+    so the form shows the user's actual values.
+    """
     options = dict(flow._config_entry.options or {})
     merged = dict(flow._config_entry.data or {})
     merged.update(options)
@@ -41,9 +48,32 @@ def _get_device_overrun_defaults(flow: Any, device_id: str) -> dict[str, Any]:
     device_cfg = section.get(_device_key(device_id))
     device_cfg = device_cfg if isinstance(device_cfg, dict) else {}
 
+    deprecated: dict[str, Any] = {}
+    sc_section = get_migrated_feature_section(merged, "sensor_control")
+    sc_devices = sc_section.get("devices")
+    if isinstance(sc_devices, dict):
+        for candidate in (str(device_id), str(device_id).replace(":", "_")):
+            dev_cfg = sc_devices.get(candidate)
+            if isinstance(dev_cfg, dict):
+                sources = dev_cfg.get("sources")
+                if isinstance(sources, dict):
+                    indoor_hum = sources.get("indoor_humidity")
+                    if isinstance(indoor_hum, dict):
+                        deprecated = indoor_hum
+                        break
+
+    def _spike(key: str, fallback: Any) -> Any:
+        if key in device_cfg:
+            return device_cfg[key]
+        return deprecated.get(key, fallback)
+
     return {
         "overrun_minutes": float(device_cfg.get("overrun_minutes", 0)),
         "overrun_speed": str(device_cfg.get("overrun_speed", "medium")),
+        "spike_enabled": bool(_spike("spike_enabled", False)),
+        "spike_rise_percent": float(_spike("spike_rise_percent", 10.0)),
+        "spike_window_minutes": int(_spike("spike_window_minutes", 5)),
+        "spike_ignore_outdoor": bool(_spike("spike_ignore_outdoor", False)),
     }
 
 
@@ -197,10 +227,8 @@ async def async_step_humidity_control_config(
         info_text = f"💧 **{feature_name}**\n\n"
         info_text += (
             "Select a fan to configure its humidity control. Enabled fans "
-            "are marked. Spike detection sensitivity is configured in "
-            "Sensor Control — per sensor in Internal Fan Sensors and per "
-            "area in the area editor, which also holds per-area overrun "
-            "overrides."
+            "are marked. Per-area spike tuning and overrun overrides are "
+            "configured in the Sensor Control area editor."
         )
         return cast(
             "ConfigFlowResult",
@@ -235,6 +263,16 @@ async def async_step_humidity_control_config(
             settings["overrun_minutes"] = float(user_input["overrun_minutes"])
         if user_input.get("overrun_speed") is not None:
             settings["overrun_speed"] = str(user_input["overrun_speed"])
+        settings["spike_enabled"] = bool(user_input.get("spike_enabled", False))
+        settings["spike_rise_percent"] = float(
+            user_input.get("spike_rise_percent") or 10.0
+        )
+        settings["spike_window_minutes"] = int(
+            user_input.get("spike_window_minutes") or 5
+        )
+        settings["spike_ignore_outdoor"] = bool(
+            user_input.get("spike_ignore_outdoor", False)
+        )
         if settings:
             _persist_overrun_settings(flow, device_id, settings)
 
@@ -243,7 +281,7 @@ async def async_step_humidity_control_config(
             return await async_step_humidity_control_config(flow, None)
         return await _finish()
 
-    defaults = _get_device_overrun_defaults(flow, device_id)
+    defaults = _get_device_settings_defaults(flow, device_id)
     is_enabled = device_id in _enabled_fans()
     schema = vol.Schema(
         {
@@ -270,6 +308,32 @@ async def async_step_humidity_control_config(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
+            vol.Required("spike_enabled", default=defaults["spike_enabled"]): bool,
+            vol.Required(
+                "spike_rise_percent", default=defaults["spike_rise_percent"]
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=1,
+                    max=50,
+                    step=0.5,
+                    mode=selector.NumberSelectorMode.BOX,
+                    unit_of_measurement="%",
+                )
+            ),
+            vol.Required(
+                "spike_window_minutes", default=defaults["spike_window_minutes"]
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=1,
+                    max=60,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                    unit_of_measurement="min",
+                )
+            ),
+            vol.Required(
+                "spike_ignore_outdoor", default=defaults["spike_ignore_outdoor"]
+            ): bool,
         }
     )
     info_text = f"💧 **{feature_name}** — `{label}`\n\n"
@@ -277,8 +341,12 @@ async def async_step_humidity_control_config(
         "Humidity control settings for this fan. The overrun values are "
         "the same as the `number.overrun_minutes_*` / "
         "`select.overrun_speed_*` entities — editing either side updates "
-        "both. overrun_minutes 0 disables the fallback overrun. Per-area "
-        "overrides live in the sensor_control area editor."
+        "both. overrun_minutes 0 disables the fallback overrun.\n\n"
+        "**Spike detection** triggers a boost when indoor humidity rises "
+        "fast (e.g. shower): rise percent within the window starts it; "
+        "ignore outdoor suppresses it when outdoor absolute humidity is "
+        "high. Per-area spike tuning and overrun overrides live in the "
+        "sensor_control area editor."
     )
     return cast(
         "ConfigFlowResult",

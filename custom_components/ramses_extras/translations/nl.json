@@ -72,7 +72,14 @@
           "enabled_devices": "Apparaten om in te schakelen",
           "svg_mode": "SVG-modus",
           "custom_svg_path": "Eigen SVG-pad (bijv. /local/.../mijn-plattegrond.svg)",
-          "icon_overrides": "Icoon-overschrijvingen (DOEL=icoon per regel)"
+          "icon_overrides": "Icoon-overschrijvingen (DOEL=icoon per regel)",
+          "enabled": "Ingeschakeld",
+          "overrun_minutes": "Naloopminuten (0 = uitgeschakeld)",
+          "overrun_speed": "Ventilatorsnelheid tijdens nalopen",
+          "spike_enabled": "Spike-detectie binnenvochtigheid",
+          "spike_rise_percent": "Spike-stijgingsdrempel (%RV)",
+          "spike_window_minutes": "Spike-detectievenster (minuten)",
+          "spike_ignore_outdoor": "Spike onderdrukken bij hoge buitenvochtigheid"
         }
       },
       "device_selection": {

@@ -476,6 +476,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     apply_log_level_from_entry(entry)
 
+    # One-way storage migrations — must run before the update listener is
+    # registered below so the write cannot trigger a reload-during-setup,
+    # and before feature instances read their config (issue 365).
+    try:
+        from ..helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        merged_options = dict(entry.options or {})
+        new_options, spike_migrated = migrate_indoor_spike_to_humidity_control(
+            merged_options
+        )
+        if spike_migrated:
+            hass.config_entries.async_update_entry(entry, options=new_options)
+            _LOGGER.info(
+                "Migrated indoor spike detection config to the humidity_control "
+                "section (one-way, old location emptied)"
+            )
+    except Exception as err:  # migration must never break setup
+        _LOGGER.warning("Indoor spike config migration failed: %s", err)
+
     initialize_entry_data(hass, entry)
 
     await setup_entity_registry_device_refresh(
