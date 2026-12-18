@@ -133,18 +133,23 @@ class SimpleEntityManager:
         old_entity_manager.restore_device_feature_matrix_state(old_matrix_state)
         new_entity_manager.restore_device_feature_matrix_state(new_matrix_state)
 
-        # Calculate required entities for old and new states.
-        # The OLD state must NOT use the global fallback: the fallback generates
-        # entities for all globally-enabled features × all devices, which is
-        # correct for startup validation but wrong for diff calculation.  Without
-        # this, going from an empty matrix (fallback: all devices) to a matrix
-        # that explicitly tracks a feature for one device would flag every other
-        # device's entities as "to remove" even though the user only meant to
-        # add the feature for the selected device.
+        # Calculate required entities for old and new states.  BOTH sides use
+        # use_global_fallback=False so the diff enumerates exactly the
+        # matrix-defined combinations — nothing more.  The fallback (all
+        # globally-enabled features × all devices) exists for startup
+        # validation, but in a diff it is wrong in both directions: in the
+        # new state it inflates "entities to create" with untracked features
+        # the user never touched (issue 364), and in the old state it would
+        # flag every fallback-generated entity as "to remove" when the user
+        # merely narrows a feature — fallback entities are not owned by the
+        # matrix, so they must stay out of the matrix diff entirely.
+        # Symmetric exclusion cancels them on both sides.
         old_required_entities = await old_entity_manager._calculate_required_entities(
             use_global_fallback=False
         )
-        new_required_entities = await new_entity_manager._calculate_required_entities()
+        new_required_entities = await new_entity_manager._calculate_required_entities(
+            use_global_fallback=False
+        )
 
         # Calculate entity changes purely from the matrix-defined entities.
         # At this point old_required_entities/new_required_entities are already
@@ -361,6 +366,31 @@ class SimpleEntityManager:
         # in this simple implementation
         return []
 
+    def _resolve_device_type_tokens(self, device_id: str) -> set[str] | None:
+        """Resolve the type tokens a device matches for entity filtering.
+
+        Entity configs declare ``supported_device_types`` in two vocabularies:
+        ramses_rf class names (``HvacVentilator``) and device slugs (``FAN``).
+        The token set is the union of both so either style matches.
+
+        :param device_id: Device identifier (colon or underscore format)
+        :return: Set of type tokens, or None when the device cannot be
+            resolved — callers must treat None as "no filtering" so entities
+            are never dropped for an unresolvable device.
+        """
+        try:
+            from ..device.core import find_ramses_device, get_device_type
+            from ..device.filter import DeviceFilter
+
+            device = find_ramses_device(self.hass, device_id.replace("_", ":"))
+            if device is None or isinstance(device, Mock):
+                return None
+            tokens = {get_device_type(device)}
+            tokens.update(DeviceFilter._get_device_slugs(device))  # noqa: SLF001
+            return {token for token in tokens if token}
+        except Exception:
+            return None
+
     async def _generate_entity_ids_for_combination(
         self, feature_id: str, device_id: str
     ) -> list[str]:
@@ -373,7 +403,9 @@ class SimpleEntityManager:
         from .core import get_required_entity_ids_for_feature_device
 
         entity_ids_raw = await get_required_entity_ids_for_feature_device(
-            feature_id, device_id
+            feature_id,
+            device_id,
+            device_types=self._resolve_device_type_tokens(device_id),
         )
         return [
             str(e) for e in (entity_ids_raw if isinstance(entity_ids_raw, list) else [])

@@ -198,6 +198,7 @@ def parse_entity_mapping_templates_for_device(
 async def get_required_entity_ids_for_feature_device(
     feature_id: str,
     device_id: str,
+    device_types: set[str] | None = None,
 ) -> list[str]:
     try:
         loop = asyncio.get_event_loop()
@@ -206,6 +207,7 @@ async def get_required_entity_ids_for_feature_device(
             _get_required_entity_ids_for_feature_device_sync,
             feature_id,
             device_id,
+            device_types,
         )
     except Exception:
         return []
@@ -214,6 +216,7 @@ async def get_required_entity_ids_for_feature_device(
 def _get_required_entity_ids_for_feature_device_sync(
     feature_id: str,
     device_id: str,
+    device_types: set[str] | None = None,
 ) -> list[str]:
     feature_module = _import_feature_const_module(feature_id)
     feature_def = get_feature_definition(feature_module)
@@ -231,9 +234,23 @@ def _get_required_entity_ids_for_feature_device_sync(
         platform_configs = config_sources.get(platform, {})
         for entity_name in entity_names:
             config = platform_configs.get(entity_name, {})
-            template = (
-                config.get("entity_template") if isinstance(config, dict) else None
-            )
+            if not isinstance(config, dict):
+                config = {}
+            # Skip entities the device type cannot support.  Configs declare
+            # class names ("HvacVentilator") and/or slugs ("FAN"); the caller
+            # passes the union of both vocabularies for the device.  Unknown
+            # device types (device_types is None) skip no entities — filtering
+            # must never drop entities for a device that failed to resolve.
+            if device_types is not None:
+                supported = config.get("supported_device_types")
+                if (
+                    isinstance(supported, list)
+                    and supported
+                    and "*" not in supported
+                    and not any(item in device_types for item in supported)
+                ):
+                    continue
+            template = config.get("entity_template")
             if not isinstance(template, str) or not template:
                 template = f"{entity_name}_{{device_id}}"
             entity_id = EntityHelpers.generate_entity_name_from_template(
