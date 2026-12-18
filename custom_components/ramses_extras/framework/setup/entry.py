@@ -32,6 +32,7 @@ from .devices import (
     setup_entity_registry_device_refresh,
 )
 from .features import (
+    EXTRAS_PLATFORMS,
     create_and_start_feature_instances,
     load_feature_definitions_and_platforms,
 )
@@ -475,6 +476,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     apply_log_level_from_entry(entry)
 
+    # One-way storage migrations — must run before the update listener is
+    # registered below so the write cannot trigger a reload-during-setup,
+    # and before feature instances read their config (issue 365).
+    try:
+        from ..helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        merged_options = dict(entry.options or {})
+        new_options, spike_migrated = migrate_indoor_spike_to_humidity_control(
+            merged_options
+        )
+        if spike_migrated:
+            _LOGGER.info(
+                "Migrated indoor spike detection config to the humidity_control "
+                "section (one-way, old location emptied)"
+            )
+        new_options, per_fan_migrated = migrate_co2_temp_settings_to_per_device(
+            new_options
+        )
+        if per_fan_migrated:
+            _LOGGER.info(
+                "Migrated global co2_control/temp_control settings to per-fan "
+                "sections (one-way, global keys removed)"
+            )
+        if spike_migrated or per_fan_migrated:
+            from ..helpers.config.backup import (
+                async_backup_options_before_migration,
+            )
+
+            names = []
+            if spike_migrated:
+                names.append("indoor_spike_to_humidity_control")
+            if per_fan_migrated:
+                names.append("co2_temp_settings_to_per_device")
+            await async_backup_options_before_migration(hass, entry, names)
+            hass.config_entries.async_update_entry(entry, options=new_options)
+    except Exception as err:  # migration must never break setup
+        _LOGGER.warning("Indoor spike config migration failed: %s", err)
+
     initialize_entry_data(hass, entry)
 
     await setup_entity_registry_device_refresh(
@@ -569,14 +611,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await async_unload_feature_services(hass)
 
     unload_ok = await hass.config_entries.async_unload_platforms(
-        entry,
-        [
-            Platform.SENSOR,
-            Platform.SWITCH,
-            Platform.BINARY_SENSOR,
-            Platform.NUMBER,
-            Platform.SELECT,
-        ],
+        entry, EXTRAS_PLATFORMS
     )
 
     if unload_ok:

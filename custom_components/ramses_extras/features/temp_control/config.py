@@ -39,11 +39,26 @@ class TempControlConfig:
         self.hass = hass
         self.config_entry = config_entry
 
-    def get_settings(self) -> TempControlSettings:
+    def get_settings(self, device_id: str | None = None) -> TempControlSettings:
+        """Resolve settings, optionally layered per device.
+
+        When ``device_id`` is given, the per-device subsection wins over
+        leftover global section keys (pre-migration or yaml configs).
+
+        :param device_id: Device identifier (colon or underscore format)
+        :return: Resolved settings
+        """
         merged: dict[str, Any] = dict(self.config_entry.data or {})
         merged.update(self.config_entry.options or {})
 
         section = get_migrated_feature_section(merged, "temp_control")
+        if device_id:
+            device_key = str(device_id).replace(":", "_")
+            device_cfg = section.get(device_key)
+            if isinstance(device_cfg, dict):
+                # Per-device values override the global leftovers without
+                # mutating the stored section.
+                section = {**section, **device_cfg}
 
         def _get_float(key: str, default: float) -> float:
             raw = section.get(key, TEMP_CONTROL_DEFAULTS.get(key, default))

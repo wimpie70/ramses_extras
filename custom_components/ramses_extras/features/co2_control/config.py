@@ -70,6 +70,25 @@ class CO2Config:
         """Check if CO2 has priority over humidity control."""
         return bool(self._config.get("priority_over_humidity", True))
 
+    def get_device_value(self, device_id: str, key: str, default: Any) -> Any:
+        """Resolve a setting for a specific device.
+
+        Per-device subsections (``section[device_key]``) win; leftover
+        global top-level keys (pre-migration or yaml configs) are the
+        fallback, then the supplied default.
+
+        :param device_id: Device identifier (colon or underscore format)
+        :param key: Setting key
+        :param default: Default when unset everywhere
+        :return: Resolved value
+        """
+        device_key = str(device_id).replace(":", "_")
+        device_cfg = self._config.get(device_key)
+        if isinstance(device_cfg, dict) and key in device_cfg:
+            return device_cfg[key]
+        value = self._config.get(key)
+        return value if value is not None else default
+
     def update_config(self, updates: dict[str, Any]) -> None:
         """Update configuration.
 

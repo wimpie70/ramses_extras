@@ -1537,7 +1537,8 @@ from datetime import datetime
 from pathlib import Path
 since = datetime.fromisoformat({since_ts!r})
 ts_re = re.compile(
-    r"^(\\d{{4}}-\\d{{2}}-\\d{{2}}[T ]\\d{{2}}:\\d{{2}}:\\d{{2}}(?:\\.\\d+)?)"
+    r"^(\\d{{4}}-\\d{{2}}-\\d{{2}}[T ]\\d{{2}}:\\d{{2}}:\\d{{2}}(?:\\.\\d+)?"
+    r"(?:[+-]\\d{{2}}:?\\d{{2}}|Z)?)"
 )
 lines = []
 # Logs live either directly in /config or in the configured log dir

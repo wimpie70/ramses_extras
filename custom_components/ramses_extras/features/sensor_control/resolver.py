@@ -194,23 +194,114 @@ class SensorControlResolver:
             result["mappings"][metric] = effective_entity_id
             result["sources"][metric] = effective_source
 
-        # Add indoor humidity spike detection settings if available
+        # Add indoor humidity spike detection settings.  Canonical home is
+        # the humidity_control feature section (per device, alongside the
+        # overrun settings); the sensor_control ``sources.indoor_humidity``
+        # location is a deprecated fallback emptied by the startup migration
+        # but still read for safety (issue 365).
+        spike_cfg = self._get_humidity_spike_config(device_id)
         indoor_humidity_override = device_overrides.get("indoor_humidity", {})
-        if indoor_humidity_override:
+        if not spike_cfg and indoor_humidity_override:
+            spike_cfg = {
+                "spike_enabled": indoor_humidity_override.get("spike_enabled"),
+                "spike_rise_percent": indoor_humidity_override.get(
+                    "spike_rise_percent"
+                ),
+                "spike_window_minutes": indoor_humidity_override.get(
+                    "spike_window_minutes"
+                ),
+                "spike_ignore_outdoor": indoor_humidity_override.get(
+                    "spike_ignore_outdoor"
+                ),
+            }
+            spike_cfg = {k: v for k, v in spike_cfg.items() if v is not None}
+
+        if spike_cfg:
             result["sources"]["indoor_humidity"]["spike_enabled"] = bool(
-                indoor_humidity_override.get("spike_enabled", False)
+                spike_cfg.get("spike_enabled", False)
             )
             result["sources"]["indoor_humidity"]["spike_rise_percent"] = float(
-                indoor_humidity_override.get("spike_rise_percent", 10.0)
+                spike_cfg.get("spike_rise_percent", 10.0)
             )
             result["sources"]["indoor_humidity"]["spike_window_minutes"] = int(
-                indoor_humidity_override.get("spike_window_minutes", 5)
+                spike_cfg.get("spike_window_minutes", 5)
             )
             result["sources"]["indoor_humidity"]["spike_ignore_outdoor"] = bool(
-                indoor_humidity_override.get("spike_ignore_outdoor", False)
+                spike_cfg.get("spike_ignore_outdoor", False)
             )
 
         return result
+
+    def _get_humidity_spike_config(self, device_id: str) -> dict[str, Any]:
+        """Read indoor spike config from the humidity_control section.
+
+        Checks both humidity_control stores (legacy loose section and the
+        canonical ``ramses_extras.features`` section) for per-device spike
+        keys — the same dual-store pattern the config flow writes.
+
+        :param device_id: Device identifier (colon or underscore format)
+        :return: Spike config dict, empty when nothing is configured
+        """
+        try:
+            entries: list[Any] = []
+            domain_data = self.hass.data.get(DOMAIN, {})
+            config_entry = domain_data.get("config_entry")
+            if config_entry is not None:
+                entries.append(config_entry)
+            config_entries = getattr(self.hass, "config_entries", None)
+            async_entries = getattr(config_entries, "async_entries", None)
+            if callable(async_entries):
+                try:
+                    more = async_entries(DOMAIN)
+                    if isinstance(more, list):
+                        entries.extend(more)
+                except Exception:  # noqa: BLE001 - best-effort enrichment
+                    pass
+
+            device_key = str(device_id).replace(":", "_")
+            for entry in entries:
+                if entry is None:
+                    continue
+                merged: dict[str, Any] = {}
+                data = getattr(entry, "data", None)
+                if isinstance(data, dict):
+                    merged.update(data)
+                options = getattr(entry, "options", None)
+                if isinstance(options, dict):
+                    merged.update(options)
+                if not merged:
+                    continue
+
+                collected: dict[str, Any] = {}
+                stores = []
+                legacy_hum = merged.get("humidity_control")
+                if isinstance(legacy_hum, dict):
+                    stores.append(legacy_hum)
+                root = merged.get("ramses_extras")
+                if isinstance(root, dict):
+                    features = root.get("features")
+                    if isinstance(features, dict):
+                        canonical_hum = features.get("humidity_control")
+                        if isinstance(canonical_hum, dict):
+                            stores.append(canonical_hum)
+
+                for store in stores:
+                    device_cfg = store.get(device_key)
+                    if not isinstance(device_cfg, dict):
+                        continue
+                    for key in (
+                        "spike_enabled",
+                        "spike_rise_percent",
+                        "spike_window_minutes",
+                        "spike_ignore_outdoor",
+                    ):
+                        if key in device_cfg and key not in collected:
+                            collected[key] = device_cfg[key]
+                if collected:
+                    return collected
+        except Exception as err:
+            self._logger.debug("Failed to read humidity spike config: %s", err)
+        return {}
 
     def _area_name(self, area_id: str) -> str | None:
         """Resolve the friendly name of an HA area, if the id is known."""
@@ -285,6 +376,10 @@ class SensorControlResolver:
                 "trigger_on_high_humidity": bool(
                     item.get("trigger_on_high_humidity", False)
                 ),
+                # Per-area post-boost overrun overrides (None = device-level
+                # fallback); consumed by humidity_control.
+                "overrun_minutes": item.get("overrun_minutes"),
+                "overrun_speed": item.get("overrun_speed"),
                 "weight": self._coerce_weight(item.get("weight")),
                 "valid": valid,
             }

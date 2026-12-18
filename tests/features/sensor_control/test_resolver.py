@@ -398,6 +398,31 @@ class TestSensorControlResolver:
         assert self.resolver._resolve_area_sensors("invalid") == []
         assert self.resolver._resolve_area_sensors([None, "bad"]) == []
 
+    def test_resolve_area_sensors_preserves_overrun_overrides(self):
+        """Per-area overrun config must survive resolution for humidity_control."""
+        result = self.resolver._resolve_area_sensors(
+            [
+                {
+                    "area_id": "bathroom",
+                    "temperature_entity": "sensor.bt",
+                    "humidity_entity": "sensor.bh",
+                    "overrun_minutes": 30,
+                    "overrun_speed": "low",
+                },
+                {
+                    "area_id": "kitchen",
+                    "temperature_entity": "sensor.kt",
+                    "humidity_entity": "sensor.kh",
+                },
+            ]
+        )
+
+        assert result[0]["overrun_minutes"] == 30
+        assert result[0]["overrun_speed"] == "low"
+        # No override configured — keys present but None (fallback applies)
+        assert result[1]["overrun_minutes"] is None
+        assert result[1]["overrun_speed"] is None
+
     def test_get_sensor_control_config_no_entry(self):
         """Test getting sensor control config when no config entry exists."""
         self.hass.data = {}
@@ -877,3 +902,99 @@ class TestSensorControlResolver:
         assert weights["bath"] == 2.5
         assert weights["kitchen"] == 1.0  # default
         assert weights["cellar"] == 1.0  # non-positive coerced to 1.0
+
+
+class TestSpikeConfigPrecedence:
+    """New humidity_control location wins; old sensor_control location is
+    the deprecated fallback (issue 365)."""
+
+    device_id = "32:153289"
+    device_type = "FAN"
+
+    def _make_hass(self, options):
+        entry = MagicMock()
+        entry.data = {}
+        entry.options = options
+        hass = MagicMock(spec=HomeAssistant)
+        hass.config_entries = MagicMock()
+        hass.config_entries.async_entries = MagicMock(return_value=[])
+        hass.bus = MagicMock()
+        hass.config = MagicMock()
+        hass.states = MagicMock()
+        hass.states.get = MagicMock(return_value=None)
+        hass.data = {"ramses_extras": {"config_entry": entry}}
+        return hass
+
+    def _sc_canonical(self, indoor_humidity):
+        return {
+            "ramses_extras": {
+                "schema_version": 1,
+                "features": {
+                    "sensor_control": {
+                        "devices": {
+                            self.device_id: {
+                                "sources": {"indoor_humidity": indoor_humidity}
+                            }
+                        }
+                    }
+                },
+            }
+        }
+
+    @pytest.mark.asyncio
+    async def test_new_location_wins_over_deprecated(self):
+        options = self._sc_canonical(
+            {
+                "kind": "internal",
+                "spike_enabled": False,
+                "spike_rise_percent": 5.0,
+                "spike_window_minutes": 2,
+                "spike_ignore_outdoor": False,
+            }
+        )
+        options["humidity_control"] = {
+            "32_153289": {
+                "spike_enabled": True,
+                "spike_rise_percent": 25.0,
+                "spike_window_minutes": 8,
+                "spike_ignore_outdoor": True,
+            }
+        }
+        hass = self._make_hass(options)
+        resolver = SensorControlResolver(hass)
+        resolver._entity_exists = MagicMock(return_value=True)
+
+        with patch(
+            "custom_components.ramses_extras.features.sensor_control.resolver.er.async_get",
+            return_value=MagicMock(),
+        ):
+            result = await resolver.resolve_entity_mappings(
+                self.device_id, self.device_type
+            )
+
+        indoor = result["sources"]["indoor_humidity"]
+        assert indoor["spike_enabled"] is True
+        assert indoor["spike_rise_percent"] == 25.0
+        assert indoor["spike_window_minutes"] == 8
+        assert indoor["spike_ignore_outdoor"] is True
+
+    @pytest.mark.asyncio
+    async def test_deprecated_fallback_when_new_location_empty(self):
+        options = self._sc_canonical(
+            {"kind": "internal", "spike_enabled": True, "spike_rise_percent": 17.0}
+        )
+        hass = self._make_hass(options)
+        resolver = SensorControlResolver(hass)
+        resolver._entity_exists = MagicMock(return_value=True)
+
+        with patch(
+            "custom_components.ramses_extras.features.sensor_control.resolver.er.async_get",
+            return_value=MagicMock(),
+        ):
+            result = await resolver.resolve_entity_mappings(
+                self.device_id, self.device_type
+            )
+
+        indoor = result["sources"]["indoor_humidity"]
+        assert indoor["spike_enabled"] is True
+        assert indoor["spike_rise_percent"] == 17.0

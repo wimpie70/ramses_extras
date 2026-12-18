@@ -7,7 +7,7 @@
     "outdoor_abs": "Invoer-sensoren voor absolute luchtvochtigheid buiten.",
     "co2_device_preview": "CO2-apparaten zijn gedetecteerd, maar Sensor Control voor CO2 is nog niet geïmplementeerd. Dit onderdeel is voorbereid als preview voor toekomstig gebruik.",
     "area_sensors_edit": "Definieer één lokale gebiedssensor met temperatuur + vochtigheid en/of CO2 invoer. Vochtigheidssensoren activeren spike-detectie. CO2-sensoren activeren CO2-besturing. Beide kunnen dezelfde zone_id delen.",
-    "area_sensors_entity_note": "Temperatuur- en vochtigheidsentiteiten moeten van hetzelfde apparaat komen. Schakel area_sensor_enabled in voor vochtigheid/temp, area_co2_enabled voor CO2. Meerdere gebiedssensoren kunnen dezelfde zone_id delen. De statische co2_threshold bepaalt het triggeerniveau voor dit gebied (0 of leeg = globale standaard). co2_high_threshold (0 = globale waarde overnemen) bepaalt de high-band voor dit gebied: actief draait de ventilator medium, boven high hoog."
+    "area_sensors_entity_note": "Temperatuur- en vochtigheidsentiteiten moeten van hetzelfde apparaat komen. Schakel area_sensor_enabled in voor vochtigheid/temp, area_co2_enabled voor CO2. Meerdere gebiedssensoren kunnen dezelfde zone_id delen. De statische co2_threshold bepaalt het triggeerniveau voor dit gebied (0 of leeg = globale standaard). co2_high_threshold (0 = globale waarde overnemen) bepaalt de high-band voor dit gebied: actief draait de ventilator medium, boven high hoog. overrun_minutes (-1 = overnemen van de apparaat-entiteiten, 0 = geen naloop voor dit gebied) en overrun_speed (inherit/low/medium) bepalen de naloop na een boost voor dit gebied."
   },
   "labels": {
     "add_area_sensor": "Gebiedssensor toevoegen",
@@ -66,7 +66,7 @@
     "zone_details": "Zone Details:",
     "review_before_saving": "Controleer de zone details hierboven voordat je opslaat.",
     "copy_yaml_save": "Kopieer de YAML hieronder om je zone configuratie op te slaan:",
-    "internal_sensors_description": "Configureer interne sensorbronnen voor apparaat: `{device_id}`\n\nDefinieer welke sensoren gebruikt moeten worden. In plaats van de standaard interne sensoren kun je andere (externe) sensoren van jouw keuze toewijzen.",
+    "internal_sensors_description": "Configureer interne sensorbronnen voor apparaat: `{device_id}`\n\nDefinieer welke sensoren gebruikt moeten worden. In plaats van de standaard interne sensoren kun je andere (externe) sensoren van jouw keuze toewijzen.\n\n**Let op:** spike-detectie-instellingen zijn verplaatst naar de Humidity Control feature — configureer ze per ventilator in de humidity-instellingenstap. Spike-afstelling per gebied blijft in de gebiedseditor.",
     "edit_zone_title": "Zone Bewerken",
     "add_zone_title": "Zone Toevoegen",
     "zone_id_unique_note": "Zone ID moet uniek zijn binnen deze FAN.",

@@ -354,3 +354,272 @@ def test_migrate_to_canonical_config_ramses_extras_framework() -> None:
 
     framework = result["ramses_extras"]["framework"]
     assert "debug_levels" in framework
+
+
+class TestMigrateIndoorSpikeToHumidityControl:
+    """One-way migration of spike keys: sensor_control sources.indoor_humidity
+    -> humidity_control per-device section (issue 365)."""
+
+    def _legacy_sc_sources(self) -> dict:
+        """Legacy loose shape: sensor_control["sources"][dev]["indoor_humidity"]."""
+        return {
+            "indoor_humidity": {
+                "kind": "internal",
+                "spike_enabled": True,
+                "spike_rise_percent": 15.0,
+                "spike_window_minutes": 3,
+                "spike_ignore_outdoor": True,
+            }
+        }
+
+    def test_moves_spike_keys_from_legacy_loose_sections(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}},
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+
+        assert changed is True
+        hum = new_options["humidity_control"]["32_153289"]
+        assert hum["spike_enabled"] is True
+        assert hum["spike_rise_percent"] == 15.0
+        assert hum["spike_window_minutes"] == 3
+        assert hum["spike_ignore_outdoor"] is True
+        # old location emptied, non-spike keys preserved
+        indoor = new_options["sensor_control"]["sources"]["32_153289"][
+            "indoor_humidity"
+        ]
+        assert indoor == {"kind": "internal"}
+        # input not mutated
+        assert (
+            options["sensor_control"]["sources"]["32_153289"]["indoor_humidity"][
+                "spike_enabled"
+            ]
+            is True
+        )
+
+    def test_moves_from_canonical_devices_shape(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "ramses_extras": {
+                "features": {
+                    "sensor_control": {
+                        "devices": {
+                            "32:153289": {
+                                "sources": {
+                                    "indoor_humidity": {
+                                        "spike_enabled": True,
+                                        "spike_rise_percent": 20.0,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+
+        assert changed is True
+        canonical_hum = new_options["ramses_extras"]["features"]["humidity_control"]
+        dev = canonical_hum.get("32_153289") or canonical_hum.get("32:153289")
+        assert dev is not None
+        assert dev["spike_enabled"] is True
+        assert dev["spike_rise_percent"] == 20.0
+
+    def test_writes_both_humidity_stores(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}}
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+
+        assert "32_153289" in new_options["humidity_control"]
+        canonical = new_options["ramses_extras"]["features"]["humidity_control"]
+        assert "32_153289" in canonical
+
+    def test_noop_when_no_spike_keys(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {"sensor_control": {"sources": {"32_153289": {}}}}
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+        assert changed is False
+        assert new_options == options
+
+    def test_noop_when_already_migrated(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}}
+        }
+        once, _ = migrate_indoor_spike_to_humidity_control(options)
+        twice, changed = migrate_indoor_spike_to_humidity_control(once)
+        assert changed is False
+        assert twice == once
+
+    def test_preserves_existing_humidity_settings(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_indoor_spike_to_humidity_control,
+        )
+
+        options = {
+            "sensor_control": {"sources": {"32_153289": self._legacy_sc_sources()}},
+            "humidity_control": {
+                "32_153289": {"overrun_minutes": 30, "overrun_speed": "low"}
+            },
+        }
+        new_options, changed = migrate_indoor_spike_to_humidity_control(options)
+        hum = new_options["humidity_control"]["32_153289"]
+        assert hum["overrun_minutes"] == 30
+        assert hum["overrun_speed"] == "low"
+        assert hum["spike_enabled"] is True
+
+
+class TestMigrateCo2TempSettingsToPerDevice:
+    """Global co2/temp settings move into per-fan subsections, globals removed."""
+
+    def _options_with_globals(self) -> dict:
+        return {
+            "device_feature_matrix": {
+                "32:150000": {"co2_control": True},
+                "37:169161": {"default": True},
+            },
+            "co2_control": {
+                "high_threshold": 1300,
+                "default_threshold": 850,
+                "priority_over_humidity": False,
+            },
+            "temp_control": {"comfort_delta_activate": 1.5, "min_outdoor_temp": 8.0},
+        }
+
+    def test_copies_to_matrix_fans_and_removes_globals(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = self._options_with_globals()
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+
+        assert changed is True
+        # fan got the values in both stores
+        for store in (
+            new_options["co2_control"],
+            new_options["ramses_extras"]["features"]["co2_control"],
+        ):
+            dev = store["32_150000"]
+            assert dev["high_threshold"] == 1300
+            assert dev["default_threshold"] == 850
+            assert dev["priority_over_humidity"] is False
+            # globals removed
+            assert "high_threshold" not in store
+            assert "default_threshold" not in store
+        # temp too
+        dev_temp = new_options["temp_control"]["32_150000"]
+        assert dev_temp["comfort_delta_activate"] == 1.5
+        assert dev_temp["min_outdoor_temp"] == 8.0
+        assert "comfort_delta_activate" not in new_options["temp_control"]
+        # REM device not treated as a fan
+        assert "37_169161" not in new_options["co2_control"]
+        # input not mutated
+        assert "high_threshold" in options["co2_control"]
+
+    def test_noop_without_globals(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = {"co2_control": {"32_150000": {"high_threshold": 1100}}}
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        assert changed is False
+        assert new_options == options
+
+    def test_noop_without_fans(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = {"co2_control": {"high_threshold": 1300}}
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        assert changed is False
+        # globals preserved when there is nowhere to copy to
+        assert new_options["co2_control"]["high_threshold"] == 1300
+
+    def test_explicit_device_values_win(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = self._options_with_globals()
+        options["co2_control"]["32_150000"] = {"default_threshold": 999}
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        dev = new_options["co2_control"]["32_150000"]
+        assert dev["default_threshold"] == 999  # explicit wins
+        assert dev["high_threshold"] == 1300  # global copied in
+
+    def test_canonical_only_store(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = {
+            "device_feature_matrix": {"32:150000": {"co2_control": True}},
+            "ramses_extras": {"features": {"co2_control": {"high_threshold": 1400}}},
+        }
+        new_options, changed = migrate_co2_temp_settings_to_per_device(options)
+        assert changed is True
+        canon = new_options["ramses_extras"]["features"]["co2_control"]
+        assert canon["32_150000"]["high_threshold"] == 1400
+        assert "high_threshold" not in canon
+        # legacy store got the copy too (dual-write pattern)
+        assert new_options["co2_control"]["32_150000"]["high_threshold"] == 1400
+
+    def test_idempotent(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            migrate_co2_temp_settings_to_per_device,
+        )
+
+        options = self._options_with_globals()
+        once, _ = migrate_co2_temp_settings_to_per_device(options)
+        twice, changed = migrate_co2_temp_settings_to_per_device(once)
+        assert changed is False
+        assert twice == once
+
+
+class TestGetPerDeviceSettings:
+    def test_per_device_wins(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            get_per_device_settings,
+        )
+
+        merged = {"co2_control": {"32_150000": {"high_threshold": 1100}}}
+        result = get_per_device_settings(merged, "co2_control", "32:150000")
+        assert result == {"high_threshold": 1100}
+
+    def test_global_fallback(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            get_per_device_settings,
+        )
+
+        merged = {"co2_control": {"high_threshold": 1100, "default_threshold": 800}}
+        result = get_per_device_settings(merged, "co2_control", "32:150000")
+        assert result["high_threshold"] == 1100
+
+    def test_empty_when_nothing(self):
+        from custom_components.ramses_extras.framework.helpers.config.migration import (
+            get_per_device_settings,
+        )
+
+        assert get_per_device_settings({}, "co2_control", "32:150000") == {}

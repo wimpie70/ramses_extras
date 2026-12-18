@@ -62,6 +62,7 @@ class TestHumidityControlConst:
             "relative_humidity_minimum",
             "relative_humidity_maximum",
             "absolute_humidity_offset",
+            "overrun_minutes",
         ]
 
         assert len(HUMIDITY_NUMBER_CONFIGS) == len(expected_numbers)
@@ -114,7 +115,8 @@ class TestHumidityControlConst:
         assert "binary_sensor" in mapping
 
         assert mapping["switch"] == ["dehumidify"]
-        assert len(mapping["number"]) == 3
+        assert len(mapping["number"]) == 4
+        assert mapping["select"] == ["overrun_speed"]
         assert mapping["binary_sensor"] == ["dehumidifying_active"]
 
     def test_humidity_websocket_commands_empty(self):

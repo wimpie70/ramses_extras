@@ -113,17 +113,16 @@ async def create_co2_number_entities(
         "co2_deactivation_hysteresis": "deactivation_hysteresis",
     }
 
-    # Read saved settings from config entry options
+    # Read saved settings from config entry options — per-device subsection
+    # with global-section fallback for pre-migration/yaml configs.
     saved_settings: dict[str, Any] = {}
     if config_entry is not None:
         from ....framework.helpers.config.migration import (
-            get_migrated_feature_section,
+            get_per_device_settings,
         )
 
         merged = {**config_entry.data, **config_entry.options}
-        section = get_migrated_feature_section(merged, "co2_control")
-        if isinstance(section, dict):
-            saved_settings = section
+        saved_settings = get_per_device_settings(merged, "co2_control", device_id)
 
     entities: list[NumberEntity] = []
     for number_type, config in entity_configs.items():

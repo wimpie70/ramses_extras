@@ -286,6 +286,290 @@ def migrate_zones_section(section: dict[str, Any]) -> dict[str, Any]:
     return {CONFIG_FANS_KEY: migrated_fans}
 
 
+# Indoor spike detection config historically lived in sensor_control under
+# ``sources.indoor_humidity.spike_*``.  It is detection tuning for the
+# humidity_control decision logic, so it now lives in the humidity_control
+# feature section (per device, alongside the overrun settings).  The move is
+# one-way: the old location is emptied by the startup migration, and the
+# sensor_control resolver keeps reading it as a deprecated fallback during
+# the transition (issue 365).
+INDOOR_SPIKE_KEYS = (
+    "spike_enabled",
+    "spike_rise_percent",
+    "spike_window_minutes",
+    "spike_ignore_outdoor",
+)
+
+
+def migrate_indoor_spike_to_humidity_control(
+    options: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Move indoor spike config from sensor_control to humidity_control.
+
+    Scans both sensor_control stores (the legacy loose section and the
+    canonical ``ramses_extras.features`` section) for ``spike_*`` keys in
+    ``sources.indoor_humidity``, moves them into the humidity_control
+    sections (both stores, same dual-write pattern the config flow uses),
+    and removes them from the old location.  Existing keys in the new
+    location win — the move never overwrites explicit new-style config.
+
+    :param options: Config entry options (not mutated)
+    :return: Tuple of (new options, whether anything changed)
+    """
+    new_options = deepcopy(options)
+    changed = False
+    moved: dict[str, dict[str, Any]] = {}
+
+    def _extract(indoor_humidity: Any, device_key: str) -> None:
+        nonlocal changed
+        if not isinstance(indoor_humidity, dict):
+            return
+        collected = {
+            key: indoor_humidity.pop(key)
+            for key in INDOOR_SPIKE_KEYS
+            if key in indoor_humidity
+        }
+        if collected:
+            moved.setdefault(normalize_device_id(device_key), {}).update(collected)
+            changed = True
+
+    # Legacy loose store: options["sensor_control"]["sources"][device_key]
+    # ["indoor_humidity"] — grouped by section key rather than by device.
+    legacy_sc = new_options.get(FEATURE_SENSOR_CONTROL)
+    if isinstance(legacy_sc, dict):
+        sources = legacy_sc.get("sources")
+        if isinstance(sources, dict):
+            for device_key, source_cfg in sources.items():
+                if isinstance(source_cfg, dict):
+                    _extract(source_cfg.get("indoor_humidity"), str(device_key))
+
+    # Canonical store: ramses_extras.features.sensor_control.devices[device]
+    # .sources.indoor_humidity
+    root = new_options.get(CONFIG_ROOT_KEY)
+    root = root if isinstance(root, dict) else {}
+    features = root.get(CONFIG_FEATURES_KEY)
+    features = features if isinstance(features, dict) else {}
+    canonical_sc = features.get(FEATURE_SENSOR_CONTROL)
+    if isinstance(canonical_sc, dict):
+        devices = canonical_sc.get(CONFIG_DEVICES_KEY)
+        if isinstance(devices, dict):
+            for device_key, device_cfg in devices.items():
+                if not isinstance(device_cfg, dict):
+                    continue
+                dev_sources = device_cfg.get("sources")
+                if isinstance(dev_sources, dict):
+                    _extract(dev_sources.get("indoor_humidity"), str(device_key))
+
+    if not moved:
+        return new_options, changed
+
+    # Write into both humidity_control stores without overwriting keys that
+    # are already set there explicitly.
+    def _write_humidity_section(section: Any) -> None:
+        if not isinstance(section, dict):
+            return
+        for device_id, spike in moved.items():
+            device_key = device_id.replace(":", "_")
+            device_cfg = section.setdefault(device_key, {})
+            if not isinstance(device_cfg, dict):
+                continue
+            for key, value in spike.items():
+                device_cfg.setdefault(key, deepcopy(value))
+
+    legacy_hum = new_options.get("humidity_control")
+    if isinstance(legacy_hum, dict):
+        _write_humidity_section(legacy_hum)
+    else:
+        new_options["humidity_control"] = {}
+        _write_humidity_section(new_options["humidity_control"])
+
+    # Write the (possibly newly created) root back — it may not have
+    # existed in the input options at all.
+    new_options[CONFIG_ROOT_KEY] = root
+    canonical_features = root.setdefault(CONFIG_FEATURES_KEY, {})
+    if isinstance(canonical_features, dict):
+        canonical_hum = canonical_features.setdefault("humidity_control", {})
+        _write_humidity_section(canonical_hum)
+
+    return new_options, changed
+
+
+# Settings keys that move from the global feature section into per-device
+# subsections (issue: per-fan co2/temp configuration).  Anything else at the
+# section top level that matches a device-key shape is left alone.
+CO2_CONTROL_SETTING_KEYS = (
+    "high_threshold",
+    "default_threshold",
+    "activation_hysteresis",
+    "deactivation_hysteresis",
+    "priority_over_humidity",
+)
+
+TEMP_CONTROL_SETTING_KEYS = (
+    "comfort_delta_activate",
+    "comfort_delta_deactivate",
+    "cooling_delta_activate",
+    "cooling_delta_deactivate",
+    "min_outdoor_temp",
+    "min_bypass_mode_interval_seconds",
+    "default_desired_speed",
+    "dewpoint_guard_enabled",
+    "dewpoint_margin_c",
+    "supply_cooler_delta_activate",
+    "supply_cooler_delta_deactivate",
+    "min_supply_temp",
+)
+
+
+def _matrix_fan_device_keys(options: dict[str, Any]) -> list[str]:
+    """Collect fan device keys (underscored) known to the config entry.
+
+    Fans are ventilation units — ramses device type ``32``.  The
+    device-feature matrix is the only device knowledge available in
+    options at migration time; devices already present as per-device
+    subsections are included as well by the caller.
+    """
+    matrix = options.get("device_feature_matrix")
+    if not isinstance(matrix, dict):
+        return []
+    return sorted(
+        str(dev).replace(":", "_")
+        for dev in matrix
+        if str(dev).startswith(("32:", "32_"))
+    )
+
+
+def migrate_feature_settings_to_per_device(
+    options: dict[str, Any],
+    feature_id: str,
+    setting_keys: tuple[str, ...],
+) -> tuple[dict[str, Any], bool]:
+    """Move global feature settings into per-device subsections.
+
+    For every known fan (device-feature matrix entries of type ``32`` plus
+    devices already having a per-device subsection), copies the global
+    settings values into ``section[device_key]`` unless that device already
+    has the key set explicitly.  Global keys are removed afterwards.
+
+    Both stores (legacy loose section and canonical
+    ``ramses_extras.features`` section) are migrated; per-device values are
+    written to both stores regardless of which store the globals were in.
+
+    :param options: Config entry options (not mutated)
+    :param feature_id: Feature identifier (e.g. ``"co2_control"``)
+    :param setting_keys: Setting keys to move
+    :return: Tuple of (new options, whether anything changed)
+    """
+    new_options = deepcopy(options)
+    changed = False
+
+    root = new_options.get(CONFIG_ROOT_KEY)
+    root = root if isinstance(root, dict) else {}
+    features = root.get(CONFIG_FEATURES_KEY)
+    features = features if isinstance(features, dict) else {}
+
+    legacy_section = new_options.get(feature_id)
+    legacy_section = legacy_section if isinstance(legacy_section, dict) else {}
+    canonical_section = features.get(feature_id)
+    canonical_section = canonical_section if isinstance(canonical_section, dict) else {}
+
+    def _global_settings(section: dict[str, Any]) -> dict[str, Any]:
+        return {k: section[k] for k in setting_keys if k in section}
+
+    # Merge globals from both stores — canonical wins on conflict (it is
+    # the newer write target).
+    globals_merged = _global_settings(legacy_section)
+    globals_merged.update(_global_settings(canonical_section))
+    if not globals_merged:
+        return new_options, False
+
+    # Target devices: matrix fans plus devices already having a subsection.
+    device_keys = set(_matrix_fan_device_keys(new_options))
+    for section in (legacy_section, canonical_section):
+        for key, value in section.items():
+            if isinstance(value, dict) and key not in setting_keys:
+                device_keys.add(str(key).replace(":", "_"))
+
+    if not device_keys:
+        return new_options, False
+
+    def _apply(section: dict[str, Any]) -> None:
+        nonlocal changed
+        for device_key in sorted(device_keys):
+            device_cfg = section.setdefault(device_key, {})
+            if not isinstance(device_cfg, dict):
+                continue
+            for key, value in globals_merged.items():
+                if key not in device_cfg:
+                    device_cfg[key] = deepcopy(value)
+                    changed = True
+        for key in setting_keys:
+            if key in section:
+                section.pop(key)
+                changed = True
+
+    if legacy_section:
+        _apply(legacy_section)
+    else:
+        new_options[feature_id] = {}
+        _apply(new_options[feature_id])
+
+    if canonical_section:
+        _apply(canonical_section)
+    else:
+        canonical_features = root.setdefault(CONFIG_FEATURES_KEY, {})
+        if isinstance(canonical_features, dict):
+            canonical_features[feature_id] = {}
+            _apply(canonical_features[feature_id])
+            new_options[CONFIG_ROOT_KEY] = root
+
+    return new_options, changed
+
+
+def migrate_co2_temp_settings_to_per_device(
+    options: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Migrate global co2_control/temp_control settings to per-fan sections.
+
+    :param options: Config entry options (not mutated)
+    :return: Tuple of (new options, whether anything changed)
+    """
+    new_options, changed_co2 = migrate_feature_settings_to_per_device(
+        options, "co2_control", CO2_CONTROL_SETTING_KEYS
+    )
+    new_options, changed_temp = migrate_feature_settings_to_per_device(
+        new_options, "temp_control", TEMP_CONTROL_SETTING_KEYS
+    )
+    return new_options, changed_co2 or changed_temp
+
+
+def get_per_device_settings(
+    merged_config: dict[str, Any], feature_id: str, device_id: str
+) -> dict[str, Any]:
+    """Resolve per-device feature settings with fallback layering.
+
+    Layers (later overrides earlier): feature defaults are the caller's
+    concern; here we return per-device subsection values merged over any
+    leftover global section keys (pre-migration yaml/configs).  Most callers
+    should apply their own defaults on top of an empty result.
+
+    :param merged_config: Merged config entry data+options
+    :param feature_id: Feature identifier
+    :param device_id: Device identifier (colon or underscore format)
+    :return: Settings dict for the device (may be empty)
+    """
+    section: Any = get_migrated_feature_section(merged_config, feature_id)
+    if not isinstance(section, dict):
+        return {}
+    device_key = str(device_id).replace(":", "_")
+    device_cfg = section.get(device_key)
+    if isinstance(device_cfg, dict):
+        return dict(device_cfg)
+    # Fallback: global keys remaining at section top level (pre-migration
+    # or yaml-sourced configs).
+    return {k: v for k, v in section.items() if not isinstance(v, dict)}
+
+
 def get_migrated_feature_section(
     raw_config: dict[str, Any], feature_id: str
 ) -> dict[str, Any]:
@@ -294,7 +578,9 @@ def get_migrated_feature_section(
 
 
 __all__ = [
+    "INDOOR_SPIKE_KEYS",
     "get_migrated_feature_section",
+    "migrate_indoor_spike_to_humidity_control",
     "migrate_feature_section",
     "migrate_remote_binding_section",
     "migrate_sensor_control_section",

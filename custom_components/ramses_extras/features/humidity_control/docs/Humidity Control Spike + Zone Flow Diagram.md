@@ -99,6 +99,36 @@ flowchart TD
     WETTER -->|NO| BALLOW3[Set fan LOW<br/>Mode = idle]
 ```
 
+## Post-boost overrun
+
+When a boost (spike or balance) ends because humidity is back in range, the fan
+can keep running at a reduced, configurable speed for a configurable time
+instead of stepping aside immediately — similar to the built-in overrun of
+e.g. Orcon humidity control.
+
+- configured **per area** in the sensor_control area editor
+  (`overrun_minutes`: -1 = inherit, 0 = no overrun, 1-120; `overrun_speed`:
+  inherit/low/medium), falling back to the device-level entities
+  `number.overrun_minutes_{device_id}` (0 = disabled, default) and
+  `select.overrun_speed_{device_id}` (`low`/`medium`, default `medium`) when
+  the area has no override or the trigger has no real area
+- each boost trigger gets its own overrun: a separate arbiter demand slot
+  (`source_id = humidity_overrun:<area_id>`) with its own expiry timer, so
+  multiple areas overrun independently and the arbiter resolves them by its
+  normal highest-speed-wins rule — no arbiter changes needed
+- demands have no TTL in the arbiter: the feature owns lifetimes and clears
+  each demand when its timer expires; when the final overrun ends, conditions
+  are re-evaluated immediately (a still-humid room re-boosts)
+- a veto always wins: no overrun starts and all running overruns are cancelled
+  when ventilating would make humidity worse
+- the triggering zone demands stay registered for the duration of the overrun,
+  so future zone valves would remain open for the triggering room; as each
+  area overrun expires its zone demand is dropped
+- `binary_sensor.dehumidifying_active` stays on with `control_mode = overrun`
+  and `overrun_speed` (highest active speed) while any overrun runs
+- switching Balance off cancels all overruns; setting the device-level minutes
+  to 0 mid-overrun ends the fallback overruns (area overrides are unaffected)
+
 ## Responsibilities by feature
 
 ### `sensor_control`

@@ -54,6 +54,19 @@ from homeassistant.core import Event, HomeAssistant, callback
 from ...const import DOMAIN
 from ...feature_utils import get_enabled_feature_names
 
+# Platforms forwarded on setup AND unloaded on unload — keep this as
+# the single source of truth: async_unload_entry must unload exactly the
+# same set or the re-setup after a reload raises 'already been setup'.
+EXTRAS_PLATFORMS: list[Platform] = [
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.BINARY_SENSOR,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.BUTTON,
+]
+
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -157,17 +170,7 @@ async def load_feature_definitions_and_platforms(
 
     await discover_and_store_devices_fn(hass)
 
-    await hass.config_entries.async_forward_entry_setups(
-        entry,
-        [
-            Platform.SENSOR,
-            Platform.SWITCH,
-            Platform.BINARY_SENSOR,
-            Platform.NUMBER,
-            Platform.SELECT,
-            Platform.BUTTON,
-        ],
-    )
+    await hass.config_entries.async_forward_entry_setups(entry, EXTRAS_PLATFORMS)
 
     sensor_count = len(extras_registry.get_all_sensor_configs())
     switch_count = len(extras_registry.get_all_switch_configs())
