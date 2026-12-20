@@ -1222,20 +1222,14 @@ class ScenarioEngine:
         :param code: RAMSES code.
         :param payload: Hex payload.
         """
+        # The echo is the gateway's own RF loopback (as with _echo_request):
+        # the HGI/ESP echoes every transmitted frame regardless of whether
+        # the target device is active, enabled, or even exists — it cannot
+        # know.  Device state only governs whether the device *responds*.
         device = self._active_devices.get(dst)
-        LOGGER.debug("Echo W: looking up device %s -> %s", dst, device)
-        if not device:
-            LOGGER.warning("Echo W: device %s not active", dst)
-            return
-        if not device.enabled:
-            LOGGER.debug("Echo W: device %s disabled", dst)
-            return
-        if device.suppress_responses:
-            LOGGER.debug("Echo W: device %s suppresses responses", dst)
-            return
 
         # If this is a FAN with a bound REM that isn't active yet, wake up the REM
-        if device.slug == "FAN" and hasattr(device, "bound_device_id"):
+        if device and device.slug == "FAN" and hasattr(device, "bound_device_id"):
             bound_id = getattr(device, "bound_device_id", None)
             if bound_id and bound_id not in self._active_devices:
                 # Emit a minimal I frame for the bound REM so it gets discovered

@@ -2174,7 +2174,8 @@ class TestScenarioEngineEchoWrite:
 
     @pytest.mark.asyncio
     async def test_echo_write_device_not_active(self) -> None:
-        """Test echoing W frame for inactive device."""
+        """Echo happens even for inactive targets: it is the gateway's own
+        RF loopback, not a device response (consistent with _echo_request)."""
         hass = MagicMock()
         endpoint = MagicMock()
         endpoint.send_packet = AsyncMock()
@@ -2184,11 +2185,11 @@ class TestScenarioEngineEchoWrite:
 
         await engine._echo_write("32:150000", "37:168270", "2411", "000000")
 
-        endpoint.send_packet.assert_not_called()
+        endpoint.send_packet.assert_called()
 
     @pytest.mark.asyncio
     async def test_echo_write_device_disabled(self) -> None:
-        """Test echoing W frame for disabled device."""
+        """Echo happens for disabled targets too (gateway loopback)."""
         hass = MagicMock()
         endpoint = MagicMock()
         endpoint.send_packet = AsyncMock()
@@ -2200,11 +2201,11 @@ class TestScenarioEngineEchoWrite:
 
         await engine._echo_write("32:150000", "37:168270", "2411", "000000")
 
-        endpoint.send_packet.assert_not_called()
+        endpoint.send_packet.assert_called()
 
     @pytest.mark.asyncio
     async def test_echo_write_suppress_responses(self) -> None:
-        """Test echoing W frame with suppress_responses."""
+        """Echo happens even when responses are suppressed (loopback)."""
         hass = MagicMock()
         endpoint = MagicMock()
         endpoint.send_packet = AsyncMock()
@@ -2218,7 +2219,7 @@ class TestScenarioEngineEchoWrite:
 
         await engine._echo_write("32:150000", "37:168270", "2411", "000000")
 
-        endpoint.send_packet.assert_not_called()
+        endpoint.send_packet.assert_called()
 
     @pytest.mark.asyncio
     async def test_echo_write_bound_rem(self) -> None:
