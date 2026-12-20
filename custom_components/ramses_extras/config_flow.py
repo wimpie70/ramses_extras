@@ -1,4 +1,3 @@
-import asyncio
 import inspect
 import json
 import logging
@@ -275,7 +274,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             "enabled_features", {}
         )
         for feature_id, feature_config in AVAILABLE_FEATURES.items():
-            if feature_id == "ramses_debugger":
+            if feature_id in ("ramses_debugger", "ramses_rf_ui"):
                 if current_features.get(feature_id):
                     step_id = f"feature_{feature_id}"
                     menu_options.append(step_id)
@@ -930,6 +929,13 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         self._selected_feature = "ramses_debugger"
         return await self.async_step_feature_config(user_input)
 
+    async def async_step_feature_ramses_rf_ui(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle ramses_rf_ui feature configuration."""
+        self._selected_feature = "ramses_rf_ui"
+        return await self.async_step_feature_config(user_input)
+
     def _merge_imported_yaml_options(
         self, imported_config: dict[str, Any]
     ) -> dict[str, Any]:
@@ -1263,7 +1269,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 config_function = getattr(feature_config_flow, config_function_name)
                 _LOGGER.info(f"📦 Using feature-specific config flow for {feature_id}")
                 # Support both async and sync feature-specific config flows.
-                if asyncio.iscoroutinefunction(config_function):
+                if inspect.iscoroutinefunction(config_function):
                     return cast(
                         "ConfigFlowResult", await config_function(self, user_input)
                     )

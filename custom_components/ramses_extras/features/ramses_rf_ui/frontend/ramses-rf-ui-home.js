@@ -1,0 +1,1414 @@
+/* global history, alert */
+/**
+ * RAMSES RF UI home view: controller -> zones -> devices, with live values.
+ *
+ * Shared by the panel (Home tab) and the dashboard card
+ * (custom:ramses-rf-ui-home-card), so both look the same. The structure
+ * comes from the websocket command <domain>/systems/tree; the values
+ * from the entity states in `hass`.
+ */
+
+export const esc = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+
+// ---- Home: controller -> zones -> devices, with live values ---------
+
+/** The state objects of a node's entities, by entity id. */
+const statesOf = (hass, ids) =>
+  (ids ?? []).map((id) => hass.states[id]).filter(Boolean);
+
+const domainOf = (s) => s.entity_id.split(".")[0];
+const dclass = (s) => s.attributes?.device_class;
+const num = (v) => {
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+/** Shown for a value that is missing, unknown or unavailable. */
+const NONE = "--";
+const isNone = (v) =>
+  v === null ||
+  v === undefined ||
+  v === "" ||
+  v === "unavailable" ||
+  v === "unknown";
+/** A state or attribute as text, "--" when it has no value. */
+const shown = (v) => (isNone(v) ? NONE : words(v));
+const fmtTemp = (v) => (isNone(v) ? NONE : `${v.toFixed(1)}°`);
+
+/** Pick the readings a box shows from a node's entity states. */
+const readings = (states) => {
+  const out = {
+    climate: null,
+    waterHeater: null,
+    temperature: null,
+    setpoint: null,
+    heatDemand: null,
+    batteryLow: false,
+    // "ok", "low" or "unknown", from the battery low binary sensor.
+    battery: null,
+    batteryLevel: null,
+    hasBattery: false,
+    windowOpen: false,
+    extra: [],
+  };
+  for (const s of states) {
+    const d = domainOf(s);
+    const id = s.entity_id;
+    if (d === "climate") out.climate = s;
+    else if (d === "water_heater") out.waterHeater = s;
+    else if (d === "sensor" && dclass(s) === "temperature") {
+      if (out.temperature === null) out.temperature = num(s.state);
+      else out.extra.push(s);
+    } else if (id.includes("heat_demand") || id.includes("heat_request")) {
+      const v = num(s.state);
+      if (v !== null && out.heatDemand === null) {
+        out.heatDemand =
+          s.attributes?.unit_of_measurement === "%" ? v : v * 100;
+      }
+    } else if (dclass(s) === "battery") {
+      out.hasBattery = true;
+      if (d === "binary_sensor") {
+        out.batteryLow = s.state === "on";
+        out.battery =
+          s.state === "on" ? "low" : s.state === "off" ? "ok" : "unknown";
+        // ramses_cc has no battery level sensor: the level (0-1) is an
+        // attribute of the battery low binary sensor.
+        const level = num(s.attributes?.battery_level);
+        if (level !== null && out.batteryLevel === null) {
+          out.batteryLevel = level <= 1 ? level * 100 : level;
+        }
+      } else out.batteryLevel = num(s.state);
+    } else if (
+      ["window", "opening"].includes(dclass(s)) ||
+      id.includes("window")
+    ) {
+      out.windowOpen = out.windowOpen || s.state === "on";
+    } else if (d === "sensor" && num(s.state) !== null) {
+      out.extra.push(s);
+    }
+  }
+  const c = out.climate ?? out.waterHeater;
+  if (c) {
+    const a = c.attributes ?? {};
+    if (num(a.current_temperature) !== null) {
+      out.temperature = num(a.current_temperature);
+    }
+    if (num(a.temperature) !== null) out.setpoint = num(a.temperature);
+    if (out.heatDemand === null && num(a.heat_demand) !== null) {
+      out.heatDemand = num(a.heat_demand) * 100;
+    }
+  }
+  return out;
+};
+
+/** "follow_schedule" -> "follow schedule". */
+const words = (v) => String(v ?? "").replaceAll("_", " ");
+
+const nameOf = (state, fallback) =>
+  state?.attributes?.friendly_name || fallback;
+
+const demandBar = (pct) => {
+  if (pct === null) return "";
+  const p = Math.max(0, Math.min(100, pct));
+  return `<div class="demand" title="Heat demand ${p.toFixed(0)}%">
+      <div class="demand-fill" style="width:${p}%"></div>
+      <span>${p.toFixed(0)}%</span>
+    </div>`;
+};
+
+const moreInfo = (state) =>
+  state ? `data-more-info="${esc(state.entity_id)}"` : "";
+
+/**
+ * Click target of a device: its HA device page, with its main
+ * entity (temperature first, never the battery) as the fallback.
+ */
+const deviceTarget = (hass, states) => {
+  const registryId = states
+    .map((s) => hass.entities?.[s.entity_id]?.device_id)
+    .find(Boolean);
+  const main =
+    states.find(
+      (s) => domainOf(s) === "sensor" && dclass(s) === "temperature",
+    ) ??
+    states.find((s) => dclass(s) !== "battery") ??
+    states[0];
+  const device = registryId ? `data-device="${esc(registryId)}"` : "";
+  return `${device} ${moreInfo(main)}`;
+};
+
+/**
+ * Handle a click on an item of the home view: open the device page
+ * for a device, else the more-info dialog of the entity.
+ *
+ * @param {HTMLElement} host The element that fires the HA events.
+ * @param {object} hass The Home Assistant object.
+ * @param {HTMLElement} el The clicked item.
+ */
+export const openItem = (host, hass, el) => {
+  const device = el.dataset.device;
+  if (device && hass?.user?.is_admin) {
+    history.pushState(null, "", `/config/devices/device/${device}`);
+    window.dispatchEvent(new CustomEvent("location-changed"));
+    return;
+  }
+  if (!el.dataset.moreInfo) return;
+  host.dispatchEvent(
+    new CustomEvent("hass-more-info", {
+      detail: { entityId: el.dataset.moreInfo },
+      bubbles: true,
+      composed: true,
+    }),
+  );
+};
+
+/** Whether a zone is heating: as the integration reports it. */
+const isHeating = (r) =>
+  !isNone(r.climate?.state) && r.climate?.attributes?.hvac_action === "heating";
+
+// mdi:battery
+const BATTERY_PATH =
+  "M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 " +
+  "7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z";
+
+// Material pencil and bin, drawn in the colour of the button.
+const EDIT_PATH =
+  "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
+const DELETE_PATH =
+  "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+const toolIcon = (path) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+
+const BATTERY_TITLE = {
+  ok: "Battery normal",
+  low: "Battery low",
+  unknown: "Battery not reported",
+};
+
+/**
+ * The battery as the integration reports it: green when normal, red
+ * when low, grey when not reported; with the level when it is known.
+ */
+const batteryIcon = (r) => {
+  const state = r.battery ?? (r.hasBattery ? "unknown" : null);
+  if (!state) return "";
+  const level =
+    r.batteryLevel !== null && state !== "unknown"
+      ? ` ${r.batteryLevel.toFixed(0)}%`
+      : "";
+  return `<span class="battery ${state}" title="${BATTERY_TITLE[state]}${level}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${BATTERY_PATH}"/></svg>${level}</span>`;
+};
+
+/**
+ * @param {object} hass The Home Assistant object.
+ * @param {object} dev The device node.
+ * @param {string|null} edit "unassigned": can be put in a zone;
+ *   "zoned": can be moved to another zone or taken out.
+ */
+/** The orange M: changed by hand in the panel (moved, assigned, ...). */
+const manualMark = (node, what) =>
+  node?.manual
+    ? `<span class="manual" title="${what} was changed by hand in this panel">M</span>`
+    : "";
+
+/** Learned: ramses_rf knows it, the schema does not (opt-in view). */
+const learnedMark = (node, what) =>
+  node?.learned
+    ? `<span class="learned" title="${what} is known to ramses_rf at runtime, but is not in the schema">learned</span>`
+    : "";
+
+// The Home Assistant name of each RAMSES id (the user's own name if
+// set), read from the device registry; rebuilt when the registry changes.
+let namesFrom;
+let namesById = new Map();
+const haNames = (hass) => {
+  const devices = hass?.devices;
+  if (devices === namesFrom) return namesById;
+  const names = new Map();
+  for (const entry of Object.values(devices || {})) {
+    const name = entry.name_by_user || entry.name;
+    for (const [, id] of entry.identifiers || []) {
+      if (name && name !== id) names.set(id, name);
+    }
+  }
+  namesFrom = devices;
+  namesById = names;
+  return names;
+};
+
+/**
+ * The HA name of a device: by its RAMSES id, else through the HA device
+ * its entities belong to.
+ */
+const haNameOf = (hass, dev) => {
+  const byId = haNames(hass).get(dev.id);
+  if (byId) return byId;
+  for (const eid of dev.entities ?? []) {
+    const owner = hass?.devices?.[hass?.entities?.[eid]?.device_id];
+    const name = owner?.name_by_user || owner?.name;
+    if (name && name !== dev.id) return name;
+  }
+  return null;
+};
+
+/** The name of a climate entity of a node (zone, controller), or "". */
+const climateName = (hass, node) =>
+  nameOf(
+    statesOf(hass, node.entities).find((x) => domainOf(x) === "climate"),
+    "",
+  );
+
+/** A zone's name to start an edit from: the schema's, else HA's. */
+export const zoneNameNow = (hass, zone) =>
+  zone.name || climateName(hass, zone);
+
+/**
+ * The name of a device, controller or gateway to start an edit from:
+ * the schema's `_name`, else its Home Assistant name.
+ */
+export const deviceNameNow = (hass, node) =>
+  node.schema_name || haNameOf(hass, node) || climateName(hass, node);
+
+/**
+ * The Home Assistant name of a zone (its climate entity), or "". Shown
+ * as the greyed placeholder in the rename dialog, so an HA name is not
+ * taken for an editable schema `_name`.
+ */
+export const zoneHaName = (hass, zone) => climateName(hass, zone);
+
+/** The Home Assistant name of a device, controller or gateway, or "". */
+export const deviceHaName = (hass, node) =>
+  haNameOf(hass, node) || climateName(hass, node) || "";
+
+/** The node of a controller, gateway or device of the tree, by id. */
+export const findDeviceNode = (tree, id) => {
+  for (const sys of tree?.systems ?? []) {
+    if (sys.id === id) return sys;
+    const zoned = sys.zones.flatMap((z) => z.devices);
+    const hit = [...sys.devices, ...zoned].find((d) => d.id === id);
+    if (hit) return hit;
+  }
+  return (
+    [...(tree?.gateways ?? []), ...(tree?.other_devices ?? [])].find(
+      (d) => d.id === id,
+    ) ?? null
+  );
+};
+
+const deviceRow = (hass, dev, editMode = null) => {
+  // A name in the schema (`_name`) wins over the one from Home Assistant.
+  const haOnly = haNameOf(hass, dev);
+  const haName = dev.schema_name || haOnly;
+  // A learned device is not in the schema: nothing to move or take out.
+  const edit = dev.learned ? null : editMode;
+  const assignable = edit !== null;
+  const states = statesOf(hass, dev.entities);
+  const r = readings(states);
+  const bits = [];
+  if (r.temperature !== null) bits.push(fmtTemp(r.temperature));
+  if (r.heatDemand !== null) bits.push(`${r.heatDemand.toFixed(0)}%`);
+  const hint = dev.suggested_zone;
+  const assign =
+    edit === "zoned"
+      ? `<button class="icon-btn" data-assign="${esc(dev.id)}" title="Move to another zone or take out">✎</button>`
+      : assignable
+        ? `${
+            hint
+              ? `<span class="chip" title="The passive device scan saw it in this zone">seen in zone ${esc(
+                  hint.index,
+                )}</span>`
+              : ""
+          }<button class="assign-btn" data-assign="${esc(dev.id)}">Add to zone</button>`
+        : "";
+  return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}" ${
+    assignable
+      ? `draggable="true" data-drag-device="${esc(dev.id)}" title="${
+          edit === "zoned"
+            ? "Drag onto another zone, or onto Other devices to take it out"
+            : "Drag onto a zone"
+        }"`
+      : ""
+  }>
+      <span class="dtype ${dev.weak_signal ? "weak" : ""}" ${
+        dev.weak_signal ? `title="Weak signal: ${esc(dev.weak_signal)}"` : ""
+      }>${esc(dev.type || "?")}</span>
+      ${haName ? `<span class="dname" title="${esc(haName)}">${esc(haName)}</span>` : ""}${nameMark(dev.schema_name, haOnly)}
+      <span class="mono ${haName ? "dev-id" : ""}">${esc(dev.id)}</span>
+      ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
+      ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
+      <span class="spacer"></span>
+      <span class="vals">${bits.join(" · ") || NONE}</span>
+      ${batteryIcon(r)}
+      ${assign}
+    </li>`;
+};
+
+/**
+ * Hint on a zone whose name in the schema is not the controller's, with
+ * (when editing) a button that puts the controller's name in the schema.
+ * @param {object|null} mismatch `{schema, controller}`, if they differ.
+ * @param {string|null} fixId `controller|index` when it can be fixed.
+ */
+const nameMismatch = (mismatch, fixId) =>
+  mismatch
+    ? `<div class="name-mismatch" title="Update _name in the schema to match, or use _alias for your own name">
+        Name differs: schema “${esc(mismatch.schema)}”, controller “${esc(mismatch.controller)}”
+        ${
+          fixId
+            ? `<button class="icon-btn use-name" data-zone-use-name="${esc(fixId)}"
+                title="Put the controller's name in the schema (only the schema changes)">Use controller name</button>`
+            : ""
+        }</div>`
+    : "";
+
+/**
+ * Where a shown name comes from. A name set with `_name` in the schema
+ * is always marked, also once ramses_cc has given it to Home Assistant
+ * and both agree. When the two disagree, the hint also gives the Home
+ * Assistant name, so a stale HA name is not taken for the live one.
+ * Nothing is shown when the schema has no `_name`.
+ * @param {string|null|undefined} schemaName The schema `_name`.
+ * @param {string|null|undefined} haName The Home Assistant name.
+ */
+const namesDiffer = (schemaName, haName) =>
+  Boolean(schemaName) && Boolean(haName) && schemaName !== haName;
+
+/** Material "label": a tag, for a name set with `_name` in the schema. */
+const LABEL_PATH =
+  "M21.41 11.41l-8.83-8.83c-.37-.37-.88-.58-1.41-.58H4c-1.1 0-2 .9-2 2v7.17c0 .53.21 1.04.59 1.41l8.83 8.83c.78.78 2.05.78 2.83 0l7.17-7.17c.78-.78.78-2.04-.01-2.83zM6.5 8C5.67 8 5 7.33 5 6.5S5.67 5 6.5 5 8 5.67 8 6.5 7.33 8 6.5 8z";
+
+/**
+ * A small coloured tag icon after a name that comes from `_name` in the
+ * schema, for a zone, controller, gateway or device. Nothing when the
+ * schema has no `_name`.
+ */
+const nameMark = (schemaName, haName) => {
+  if (!schemaName) return "";
+  const ha = namesDiffer(schemaName, haName)
+    ? ` Home Assistant: “${esc(haName)}”`
+    : "";
+  return `<span class="name-mark" title="Name modified: set with _name in the schema.${ha}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${LABEL_PATH}"/></svg></span>`;
+};
+
+/**
+ * @param {object} hass The Home Assistant object.
+ * @param {object} zone The zone node.
+ * @param {object} [opts] {edit: devices can be moved, controller: its
+ *   controller id, arrange: the
+ *   zone can be dragged or moved with arrows, first/last: its place}
+ */
+const zoneBox = (hass, zone, opts = {}) => {
+  const r = readings(statesOf(hass, zone.entities));
+  const c = r.climate;
+  const unavailable = isNone(c?.state) && c !== null;
+  const action = c?.attributes?.hvac_action;
+  const heating = isHeating(r);
+  // Shown only when the zone is overridden, not when it follows its
+  // schedule: advanced, permanent, countdown or temporary override.
+  const mode = c?.attributes?.mode?.mode;
+  const overridden = !isNone(mode) && String(mode).endsWith("_override");
+  const until = c?.attributes?.mode?.until;
+  const arrange = opts.arrange
+    ? `<div class="arrange-bar">
+        <button class="icon-btn" data-zone-move="${esc(zone.id)}" data-step="-1"
+          title="Earlier" ${opts.first ? "disabled" : ""}>◀</button>
+        <span class="muted">drag or move</span>
+        <button class="icon-btn" data-zone-move="${esc(zone.id)}" data-step="1"
+          title="Later" ${opts.last ? "disabled" : ""}>▶</button>
+      </div>`
+    : "";
+  // Only in edit mode, on one row: rename (also an empty zone, its
+  // name is the schema `_name`) and delete (its devices become orphans).
+  const key = `${esc(opts.controller)}|${esc(zone.index)}`;
+  const tools =
+    opts.edit && !zone.learned
+      ? `<div class="zone-tools">
+        <button class="tool-btn edit" data-rename-zone="${key}"
+          title="Rename this zone">${toolIcon(EDIT_PATH)}Rename</button>
+        <button class="tool-btn delete" data-delete-zone="${key}"
+          title="Delete this zone">${toolIcon(DELETE_PATH)}Delete</button>
+      </div>`
+      : "";
+  return `<div class="zone ${zone.learned ? "learned-zone" : ""} ${heating ? "heating" : ""} ${
+    unavailable ? "unavailable" : ""
+  } ${opts.arrange ? "arranging" : ""}" data-drop-zone="${esc(zone.id)}" ${
+    opts.arrange ? `draggable="true" data-drag-zone="${esc(zone.id)}"` : ""
+  }>
+      ${arrange}${tools}
+      <div class="zone-head ${c && !opts.arrange ? "click" : ""}" ${
+        opts.arrange ? "" : moreInfo(c)
+      }>
+        <div>
+          <div class="zone-name">${esc(zone.name || nameOf(c, `Zone ${zone.index}`))}${nameMark(zone.name, nameOf(c, ""))}${learnedMark(zone, "This zone")}</div>
+          <div class="muted">Zone ${esc(zone.index)}${
+            isNone(c?.attributes?.heating_type)
+              ? ""
+              : ` · ${esc(words(c.attributes.heating_type))}`
+          }</div>
+        </div>
+        <span class="badge ${heating ? "on" : ""}">${
+          heating ? "🔥 heating" : unavailable ? NONE : esc(shown(action))
+        }</span>
+      </div>
+      ${nameMismatch(
+        zone.name_mismatch,
+        opts.edit && !zone.learned ? `${opts.controller}|${zone.index}` : null,
+      )}
+      <div class="zone-temps">
+        <span class="big">${fmtTemp(r.temperature)}</span>
+        <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
+        ${r.windowOpen ? '<span class="chip warn">window open</span>' : ""}
+      </div>
+      ${demandBar(r.heatDemand)}
+      ${
+        overridden
+          ? `<div class="muted">Mode: ${esc(words(mode))}${
+              until ? ` until ${esc(new Date(until).toLocaleString())}` : ""
+            }</div>`
+          : ""
+      }
+      <ul class="devs">${
+        zone.devices.length
+          ? zone.devices
+              .map((d) => deviceRow(hass, d, opts.edit ? "zoned" : null))
+              .join("")
+          : '<li class="muted">No devices</li>'
+      }</ul>
+    </div>`;
+};
+
+const dhwBox = (hass, dhw) => {
+  const r = readings(statesOf(hass, dhw.entities));
+  const w = r.waterHeater;
+  return `<div class="zone dhw">
+      <div class="zone-head ${w ? "click" : ""}" ${moreInfo(w)}>
+        <div>
+          <div class="zone-name">${esc(nameOf(w, "Hot water"))}</div>
+          <div class="muted">DHW</div>
+        </div>
+        <span class="badge">${esc(shown(w?.state))}</span>
+      </div>
+      <div class="zone-temps">
+        <span class="big">${fmtTemp(r.temperature)}</span>
+        <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
+      </div>
+      <ul class="devs">${dhw.devices.map((d) => deviceRow(hass, d)).join("")}</ul>
+    </div>`;
+};
+
+const heatingCount = (hass, sys) =>
+  sys.zones.filter((z) => {
+    return isHeating(readings(statesOf(hass, z.entities)));
+  }).length;
+
+const systemName = (hass, sys) =>
+  sys.schema_name ||
+  nameOf(
+    statesOf(hass, sys.entities).find((x) => domainOf(x) === "climate"),
+    sys.id,
+  );
+
+/** Chips to pick one controller, or all of them. */
+const systemPicker = (hass, systems, selected) => {
+  const chip = (id, label, extra) =>
+    `<button class="filter ${selected === id ? "on" : ""}" data-system="${esc(
+      id,
+    )}">${label}${extra ? ` <span>${extra}</span>` : ""}</button>`;
+  return `<div class="filters system-picker">${chip(
+    "all",
+    "All controllers",
+    systems.length,
+  )}${systems
+    .map((sys) =>
+      chip(
+        sys.id,
+        withId(systemName(hass, sys), sys.id),
+        `🔥 ${heatingCount(hass, sys)}/${sys.zones.length}`,
+      ),
+    )
+    .join("")}</div>`;
+};
+
+/** HA's own (translated) name of a climate state or attribute value. */
+const label = (hass, stateObj, attr, value) => {
+  try {
+    const out = attr
+      ? hass.formatEntityAttributeValue?.(stateObj, attr, value)
+      : hass.formatEntityState?.(stateObj, value);
+    if (out && out !== String(value)) return out;
+  } catch {
+    // older frontend: fall through
+  }
+  return words(value);
+};
+
+/**
+ * A select for the controller's mode (hvac_mode) or preset
+ * (preset_mode); changing it calls the climate action.
+ */
+const climateSelect = (hass, c, kind) => {
+  const hvac = kind === "hvac";
+  const current = hvac ? c?.state : c?.attributes?.preset_mode;
+  const options =
+    (hvac ? c?.attributes?.hvac_modes : c?.attributes?.preset_modes) ?? [];
+  const title = hvac ? "Mode" : "Preset";
+  if (!c || isNone(c.state) || !options.length) {
+    return `<div class="stat"><span>${NONE}</span><small>${title}</small></div>`;
+  }
+  const opts = options
+    .map(
+      (o) =>
+        `<option value="${esc(o)}" ${o === current ? "selected" : ""}>${esc(
+          label(hass, c, hvac ? null : "preset_mode", o),
+        )}</option>`,
+    )
+    .join("");
+  const unknown = options.includes(current)
+    ? ""
+    : `<option selected disabled>${NONE}</option>`;
+  return `<label class="stat">
+      <select class="mode-select" data-climate="${esc(c.entity_id)}"
+        data-kind="${kind}">${unknown}${opts}</select>
+      <small>${title}</small></label>`;
+};
+
+/**
+ * Wire the mode/preset selects of a rendered home view.
+ *
+ * @param {ParentNode} root The rendered home view.
+ * @param {() => object} getHass Returns the current hass.
+ */
+export const bindHomeControls = (root, getHass) => {
+  root.querySelectorAll("select[data-climate]").forEach((sel) => {
+    // Don't open the controller's more-info dialog under the select.
+    sel.addEventListener("click", (e) => e.stopPropagation());
+    sel.addEventListener("focus", () => {
+      sel.dataset.openedAt = String(Date.now());
+    });
+    sel.addEventListener("change", async () => {
+      // Done choosing: let the view update again.
+      sel.blur();
+      const hvac = sel.dataset.kind === "hvac";
+      sel.disabled = true;
+      try {
+        await getHass().callService(
+          "climate",
+          hvac ? "set_hvac_mode" : "set_preset_mode",
+          {
+            entity_id: sel.dataset.climate,
+            [hvac ? "hvac_mode" : "preset_mode"]: sel.value,
+          },
+        );
+      } catch (err) {
+        alert(
+          `Could not change the ${hvac ? "mode" : "preset"}: ${err?.message || err}`,
+        );
+      } finally {
+        sel.disabled = false;
+      }
+    });
+  });
+};
+
+/** True while the user has a select of the home view open. */
+export const homeBusy = (root) => {
+  const el = root?.activeElement;
+  if (el?.tagName !== "SELECT") return false;
+  // A select left focused (not open) must not freeze the view.
+  return Date.now() - Number(el.dataset.openedAt || 0) < 15000;
+};
+
+/** A name, with the id after it unless the name already contains it. */
+const withId = (name, id) =>
+  String(name).includes(id)
+    ? esc(name)
+    : `${esc(name)} <small class="mono">${esc(id)}</small>`;
+
+const systemCard = (hass, sys, opts = {}) => {
+  const arranging = opts.arrange === sys.id;
+  const edit = Boolean(opts.editable) && !arranging;
+  const arrangeBtn =
+    opts.editable && sys.zones.length > 1
+      ? `<button class="assign-btn" data-arrange="${esc(arranging ? "" : sys.id)}">${
+          arranging ? "Done" : "Arrange zones"
+        }</button>`
+      : "";
+  const addBtn =
+    edit && freeZoneIndexes(sys).length
+      ? `<button class="assign-btn" data-add-zone="${esc(sys.id)}">Add zone</button>`
+      : "";
+  // ramses_cc puts the devices it accepts under the main controller.
+  const mainBtn =
+    edit && !sys.main
+      ? `<button class="assign-btn" data-main-tcs="${esc(sys.id)}"
+          title="New devices that ramses_cc accepts go under the main controller">Make main controller</button>`
+      : "";
+  const renameBtn = edit
+    ? `<button class="assign-btn" data-rename-device="${esc(sys.id)}"
+        title="Set the name of this controller in the schema (_name)">Rename</button>`
+    : "";
+  const r = readings(statesOf(hass, sys.entities));
+  const c = r.climate;
+  const heatingZones = heatingCount(hass, sys);
+  const name = sys.schema_name || nameOf(c, "Controller");
+  return `<section class="system">
+      <div class="system-head ${c ? "click" : ""}" ${moreInfo(c)}>
+        <span class="dtype big-type">${esc(sys.type || "CTL")}</span>
+        <div class="system-title">
+          <div class="system-name">${esc(name)}${nameMark(sys.schema_name, nameOf(c, ""))}${
+            sys.main && opts.many
+              ? ' <span class="chip main" title="Accepted devices go under this controller">main</span>'
+              : ""
+          }</div>
+          ${name.includes(sys.id) ? "" : `<div class="muted mono">${esc(sys.id)}</div>`}
+        </div>
+        <div class="stats">
+          ${climateSelect(hass, c, "hvac")}
+          ${climateSelect(hass, c, "preset")}
+          <div class="stat"><span>${heatingZones} / ${sys.zones.length}</span><small>Zones heating</small></div>
+        </div>
+      </div>
+      ${
+        arranging
+          ? `<p class="muted hint">Drag the zones, or use ◀ ▶, to order them as you like.
+          Only how they are shown changes, not the zone numbers. ${arrangeBtn}</p>`
+          : arrangeBtn || addBtn || mainBtn || renameBtn
+            ? `<div class="arrange-row">${renameBtn}${mainBtn}${addBtn}${arrangeBtn}</div>`
+            : ""
+      }
+      ${
+        sys.devices.length
+          ? `<ul class="devs system-devs">${sys.devices
+              .map((d) => deviceRow(hass, d))
+              .join("")}</ul>`
+          : ""
+      }
+      ${
+        sys.zones.length || sys.dhw
+          ? `<div class="zones">
+        ${sys.zones
+          .map((z, n) =>
+            zoneBox(hass, z, {
+              edit,
+              controller: sys.id,
+              arrange: arranging,
+              first: n === 0,
+              last: n === sys.zones.length - 1,
+            }),
+          )
+          .join("")}
+        ${sys.dhw ? dhwBox(hass, sys.dhw) : ""}
+      </div>`
+          : `<p class="muted no-zones">No zones yet.</p>`
+      }
+    </section>`;
+};
+
+/** When a gateway last received a packet, as a local time. */
+const lastPacket = (value) => {
+  if (isNone(value)) return null;
+  const t = new Date(typeof value === "number" ? value * 1000 : value);
+  return Number.isNaN(t.getTime()) ? null : t.toLocaleTimeString();
+};
+
+/** A gateway (HGI): how it is connected and its status, as ramses_cc reports it. */
+const gatewayRow = (hass, gw, edit = false) => {
+  const states = statesOf(hass, gw.entities);
+  // The "Gateway status" sensor is a problem sensor: on means a problem.
+  const status = states.find((s) => domainOf(s) === "binary_sensor");
+  const statusText =
+    !status || isNone(status.state)
+      ? NONE
+      : status.state === "on"
+        ? "problem"
+        : "OK";
+  const p = gw.pool;
+  const bits = [];
+  if (!isNone(p?.port_name)) bits.push(esc(p.port_name));
+  if (!isNone(p?.pkts_received)) bits.push(`${esc(p.pkts_received)} packets`);
+  const last = lastPacket(p?.last_pkt_time);
+  if (last) bits.push(`last ${esc(last)}`);
+  return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}">
+      <span class="dtype">${esc(gw.type || "HGI")}</span>
+      ${gw.schema_name ? `<span class="dname" title="${esc(gw.schema_name)}">${esc(gw.schema_name)}</span>${nameMark(gw.schema_name, haNameOf(hass, gw))}` : ""}
+      <span class="mono ${gw.schema_name ? "dev-id" : ""}">${esc(gw.id)}</span>
+      ${
+        isNone(gw.transport)
+          ? ""
+          : `<span class="chip" title="Connected through">${esc(
+              String(gw.transport).toUpperCase(),
+            )}</span>`
+      }
+      ${gw.active ? '<span class="chip on" title="RAMSES RF sends through this gateway">active</span>' : ""}
+      ${
+        p
+          ? `<span class="chip ${p.connected ? "" : "warn"}">${
+              p.connected ? "connected" : "not connected"
+            }</span>`
+          : ""
+      }
+      <span class="spacer"></span>
+      <span class="vals">${bits.join(" · ")}</span>
+      <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status">${statusText}</span>
+      ${
+        edit
+          ? `<button class="icon-btn" data-rename-device="${esc(gw.id)}" title="Set the name of this gateway in the schema (_name)">✎</button>`
+          : ""
+      }
+    </li>`;
+};
+
+// The device type a device id prefix usually is, for the type picker.
+const TYPE_BY_PREFIX = {
+  "00": "TR0",
+  "03": "HCW",
+  "04": "TRV",
+  12: "DTS",
+  13: "BDR",
+  22: "DT2",
+  34: "RND",
+};
+
+/**
+ * Find a device of the tree that can be put in a zone: an unassigned
+ * one, or one in a zone (then `from` is "<controller>|<index>").
+ */
+export const findZoneDevice = (tree, id) => {
+  for (const sys of tree?.systems ?? []) {
+    for (const z of sys.zones) {
+      const dev = z.devices.find((d) => d.id === id);
+      if (dev) return { dev, from: `${sys.id}|${z.index}` };
+    }
+  }
+  const dev = (tree?.other_devices ?? []).find((d) => d.id === id);
+  return dev ? { dev, from: null } : null;
+};
+
+/** The type to offer first for a device: its own, else by its id. */
+export const defaultZoneType = (tree, dev) => {
+  const types = (tree?.zone_device_types ?? []).map((t) => t.type);
+  if (types.includes(dev?.type)) return dev.type;
+  const byPrefix = TYPE_BY_PREFIX[String(dev?.id ?? "").slice(0, 2)];
+  return types.includes(byPrefix) ? byPrefix : types[0];
+};
+
+/** The zone to offer first: the dropped one, else where the scan saw it. */
+export const defaultZone = (tree, dev, from = null) => {
+  if (from) return from;
+  const hint = dev?.suggested_zone;
+  if (hint) return `${hint.controller}|${hint.index}`;
+  const sys = tree?.systems?.find((s) => s.zones.length);
+  return sys ? `${sys.id}|${sys.zones[0].index}` : "";
+};
+
+/**
+ * The dialog to put a device in a zone, as a device type; for a device
+ * already in a zone, to move it or take it out.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {object} a {device, zone ("<controller>|<index>"), type, from
+ *   (its zone, or null), name, nameNow, busy, error}
+ */
+export const assignDialog = (hass, tree, a) => {
+  const dev = findZoneDevice(tree, a?.device)?.dev;
+  if (!dev) return "";
+  const zoneOptions = tree.systems
+    .map((sys) => {
+      const opts = sys.zones
+        .map((z) => {
+          const value = `${sys.id}|${z.index}`;
+          const c = statesOf(hass, z.entities).find(
+            (x) => domainOf(x) === "climate",
+          );
+          const hasSensor = z.devices.some((d) => d.role === "sensor");
+          return `<option value="${esc(value)}" ${
+            value === a.zone ? "selected" : ""
+          }>${esc(nameOf(c, `Zone ${z.index}`))} (zone ${esc(z.index)})${
+            value === a.from
+              ? " · its zone now"
+              : hasSensor
+                ? " · has a sensor"
+                : ""
+          }</option>`;
+        })
+        .join("");
+      return opts
+        ? `<optgroup label="${esc(systemName(hass, sys))} · ${esc(sys.id)}">${opts}</optgroup>`
+        : "";
+    })
+    .join("");
+  const types = tree.zone_device_types ?? [];
+  const group = (role, label) =>
+    `<optgroup label="${label}">${types
+      .filter((t) => t.role === role)
+      .map(
+        (t) =>
+          `<option value="${esc(t.type)}" ${t.type === a.type ? "selected" : ""}>${esc(
+            t.type,
+          )} · ${esc(t.name)}</option>`,
+      )
+      .join("")}</optgroup>`;
+  const role = types.find((t) => t.type === a.type)?.role;
+  return `<div class="overlay" data-assign-cancel>
+      <div class="dialog" role="dialog" aria-label="${a.from ? "Move or take out" : "Add to zone"}">
+        <h2>${a.from ? "Move" : "Add"} <span class="mono">${esc(dev.id)}</span>${
+          a.from ? "" : " to a zone"
+        }</h2>
+        <label>Name
+          <span class="name-row">
+            <input id="assign-name" type="text" maxlength="40" value="${esc(a.name ?? "")}"
+              placeholder="${esc(a.haName ?? "")}" ${a.busy ? "disabled" : ""}>
+            <button data-assign-name ${a.busy ? "disabled" : ""}>Save name</button>
+          </span>
+        </label>
+        <p class="warn-note">This overwrites the Home Assistant entity name,
+          through <span class="mono">_name</span> in the schema. It is better
+          to rename it in Home Assistant, and regenerate the entity ids there.</p>
+        <p class="muted">RAMSES RF uses <span class="mono">_name</span> as the
+          name, and this panel shows it instead of the Home Assistant name. The
+          greyed name is the Home Assistant one, used when the schema has none;
+          clear the box to remove the schema name and go back to it. Saving the
+          name reloads RAMSES RF.</p>
+        <label>Zone
+          <select id="assign-zone" ${a.busy ? "disabled" : ""}>${zoneOptions}</select>
+        </label>
+        <label>Device type
+          <select id="assign-type" ${a.busy ? "disabled" : ""}>
+            ${group("sensor", "Zone sensor (measures the room)")}
+            ${group("actuator", "Actuator (heats the zone)")}
+          </select>
+        </label>
+        <p class="muted">${
+          role === "sensor"
+            ? "It becomes the zone's sensor. "
+            : "It is added to the zone's actuators. "
+        }The type is saved as its <span class="mono">_class</span>.${
+          a.from
+            ? " <b>Take out of zone</b> moves it to the orphans (orphans_heat), out of every zone."
+            : ""
+        } This changes the system schema, as Settings → System schema does,
+          and RAMSES RF reloads to apply it.${" Only the schema changes: nothing is sent to the controller or the device."}</p>
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
+        <div class="dialog-actions">
+          ${
+            a.from
+              ? `<button class="danger" data-assign-remove ${a.busy ? "disabled" : ""}>Take out of zone</button>
+          <span class="spacer"></span>`
+              : ""
+          }
+          <button data-assign-cancel ${a.busy ? "disabled" : ""}>Cancel</button>
+          <button class="primary" data-assign-save ${a.busy ? "disabled" : ""}>${
+            a.busy ? "Saving…" : "Save"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+/** The heating zone numbers (00-0B) a controller has no zone for. */
+export const freeZoneIndexes = (sys) => {
+  const used = new Set((sys?.zones ?? []).map((z) => z.index));
+  return Array.from({ length: 12 }, (_, n) =>
+    n.toString(16).toUpperCase().padStart(2, "0"),
+  ).filter((idx) => !used.has(idx));
+};
+
+/**
+ * The dialog to add an empty zone to a controller, for a zone that was
+ * not detected automatically.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {object} a {controller, index, name, class, busy, error}
+ */
+export const addZoneDialog = (hass, tree, a) => {
+  const sys = tree.systems.find((s) => s.id === a?.controller);
+  if (!sys) return "";
+  const dis = a.busy ? "disabled" : "";
+  const indexes = freeZoneIndexes(sys)
+    .map(
+      (idx) =>
+        `<option value="${esc(idx)}" ${idx === a.index ? "selected" : ""}>Zone ${esc(idx)}</option>`,
+    )
+    .join("");
+  const classes = (tree.zone_classes ?? [])
+    .map(
+      (c) =>
+        `<option value="${esc(c.class)}" ${c.class === a.class ? "selected" : ""}>${esc(c.name)}</option>`,
+    )
+    .join("");
+  return `<div class="overlay" data-addzone-cancel>
+      <div class="dialog" role="dialog" aria-label="Add zone">
+        <h2>Add a zone to <span class="mono">${esc(sys.id)}</span></h2>
+        <label>Zone number
+          <select id="addzone-index" ${dis}>${indexes}</select>
+        </label>
+        <label>Zone name (optional)
+          <input id="addzone-name" type="text" maxlength="40" value="${esc(a.name ?? "")}" ${dis}>
+        </label>
+        <label>Zone type
+          <select id="addzone-class" ${dis}>
+            <option value="" ${a.class ? "" : "selected"}>Not set (RAMSES RF decides)</option>
+            ${classes}
+          </select>
+        </label>
+        <p class="muted">For a zone that was not detected automatically.
+          The zone starts empty; put its sensor and valves in it
+          afterwards. This changes the system schema, as Settings →
+          System schema does, and RAMSES RF reloads to apply it.${" Only the schema changes: nothing is sent to the controller or the device. The controller does not get this zone."}</p>
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button data-addzone-cancel ${dis}>Cancel</button>
+          <button class="primary" data-addzone-save ${dis}>${
+            a.busy ? "Saving…" : "Add zone"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+/**
+ * The dialog to set the name of a controller or gateway.
+ *
+ * @param {object} a {device, name, busy, error}
+ */
+const renameDeviceDialog = (a) => {
+  const dis = a.busy ? "disabled" : "";
+  return `<div class="overlay" data-renamezone-cancel>
+      <div class="dialog" role="dialog" aria-label="Rename device">
+        <h2>Name of <span class="mono">${esc(a.device)}</span></h2>
+        <label>Name
+          <input id="renamezone-name" type="text" maxlength="40" value="${esc(a.name)}"
+            placeholder="${esc(a.haName ?? "")}" ${dis}>
+        </label>
+        <p class="warn-note">This overwrites the Home Assistant entity name,
+          through <span class="mono">_name</span> in the schema. It is better
+          to rename it in Home Assistant, and regenerate the entity ids there.</p>
+        <p class="muted">RAMSES RF uses <span class="mono">_name</span> as the
+          name, and this panel shows it instead of the Home Assistant name. The
+          greyed name is the Home Assistant one, used when the schema has none;
+          clear the box to remove the schema name and go back to it. RAMSES RF
+          reloads to apply it.</p>
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button data-renamezone-cancel ${dis}>Cancel</button>
+          <button class="primary" data-renamezone-save ${dis}>${
+            a.busy ? "Saving…" : "Save name"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+/**
+ * The dialog to set the name of a zone, with or without devices.
+ *
+ * @param {object} tree The systems tree.
+ * @param {object} a {controller, index, name, busy, error}
+ */
+export const renameZoneDialog = (tree, a) => {
+  if (a?.device) return renameDeviceDialog(a);
+  const sys = tree.systems.find((s) => s.id === a?.controller);
+  if (!sys) return "";
+  const dis = a.busy ? "disabled" : "";
+  return `<div class="overlay" data-renamezone-cancel>
+      <div class="dialog" role="dialog" aria-label="Rename zone">
+        <h2>Zone ${esc(a.index)} of <span class="mono">${esc(sys.id)}</span></h2>
+        <label>Zone name
+          <input id="renamezone-name" type="text" maxlength="40" value="${esc(a.name)}"
+            placeholder="${esc(a.haName ?? "")}" ${dis}>
+        </label>
+        <p class="warn-note">This overwrites the Home Assistant entity name,
+          through <span class="mono">_name</span> in the schema. It is better
+          to rename it in Home Assistant, and regenerate the entity ids there.</p>
+        <p class="muted">The greyed name is the Home Assistant one, used when
+          the schema has none. Clear the box to remove the schema name and go
+          back to it. Also for a zone without devices. RAMSES RF reloads to
+          apply it. Only the schema changes: nothing is sent to the
+          controller.</p>
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button data-renamezone-cancel ${dis}>Cancel</button>
+          <button class="primary" data-renamezone-save ${dis}>${
+            a.busy ? "Saving…" : "Save name"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+/**
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {string|null} error An error to show instead.
+ * @param {string} selected The controller shown, or "all".
+ * @param {object} [opts] {editable: let devices be put in zones,
+ *   move them and order the zones; assign: the open add-to-zone
+ *   dialog; addZone: the open add-zone dialog; arrange: the
+ *   controller whose zones are being ordered}
+ */
+export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
+  if (error) return `<div class="error">${esc(error)}</div>`;
+  if (!hass || !Array.isArray(tree?.systems)) {
+    return `<p class="empty">Loading…</p>`;
+  }
+  const others = tree.other_devices ?? [];
+  const many = tree.systems.length > 1;
+  const pick =
+    many && tree.systems.some((s) => s.id === selected) ? selected : "all";
+  const shown =
+    pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
+  const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
+  if (many) parts.unshift(systemPicker(hass, tree.systems, pick));
+  // Only where the caller offers it (the panel, not the dashboard card).
+  if (typeof opts.learned === "boolean")
+    parts.unshift(`<label class="learned-toggle"
+      title="Also show the zones and devices ramses_rf has learned, that are not in the schema">
+      <input type="checkbox" data-learned ${opts.learned ? "checked" : ""}>
+      Show learned (not in schema)</label>`);
+  const canAssign =
+    Boolean(opts.editable) && tree.systems.some((s) => s.zones.length);
+  // Also empty when editable: a zone device dropped here is taken out.
+  if ((others.length || canAssign) && pick === "all") {
+    parts.push(`<section class="system" ${canAssign ? "data-drop-other" : ""}>
+        <div class="system-head"><div class="system-name">Other devices</div></div>
+        ${
+          canAssign
+            ? `<p class="muted hint">Drag a device onto its zone, or use Add to zone.
+              Drop a zone's device here to take it out of its zone.</p>`
+            : ""
+        }
+        <ul class="devs system-devs">${
+          others.length
+            ? others
+                .map((d) => deviceRow(hass, d, canAssign ? "unassigned" : null))
+                .join("")
+            : '<li class="muted">None</li>'
+        }</ul>
+      </section>`);
+  }
+  const gateways = tree.gateways ?? [];
+  if (gateways.length && pick === "all") {
+    parts.push(`<section class="system">
+        <div class="system-head"><div class="system-name">Gateways</div></div>
+        <ul class="devs system-devs">${gateways.map((g) => gatewayRow(hass, g, Boolean(opts.editable))).join("")}</ul>
+      </section>`);
+  }
+  // Outside .home: its container query would hold a fixed overlay.
+  const dialog = opts.assign
+    ? assignDialog(hass, tree, opts.assign)
+    : opts.addZone
+      ? addZoneDialog(hass, tree, opts.addZone)
+      : opts.renameZone
+        ? renameZoneDialog(tree, opts.renameZone)
+        : "";
+  return parts.length
+    ? `<div class="home">${parts.join("")}</div>${dialog}`
+    : `<p class="empty">No heating system found yet. Configure one in
+        Settings → System schema, or wait for the controller to be seen.</p>`;
+};
+
+/** Styles of the home view, also for use outside the panel. */
+export const HOME_STYLE = `
+  .spacer { flex: 1; }
+  .mono { font-family: var(--ha-font-family-code, monospace); }
+  .muted { color: var(--secondary-text-color); font-size: 12px; }
+  .name-mismatch { color: var(--warning-color, #ffa600); font-size: 12px; margin-top: 4px; }
+  .name-mark {
+    display: inline-flex; vertical-align: middle; margin-left: 5px; flex: none;
+    color: var(--purple-color, #8e24aa);
+  }
+  .name-mark svg { width: 14px; height: 14px; fill: currentColor; }
+  .empty { color: var(--secondary-text-color); padding: 24px 0; }
+  .error {
+    margin-bottom: 12px; padding: 10px 12px; border-radius: 6px;
+    background: var(--error-color, #db4437); color: #fff;
+  }
+  .chip {
+    display: inline-block; font-size: 12px; padding: 1px 8px;
+    margin: 1px 2px 1px 0; border-radius: 10px;
+    background: var(--secondary-background-color);
+  }
+  .learned {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 11px;
+    border: 1px dashed var(--info-color, #039be5);
+    color: var(--info-color, #039be5);
+    flex: none;
+  }
+  .learned-zone { border-style: dashed; opacity: 0.85; }
+  .learned-toggle {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; color: var(--secondary-text-color);
+  }
+  .manual {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #ff9800;
+    color: #000;
+    flex: none;
+  }
+  .chip.warn { background: var(--warning-color, #ffa600); color: #000; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .filter {
+    font: inherit; cursor: pointer; border-radius: 6px; padding: 4px 10px;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color); color: var(--primary-text-color);
+  }
+  .filter.on { border-color: var(--primary-color); color: var(--primary-color); }
+  .filter span {
+    font-size: 12px; padding: 0 6px; border-radius: 10px;
+    background: var(--secondary-background-color);
+  }
+  .click { cursor: pointer; }
+  /* The view sizes itself from its own width (container queries), so it
+     fits the panel, a dashboard column, a phone, a tablet or a big
+     monitor alike. */
+  .home { container: home / inline-size; }
+  .system-picker { max-width: 2200px; margin: 0 auto 14px; }
+  .system-picker .filter { text-transform: none; }
+  .system-picker small { color: var(--secondary-text-color); }
+  .system {
+    margin: 0 auto 20px; max-width: 2200px; padding: 16px;
+    background: var(--card-background-color);
+    border-radius: var(--ha-card-border-radius, 12px);
+    border: 1px solid var(--divider-color);
+  }
+  .system-head {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .system-title { flex: 1 1 160px; min-width: 0; }
+  /* Mode, preset and count: beside the name, or on their own row when
+     the card is narrow (phones). */
+  .stats {
+    display: flex; align-items: center; gap: 0; flex-wrap: wrap;
+    margin-left: auto;
+  }
+  .system-name { font-size: 20px; }
+  .stat {
+    display: flex; flex-direction: column; align-items: flex-end;
+    padding-left: 16px; border-left: 1px solid var(--divider-color);
+  }
+  .stat span { font-size: 18px; text-transform: capitalize; }
+  .stat small { color: var(--secondary-text-color); font-size: 11px; }
+  .mode-select {
+    font: inherit; font-size: 15px; cursor: pointer; max-width: 160px;
+    padding: 2px 4px; border-radius: 6px;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color); color: var(--primary-text-color);
+  }
+  .mode-select:disabled { cursor: progress; }
+  .dtype {
+    font: 600 11px var(--ha-font-family-code, monospace);
+    padding: 2px 6px; border-radius: 4px;
+    background: var(--secondary-background-color);
+    color: var(--secondary-text-color);
+  }
+  .big-type { font-size: 14px; padding: 8px 10px; }
+  .zones {
+    display: grid; gap: 12px; margin-top: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  }
+
+  .zone {
+    display: flex; flex-direction: column; gap: 8px; padding: 12px;
+    border-radius: 10px; border: 1px solid var(--divider-color);
+    background: var(--primary-background-color);
+    border-top: 4px solid var(--disabled-text-color, #bdbdbd);
+  }
+  .zone.heating { border-top-color: var(--state-climate-heat-color, #ff8100); }
+  .zone.dhw { border-top-color: var(--info-color, #039be5); }
+  .zone-tools { display: flex; justify-content: flex-end; gap: 6px; }
+  .tool-btn {
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+    font: inherit; font-size: 12px; line-height: 1; padding: 4px 10px;
+    border-radius: 14px; border: 1px solid currentColor; background: none;
+  }
+  .tool-btn svg { width: 14px; height: 14px; fill: currentColor; }
+  .tool-btn.edit { color: var(--primary-color); }
+  .tool-btn.delete { color: var(--error-color, #db4437); }
+  .tool-btn:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+  .zone-head {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 8px;
+  }
+  .zone-name { font-size: 16px; font-weight: 500; }
+  .badge {
+    font-size: 12px; padding: 2px 8px; border-radius: 10px;
+    white-space: nowrap; text-transform: capitalize;
+    background: var(--secondary-background-color);
+  }
+  .badge.on {
+    background: var(--state-climate-heat-color, #ff8100); color: #fff;
+  }
+  .zone-temps { display: flex; align-items: baseline; gap: 10px; }
+  .zone-temps .big { font-size: 30px; font-weight: 300; }
+  .zone-temps .target { color: var(--secondary-text-color); }
+  .demand {
+    position: relative; height: 16px; border-radius: 8px; overflow: hidden;
+    background: var(--secondary-background-color);
+  }
+  .demand-fill {
+    height: 100%; background: var(--state-climate-heat-color, #ff8100);
+  }
+  .demand span {
+    position: absolute; inset: 0; font-size: 11px; line-height: 16px;
+    text-align: center;
+  }
+  .devs {
+    list-style: none; margin: 4px 0 0; padding: 0;
+    border-top: 1px solid var(--divider-color);
+  }
+  .devs li {
+    display: flex; align-items: center; gap: 6px; padding: 5px 0;
+    font-size: 13px; border-bottom: 1px dashed var(--divider-color);
+  }
+  .devs li:last-child { border-bottom: none; }
+  .devs li.click:hover { background: var(--secondary-background-color); }
+  .devs .role { font-size: 11px; color: var(--secondary-text-color); }
+  .devs .vals {
+    color: var(--primary-text-color); white-space: nowrap; flex: none;
+  }
+  .devs li > .mono {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .devs .dtype, .devs .role { flex: none; }
+  .devs .dname {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .devs li > .mono.dev-id {
+    flex: none; color: var(--secondary-text-color); font-size: 12px;
+  }
+  .battery {
+    flex: none; display: inline-flex; align-items: center; gap: 1px;
+    font-size: 12px;
+  }
+  .battery svg { width: 15px; height: 15px; fill: currentColor; }
+  .battery.ok { color: var(--success-color, #43a047); }
+  .battery.low { color: var(--error-color, #db4437); }
+  .battery.unknown { color: var(--disabled-text-color, #9e9e9e); }
+  .system-devs { margin-top: 12px; }
+  .no-zones { margin: 12px 0 0; }
+  .hint { margin: 8px 0 0; }
+  .chip.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .badge.bad { background: var(--error-color, #db4437); color: #fff; }
+  .devs li .chip { flex: none; }
+  [draggable="true"] { cursor: grab; }
+  .assign-btn {
+    flex: none; font: inherit; font-size: 12px; cursor: pointer;
+    padding: 2px 8px; border-radius: 12px; border: 1px solid var(--primary-color);
+    color: var(--primary-color); background: none;
+  }
+  .icon-btn {
+    flex: none; font: inherit; font-size: 13px; line-height: 1; cursor: pointer;
+    padding: 3px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
+    background: none; color: var(--secondary-text-color);
+  }
+  .icon-btn:hover { color: var(--primary-color); border-color: var(--primary-color); }
+  .icon-btn:disabled { opacity: 0.35; cursor: default; }
+  .chip.main { background: var(--primary-color); color: #fff; }
+  .use-name { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
+  .arrange-row {
+    display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;
+  }
+  .zone.arranging { cursor: grab; }
+  .arrange-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .system.drop-target, .zone.drop-target {
+    outline: 2px dashed var(--primary-color); outline-offset: 2px;
+  }
+  .overlay {
+    position: fixed; inset: 0; z-index: 10; display: flex;
+    align-items: center; justify-content: center; padding: 16px;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  .dialog {
+    width: min(460px, 100%); max-height: 100%; overflow: auto;
+    background: var(--card-background-color, #fff); color: var(--primary-text-color);
+    border-radius: var(--ha-card-border-radius, 12px); padding: 20px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .dialog h2 { margin: 0; font-size: 18px; font-weight: 500; }
+  .dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .dialog select, .dialog input {
+    font: inherit; padding: 8px; border-radius: 6px;
+    border: 1px solid var(--divider-color);
+    background: var(--secondary-background-color); color: var(--primary-text-color);
+  }
+  .warn-note { margin: 0; font-size: 12px; color: var(--warning-color, #ffa600); }
+  .name-row { display: flex; gap: 8px; }
+  .name-row input { flex: 1; min-width: 0; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .dialog-actions button {
+    font: inherit; padding: 6px 16px; border-radius: 18px; cursor: pointer;
+    border: 1px solid var(--divider-color); background: none;
+    color: var(--primary-text-color);
+  }
+  .dialog-actions .danger { border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); }
+  .dialog-actions .primary {
+    background: var(--primary-color); border-color: var(--primary-color);
+    color: var(--text-primary-color, #fff);
+  }
+  .dialog-actions button:disabled { opacity: 0.6; cursor: progress; }
+  /* Weak signal: the device's type badge turns orange. */
+  .dtype.weak { background: var(--warning-color, #ffa600); color: #000; }
+
+  /* ---- Sizes: last, so they override the rules above. ---- */
+  /* Phone (portrait) or a narrow dashboard column: one zone per row,
+     mode/preset/count on their own row under the controller name. */
+  @container home (max-width: 560px) {
+    .system { padding: 10px; margin-bottom: 12px; }
+    .system-name { font-size: 18px; }
+    .stats { width: 100%; justify-content: space-between; margin-left: 0; }
+    .stats .stat:first-child { padding-left: 0; border-left: none; }
+    .zones { grid-template-columns: 1fr; gap: 10px; }
+    .zone { padding: 10px; }
+  }
+  /* Small tablet, or a half-width dashboard column: two zones per row. */
+  @container home (min-width: 561px) and (max-width: 900px) {
+    .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  /* Big monitors: larger text and wider zone boxes. */
+  @container home (min-width: 1800px) {
+    .zones { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+    .zone-temps .big { font-size: 36px; }
+    .zone-name { font-size: 18px; }
+    .devs li { font-size: 14px; }
+  }
+  /* Phone in landscape (wide but short): compact boxes, more per row,
+     so more zones fit on the screen without scrolling. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    .system { padding: 8px 10px; margin-bottom: 10px; }
+    .system-name { font-size: 16px; }
+    .big-type { padding: 4px 6px; }
+    .zones {
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 8px; margin-top: 8px;
+    }
+    .zone { padding: 8px; gap: 4px; border-top-width: 3px; }
+    .zone-name { font-size: 14px; }
+    .zone-temps .big { font-size: 22px; }
+    .demand { height: 10px; }
+    .demand span { font-size: 9px; line-height: 10px; }
+    .devs li { padding: 3px 0; font-size: 12px; }
+  }
+`;

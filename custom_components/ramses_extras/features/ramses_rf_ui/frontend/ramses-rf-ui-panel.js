@@ -1,0 +1,2127 @@
+/* global URL, localStorage, confirm, Event, history, location */
+/**
+ * RAMSES RF UI panel for Home Assistant (Ramses Extras feature ramses_rf_ui).
+ *
+ * A plain web component, no build step. Home Assistant creates
+ * <ramses-rf-ui-panel> and sets `hass`, `narrow` and `panel` on it.
+ *
+ * Data:    the Ramses Extras commands `ramses_extras/ramses_rf_ui/...`
+ *          (systems/tree, discovery/devices, health/weak_signal,
+ *          zones/assign, zones/remove, zones/delete,
+ *          zones/order)
+ * Actions: the existing ramses_cc services (accept_discovered_device, ...)
+ * Settings: the ramses_cc options flow.
+ */
+
+// The home view, shared with the dashboard card. Same ?v= as this file,
+// so the browser never mixes versions.
+const {
+  renderHome,
+  HOME_STYLE,
+  openItem,
+  bindHomeControls,
+  homeBusy,
+  defaultZone,
+  defaultZoneType,
+  deviceHaName,
+  findDeviceNode,
+  findZoneDevice,
+  freeZoneIndexes,
+  zoneHaName,
+} = await import(
+  new URL(
+    `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
+    import.meta.url,
+  ).href
+);
+
+// The ramses_cc integration this talks to: set by Ramses Extras in this
+// file's URL (default ramses_cc).
+const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
+const REFRESH_MS = 30000;
+
+const ACCEPT_NOTE = `<div class="note"><strong>Before you accept a device:</strong>
+  check that it is detected as bound to the right controller (the Bound
+  to column). If it is not, you will have to change it by hand in the
+  schema. It is better to wait until the schema is detected
+  automatically.</div>`;
+const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
+
+const ACTIONS = {
+  accept: {
+    label: "Accept",
+    service: "accept_discovered_device",
+    confirm: null,
+  },
+  discard: {
+    label: "Discard",
+    service: "discard_discovered_device",
+    confirm: "Discard %s? It is removed from the schema.",
+  },
+  enable: {
+    label: "Enable",
+    service: "enable_discovered_device",
+    confirm: null,
+  },
+  disable: {
+    label: "Disable",
+    service: "disable_discovered_device",
+    confirm: null,
+  },
+  remove: {
+    label: "Remove",
+    service: "remove_discovered_device",
+    confirm: "Remove %s from the schema and its entities?",
+  },
+};
+
+const esc = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+
+const ago = (iso) => {
+  if (!iso) return "–";
+  const secs = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (Number.isNaN(secs)) return esc(iso);
+  if (secs < 90) return `${Math.round(secs)} s ago`;
+  if (secs < 5400) return `${Math.round(secs / 60)} min ago`;
+  if (secs < 129600) return `${Math.round(secs / 3600)} h ago`;
+  return `${Math.round(secs / 86400)} d ago`;
+};
+
+/** The health problems of a device, as short labels. */
+const problems = (d) => {
+  const out = [];
+  if (d.status === "lost") out.push(["Lost", "not seen for a long time"]);
+  if (d.orphaned) out.push(["Orphaned", d.orphaned]);
+  if (d.weak_signal && !d.weak_signal_dismissed)
+    out.push(["Weak signal", d.weak_signal]);
+  if (d.class_mismatch && !d.class_mismatch_dismissed)
+    out.push(["Class mismatch", d.class_mismatch]);
+  if (d.missing_class && !d.missing_class_dismissed)
+    out.push(["Missing class", d.missing_class]);
+  if (d.bound_mismatch) out.push(["Bound mismatch", d.bound_mismatch]);
+  if (d.name_mismatch) out.push(["Name mismatch", d.name_mismatch]);
+  return out;
+};
+
+/** A weak-signal warning that is showing (not dismissed). */
+const weakSignal = (d) => Boolean(d.weak_signal && !d.weak_signal_dismissed);
+
+/** Choices for a weak-signal warning, as in Settings -> Device health. */
+const WEAK_ACTIONS = {
+  suppress: {
+    label: "Suppress",
+    title: "No future weak-signal warnings for this device",
+    confirm: "Suppress all future weak-signal warnings for %s?",
+  },
+  dismiss: {
+    label: "Dismiss",
+    title: "Hide this warning; warn again if the signal degrades again",
+    confirm: null,
+  },
+};
+
+/** Which actions make sense for a device in its current state. */
+const actionsFor = (d) => {
+  // A zone id (<controller>_<index>) is not a device: no actions.
+  if (String(d.device_id).includes("_")) return [];
+  switch (d.status) {
+    case "new":
+      return ["accept", "discard"];
+    case "accepted":
+    case "lost":
+      return [d.enabled ? "disable" : "enable", "remove"];
+    default:
+      return [];
+  }
+};
+
+// Heat devices go under a controller; HVAC devices (fans, remotes) do not.
+const HEAT_TYPES = new Set([
+  "TRV", "TR0", "THM", "DTS", "DT2", "RND", "HCW", "BDR", "OTB", "DHW",
+  "UFC", "RFG", "JIM", "JST",
+]);
+const HEAT_PREFIXES = [
+  "00:", "02:", "03:", "04:", "07:", "08:", "10:", "12:", "13:", "17:",
+  "22:", "30:", "34:",
+];
+
+/**
+ * Why a new device cannot be accepted yet, or null. ramses_cc does not
+ * check the order, so the panel does: the gateway (HGI), then a
+ * controller, then the heating devices.
+ * @param {object} d A scan entry.
+ * @param {object|null} accepted `{hgi, controller}` from the scan result.
+ */
+const acceptBlock = (d, accepted) => {
+  if (!accepted || d.status !== "new") return null;
+  const id = String(d.device_id);
+  if (id.startsWith("18:")) return null;
+  if (id.startsWith("01:") || id.startsWith("23:") || d.likely_type === "CTL")
+    return accepted.hgi ? null : "Accept the gateway (HGI) first.";
+  const heat =
+    HEAT_TYPES.has(d.likely_type) ||
+    HEAT_PREFIXES.some((p) => id.startsWith(p));
+  return heat && !accepted.controller ? "Accept a controller first." : null;
+};
+
+/** Make sure Home Assistant's <ha-form> and <ha-markdown> are defined. */
+const ensureHaElements = async () => {
+  if (customElements.get("ha-form")) return true;
+  try {
+    // Loading a card editor pulls ha-form into the page.
+    const helpers = await window.loadCardHelpers?.();
+    const card = await helpers?.createCardElement({
+      type: "entities",
+      entities: [],
+    });
+    await card?.constructor?.getConfigElement?.();
+  } catch {
+    // fall through to the check below
+  }
+  return Boolean(customElements.get("ha-form"));
+};
+
+/** Initial form data: suggested values first, then defaults. */
+const initialData = (schema) => {
+  const data = {};
+  for (const field of schema ?? []) {
+    const suggested = field.description?.suggested_value;
+    if (suggested !== undefined && suggested !== null) {
+      data[field.name] = suggested;
+    } else if (field.default !== undefined) {
+      data[field.name] = field.default;
+    }
+  }
+  return data;
+};
+
+/**
+ * The integration's own options flow, run inside the panel.
+ *
+ * Layout: the sections of the options menu on the left; the chosen
+ * section in the main area; above it a bar with the section's own
+ * sub-options (when it is a menu) or the sub-steps taken so far.
+ *
+ * Uses the same REST endpoints as the Options dialog of Home Assistant
+ * (config/config_entries/options/flow) and renders forms with HA's own
+ * <ha-form>, so every option of the integration is available here.
+ * An options flow runs one step after another, so opening another
+ * section starts a fresh flow and goes straight to that section.
+ */
+class SettingsView {
+  constructor() {
+    this.el = document.createElement("div");
+    this.el.className = "settings";
+    this._hass = null;
+    this._entryId = null;
+    this._flowId = null;
+    this._sections = []; // [{ id, label }]
+    this._section = null; // id of the open section
+    this._step = null;
+    this._trail = []; // [{ step_id, title }] within the section
+    this._data = {};
+    this._form = null;
+    this._busy = false;
+    this._message = null;
+    this._flash = null;
+    this._started = false;
+    this._waiting = false;
+  }
+
+  set hass(hass) {
+    // HA can set an empty hass before the real one: keep the last one.
+    if (!hass) return;
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+    if (this._waiting) {
+      this._waiting = false;
+      this.show();
+    }
+  }
+
+  /** Called when the tab is shown. Loads the sections the first time. */
+  async show() {
+    if (!this._hass) {
+      // Start once hass arrives.
+      this._waiting = true;
+      return;
+    }
+    if (this._started) {
+      this._render();
+      return;
+    }
+    this._started = true;
+    await this._init();
+    // Failed to load: try again the next time the tab is shown.
+    if (!this._sections.length) this._started = false;
+  }
+
+  /** Called when the panel goes away: close any open flow. */
+  async close() {
+    await this._deleteFlow();
+  }
+
+  _t(key, placeholders) {
+    const out = this._hass?.localize(
+      `component.${DOMAIN}.options.${key}`,
+      placeholders ?? {},
+    );
+    return out || "";
+  }
+
+  _title(step) {
+    return (
+      this._t(`step.${step.step_id}.title`, step.description_placeholders) ||
+      this._sections.find((s) => s.id === step.step_id)?.label ||
+      step.step_id
+    );
+  }
+
+  async _run(task) {
+    this._busy = true;
+    this._render();
+    try {
+      await task();
+    } catch (err) {
+      this._message = {
+        error: true,
+        text: err?.body?.message || err?.message || String(err),
+      };
+    } finally {
+      this._busy = false;
+      this._render();
+    }
+  }
+
+  async _init() {
+    await this._run(async () => {
+      await this._hass.loadBackendTranslation?.("options", DOMAIN);
+      await this._hass.loadBackendTranslation?.("selector", DOMAIN);
+      const entries = await this._hass.callWS({
+        type: "config_entries/get",
+        domain: DOMAIN,
+      });
+      const entry = entries?.find((e) => e.state === "loaded") ?? entries?.[0];
+      if (!entry) throw new Error("No RAMSES RF config entry found.");
+      this._entryId = entry.entry_id;
+      if (!(await ensureHaElements())) {
+        throw new Error(
+          "Home Assistant's form element could not be loaded. Open " +
+            "Settings → Devices & services once, then come back.",
+        );
+      }
+      const root = await this._startFlow();
+      if (root.type !== "menu") {
+        // Not a menu: show the single step as the only section.
+        this._sections = [{ id: root.step_id, label: this._title(root) }];
+        this._section = root.step_id;
+        this._trail = [];
+        await this._applyStep(root);
+        return;
+      }
+      this._sections = this._menuOptions(root);
+      await this._openSection(this._sections[0]?.id, root);
+    });
+  }
+
+  _menuOptions(step) {
+    const opts = step.menu_options ?? [];
+    const ids = Array.isArray(opts) ? opts : Object.keys(opts);
+    return ids.map((id) => ({
+      id,
+      label:
+        this._t(`step.${step.step_id}.menu_options.${id}`) ||
+        (Array.isArray(opts) ? id : opts[id]) ||
+        id,
+    }));
+  }
+
+  async _deleteFlow() {
+    if (!this._flowId) return;
+    const flowId = this._flowId;
+    this._flowId = null;
+    try {
+      await this._hass.callApi(
+        "DELETE",
+        `config/config_entries/options/flow/${flowId}`,
+      );
+    } catch {
+      // the flow may already be gone
+    }
+  }
+
+  async _startFlow() {
+    await this._deleteFlow();
+    const step = await this._hass.callApi(
+      "POST",
+      "config/config_entries/options/flow",
+      {
+        handler: this._entryId,
+        show_advanced_options: true,
+      },
+    );
+    this._flowId = step.flow_id;
+    return step;
+  }
+
+  async _post(payload) {
+    return this._hass.callApi(
+      "POST",
+      `config/config_entries/options/flow/${this._flowId}`,
+      payload,
+    );
+  }
+
+  /** Open a section: a fresh flow, straight to that menu option. */
+  async _openSection(id, root) {
+    if (!id) return;
+    this._section = id;
+    this._trail = [];
+    this._step = null;
+    if (!root) await this._startFlow();
+    await this._applyStep(await this._post({ next_step_id: id }));
+  }
+
+  _selectSection(id) {
+    if (this._busy) return;
+    this._message = null;
+    this._run(() => this._openSection(id));
+  }
+
+  _submit(payload) {
+    if (this._busy || !this._flowId) return;
+    this._message = null;
+    this._run(async () => {
+      await this._applyStep(await this._post(payload));
+    });
+  }
+
+  async _applyStep(step) {
+    this._form = null;
+    if (step.type === "create_entry") {
+      // Saved. Reopen the section so it shows the stored values.
+      this._flowId = null;
+      this._flash = "Settings saved.";
+      this._step = null;
+      await this._openSection(this._section);
+      return;
+    }
+    if (step.type === "abort") {
+      this._flowId = null;
+      this._step = null;
+      const reason = this._t(
+        `abort.${step.reason}`,
+        step.description_placeholders,
+      );
+      this._message = { error: false, text: reason || step.reason };
+      return;
+    }
+    this._flowId = step.flow_id ?? this._flowId;
+    this._step = step;
+    if (step.type === "form") this._data = initialData(step.data_schema);
+    const last = this._trail[this._trail.length - 1];
+    if (!last || last.step_id !== step.step_id) {
+      this._trail.push({ step_id: step.step_id, title: this._title(step) });
+    }
+    if (this._flash) {
+      this._message = { error: false, text: this._flash };
+      this._flash = null;
+    }
+  }
+
+  // ---- rendering ------------------------------------------------------
+
+  _el(tag, props = {}, ...children) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children.filter((c) => c !== null && c !== undefined));
+    return node;
+  }
+
+  _renderNav() {
+    const nav = this._el("nav", { className: "settings-nav" });
+    for (const section of this._sections) {
+      const item = this._el("button", {
+        className: `nav-item ${section.id === this._section ? "on" : ""}`,
+        textContent: section.label,
+        disabled: this._busy,
+      });
+      item.addEventListener("click", () => this._selectSection(section.id));
+      nav.append(item);
+    }
+    return nav;
+  }
+
+  /** The bar above the section: its sub-menu, or the steps taken. */
+  _renderSubBar() {
+    const step = this._step;
+    if (step?.type === "menu") {
+      const bar = this._el("div", { className: "subbar" });
+      for (const opt of this._menuOptions(step)) {
+        const tab = this._el("button", {
+          className: "subtab",
+          textContent: opt.label,
+          disabled: this._busy,
+        });
+        tab.addEventListener("click", () =>
+          this._submit({ next_step_id: opt.id }),
+        );
+        bar.append(tab);
+      }
+      return bar;
+    }
+    if (this._trail.length < 2) return null;
+    const bar = this._el("div", { className: "subbar" });
+    this._trail.forEach((crumb, i) => {
+      const current = i === this._trail.length - 1;
+      const tab = this._el("button", {
+        className: `subtab ${current ? "on" : ""}`,
+        textContent: crumb.title,
+        disabled: this._busy || (i !== 0 && !current),
+      });
+      if (i === 0) {
+        tab.title = "Back to the start of this section";
+        tab.addEventListener("click", () => this._selectSection(this._section));
+      }
+      if (i > 0) bar.append(this._el("span", { className: "sep" }, "›"));
+      bar.append(tab);
+    });
+    return bar;
+  }
+
+  _renderForm(step, body) {
+    const stepKey = `step.${step.step_id}`;
+    const form = document.createElement("ha-form");
+    // Callbacks first: they are used as soon as the schema is drawn.
+    form.computeLabel = (field) =>
+      this._t(`${stepKey}.data.${field.name}`) || field.name;
+    form.computeHelper = (field) =>
+      this._t(`${stepKey}.data_description.${field.name}`);
+    form.localizeValue = (key) =>
+      this._hass.localize(`component.${DOMAIN}.selector.${key}`);
+    form.hass = this._hass;
+    form.disabled = this._busy;
+    form.error = Object.fromEntries(
+      Object.entries(step.errors ?? {}).map(([field, code]) => [
+        field,
+        this._t(`error.${code}`, step.description_placeholders) || code,
+      ]),
+    );
+    form.data = this._data;
+    form.schema = step.data_schema ?? [];
+    form.addEventListener("value-changed", (e) => {
+      this._data = e.detail.value;
+      form.data = this._data;
+    });
+    this._form = form;
+    body.append(form);
+
+    const reset = this._el("button", {
+      className: "act",
+      textContent: "Reset",
+      title: "Discard changes and reload this section",
+      disabled: this._busy,
+    });
+    reset.addEventListener("click", () => this._selectSection(this._section));
+    const submit = this._el("button", {
+      className: "act accept",
+      textContent: step.last_step === false ? "Next" : "Save",
+      disabled: this._busy,
+    });
+    submit.addEventListener("click", () => this._submit(this._data));
+    body.append(this._el("div", { className: "form-actions" }, reset, submit));
+  }
+
+  _renderMain() {
+    const main = this._el("section", { className: "settings-main" });
+    const subbar = this._renderSubBar();
+    if (subbar) main.append(subbar);
+
+    const card = this._el("div", { className: "card" });
+    main.append(card);
+
+    if (this._message) {
+      card.append(
+        this._el("div", {
+          className: this._message.error ? "error" : "notice",
+          textContent: this._message.text,
+        }),
+      );
+    }
+
+    const step = this._step;
+    if (!step) {
+      if (this._busy) {
+        card.append(this._el("p", { className: "empty" }, "Loading…"));
+      } else if (this._section) {
+        const again = this._el("button", {
+          className: "act accept",
+          textContent: "Reload this section",
+        });
+        again.addEventListener("click", () =>
+          this._selectSection(this._section),
+        );
+        card.append(again);
+      } else {
+        const again = this._el("button", {
+          className: "act accept",
+          textContent: "Load settings",
+        });
+        again.addEventListener("click", () => {
+          this._started = false;
+          this.show();
+        });
+        card.append(again);
+      }
+      return main;
+    }
+
+    card.append(this._el("h2", { textContent: this._title(step) }));
+    const description = this._t(
+      `step.${step.step_id}.description`,
+      step.description_placeholders,
+    );
+    if (description) {
+      let desc;
+      if (customElements.get("ha-markdown")) {
+        desc = document.createElement("ha-markdown");
+        desc.breaks = true;
+        desc.content = description;
+      } else {
+        desc = this._el("p", { textContent: description });
+      }
+      desc.classList.add("description");
+      card.append(desc);
+    }
+
+    if (step.type === "form") this._renderForm(step, card);
+    else if (step.type === "menu") {
+      card.append(
+        this._el("p", {
+          className: "empty",
+          textContent: "Choose an option in the bar above.",
+        }),
+      );
+    } else {
+      card.append(
+        this._el("p", {
+          textContent: `Step type "${step.type}" is not supported here.`,
+        }),
+      );
+    }
+    return main;
+  }
+
+  _render() {
+    this.el.replaceChildren(this._renderNav(), this._renderMain());
+  }
+}
+
+/**
+ * HA may set properties on the element before this module has defined
+ * it (the module awaits an import). Those land as plain own properties
+ * that hide the setters: take them over so the setters run.
+ */
+const adoptEarlyProps = (el, names) => {
+  for (const name of names) {
+    if (Object.prototype.hasOwnProperty.call(el, name)) {
+      const value = el[name];
+      delete el[name];
+      el[name] = value;
+    }
+  }
+};
+
+const TREE_KEY = `${DOMAIN}.tree`;
+
+const readCachedTree = () => {
+  try {
+    const tree = JSON.parse(localStorage.getItem(TREE_KEY));
+    return Array.isArray(tree?.systems) ? tree : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeCachedTree = (tree) => {
+  try {
+    localStorage.setItem(TREE_KEY, JSON.stringify(tree));
+  } catch {
+    // Storage full or blocked: only the instant first draw is lost.
+  }
+};
+
+const TABS = ["home", "devices", "health", "settings"];
+// Key of the tab in the history state of an entry, and in its `#hash`.
+const TAB_STATE = "ramsesRfUiTab";
+
+/** The tab named in the URL hash, or null. */
+const tabFromHash = () => {
+  const tab = String(location.hash || "").replace(/^#/, "");
+  return TABS.includes(tab) ? tab : null;
+};
+
+class RamsesRfUiPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._narrow = false;
+    this._tab = "home";
+    // Last known tree, so Home draws at once; refreshed in the background.
+    this._tree = readCachedTree();
+    this._treeError = null;
+    this._homeQueued = false;
+    this._system = localStorage.getItem(`${DOMAIN}.system`) || "all";
+    // Also show what ramses_rf has learned and the schema lacks.
+    this._learned = localStorage.getItem(`${DOMAIN}.learned`) === "1";
+    this._filter = "all";
+    this._search = "";
+    this._data = null;
+    this._error = null;
+    this._busy = new Set();
+    // Owner typed for a new device, kept for when it is accepted.
+    this._owners = new Map();
+    // The owner save in flight (a click on another button waits for it).
+    this._ownerSaving = null;
+    // The open add-to-zone dialog, and whether a device is being dragged.
+    this._assign = null;
+    this._addZone = null;
+    this._renameZone = null;
+    this._dragging = false;
+    this._dragId = null;
+    // The controller whose zones are being ordered, and a note to show.
+    this._arrange = null;
+    this._treeNote = null;
+    this._timer = null;
+    this._loading = false;
+    this._settings = new SettingsView();
+    this._onPop = (e) => this._popTab(e);
+  }
+
+  /**
+   * Open a tab and give it its own browser history entry, so Back
+   * returns to the tab before instead of leaving the panel.
+   */
+  _setTab(tab) {
+    if (tab === this._tab) return;
+    this._tab = tab;
+    history.pushState(
+      { ...history.state, [TAB_STATE]: tab },
+      "",
+      `${location.pathname}${location.search}#${tab}`,
+    );
+    this._render();
+  }
+
+  /** Back or Forward between two tab entries of this panel. */
+  _popTab(event) {
+    const tab = event.state?.[TAB_STATE] ?? tabFromHash();
+    if (!TABS.includes(tab) || tab === this._tab) return;
+    this._tab = tab;
+    this._render();
+  }
+
+  set hass(hass) {
+    // HA can set an empty hass before the real one: keep the last one.
+    if (!hass) return;
+    const first = !this._hass;
+    this._hass = hass;
+    this._settings.hass = hass;
+    if (first) {
+      // Draw Home now from the saved tree, then fetch the fresh one.
+      if (this._tab === "home" && this._tree) this._render();
+      this._load();
+    } else if (this._tab === "home") this._queueHome();
+    // A device renamed in HA: show the new name.
+    else if (
+      (this._tab === "devices" || this._tab === "health") &&
+      this._namesFrom !== undefined &&
+      hass.devices !== this._namesFrom
+    )
+      this._render();
+  }
+
+  /** Redraw Home at most once a second as states change. */
+  _queueHome() {
+    if (this._homeQueued) return;
+    this._homeQueued = true;
+    setTimeout(() => {
+      this._homeQueued = false;
+      if (this._tab !== "home") return;
+      // Don't close a mode/preset select under the user's mouse, drop
+      // a device being dragged, or redraw the add-to-zone dialog.
+      if (
+        homeBusy(this.shadowRoot) ||
+        this._dragging ||
+        this._assign ||
+        this._addZone ||
+        this._renameZone
+      )
+        this._queueHome();
+      else this._render();
+    }, 1000);
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set narrow(narrow) {
+    if (this._narrow === narrow) return;
+    this._narrow = narrow;
+    this._render();
+  }
+
+  connectedCallback() {
+    adoptEarlyProps(this, ["narrow", "hass", "route", "panel"]);
+    // Start on the tab of the URL hash (a reload, a link), and mark the
+    // entry we are on with its tab for Back and Forward.
+    this._tab = tabFromHash() ?? this._tab;
+    history.replaceState({ ...history.state, [TAB_STATE]: this._tab }, "");
+    window.addEventListener("popstate", this._onPop);
+    this._render();
+    this._timer = setInterval(() => this._load(), REFRESH_MS);
+    if (this._hass) this._load();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    this._timer = null;
+    window.removeEventListener("popstate", this._onPop);
+    this._settings.close();
+  }
+
+  async _load() {
+    if (!this._hass || this._loading) return;
+    this._loading = true;
+    // Home needs only the tree: draw it as soon as it is here.
+    const learned = this._learned;
+    const tree = this._hass
+      .callWS({
+        type: "ramses_extras/ramses_rf_ui/systems/tree",
+        include_runtime: learned,
+      })
+      .then((t) => {
+        // The toggle was flipped meanwhile: a newer load will follow.
+        if (learned !== this._learned) return;
+        const changed = JSON.stringify(t) !== JSON.stringify(this._tree);
+        const hadError = this._treeError !== null;
+        this._tree = t;
+        this._treeError = null;
+        this._treeNote = null;
+        // Only the schema view is cached: it is what draws first.
+        if (changed && !learned) writeCachedTree(t);
+        if (this._tab === "home" && (changed || hadError)) this._render();
+      })
+      .catch((err) => {
+        this._treeError = err?.message || String(err);
+        if (this._tab === "home") this._render();
+      });
+    try {
+      this._data = await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/discovery/devices",
+      });
+      this._error = null;
+    } catch (err) {
+      this._error = err?.message || String(err);
+    } finally {
+      await tree;
+      this._loading = false;
+      // Don't redraw under an open settings form, or while an owner or a
+      // zone name is being typed.
+      const field = this.shadowRoot?.activeElement;
+      const typing =
+        field?.classList?.contains("owner-in") ||
+        Boolean(field?.closest?.(".dialog"));
+      if (this._tab !== "settings" && !typing) this._render();
+    }
+  }
+
+  /**
+   * Open the zone dialog for a device: to put it in a zone, or to move
+   * it or take it out when it is in one. `zone`: the zone dropped on.
+   */
+  _openAssign(deviceId, zone = null) {
+    const found = findZoneDevice(this._tree, deviceId);
+    if (!found) return;
+    const { dev, from } = found;
+    // Dropped back on its own zone: nothing to do.
+    if (zone && zone === from) return;
+    this._assign = {
+      device: deviceId,
+      from,
+      zone: zone ?? defaultZone(this._tree, dev, from),
+      type: defaultZoneType(this._tree, dev),
+      // The edit starts from the schema `_name` only; the Home Assistant
+      // name is the greyed placeholder, not editable text.
+      name: dev.schema_name ?? "",
+      nameNow: dev.schema_name ?? "",
+      haName: deviceHaName(this._hass, dev),
+      schemaName: dev.schema_name ?? "",
+      busy: false,
+      error: null,
+    };
+    this._render();
+  }
+
+  /** Send a schema change; RAMSES RF reloads, so fetch the tree after. */
+  async _sendZoneChange(msg) {
+    // The open dialog, if any (add-to-zone or add-zone).
+    const a = this._assign || this._addZone || this._renameZone;
+    if (a) {
+      a.busy = true;
+      a.error = null;
+      this._render();
+    }
+    try {
+      await this._hass.callWS(msg);
+      this._assign = null;
+      this._addZone = null;
+      this._renameZone = null;
+      this._error = null;
+      this._render();
+      for (const wait of [3000, 10000, 30000]) {
+        setTimeout(() => this._load(), wait);
+      }
+    } catch (err) {
+      const text = err?.message || String(err);
+      const open = this._assign || this._addZone || this._renameZone;
+      if (open) {
+        open.busy = false;
+        open.error = text;
+      } else this._treeNote = text;
+      this._render();
+    }
+  }
+
+  _saveAssign() {
+    const a = this._assign;
+    if (!a || a.busy || this._nameFirst()) return;
+    const [controller, index] = a.zone.split("|");
+    this._sendZoneChange({
+      type: "ramses_extras/ramses_rf_ui/zones/assign",
+      device_id: a.device,
+      device_type: a.type,
+      controller_id: controller,
+      zone_idx: index,
+    });
+  }
+
+  _openAddZone(controller) {
+    const sys = this._tree?.systems?.find((s) => s.id === controller);
+    if (!sys) return;
+    this._addZone = {
+      controller,
+      index: freeZoneIndexes(sys)[0] ?? "",
+      name: "",
+      class: "",
+      busy: false,
+      error: null,
+    };
+    this._render();
+  }
+
+  _saveAddZone() {
+    const a = this._addZone;
+    if (!a || a.busy || !a.index) return;
+    const msg = {
+      type: "ramses_extras/ramses_rf_ui/zones/add",
+      controller_id: a.controller,
+      zone_idx: a.index,
+    };
+    if (a.class) msg.zone_class = a.class;
+    if (a.name.trim()) msg.zone_name = a.name.trim();
+    this._sendZoneChange(msg);
+  }
+
+  _openRenameZone(controller, index) {
+    const sys = this._tree?.systems?.find((s) => s.id === controller);
+    const zone = sys?.zones?.find((z) => z.index === index);
+    if (!zone) return;
+    this._renameZone = {
+      controller,
+      index,
+      // Edit the schema `_name` only; HA name is the greyed placeholder.
+      name: zone.name ?? "",
+      nameNow: zone.name ?? "",
+      haName: zoneHaName(this._hass, zone),
+      schemaName: zone.name ?? "",
+      busy: false,
+      error: null,
+    };
+    this._render();
+  }
+
+  /** Name a controller or gateway (the schema `_name` of the device). */
+  _openRenameDevice(deviceId) {
+    const node = findDeviceNode(this._tree, deviceId);
+    this._renameZone = {
+      device: deviceId,
+      // Edit the schema `_name` only; HA name is the greyed placeholder.
+      name: node?.schema_name ?? "",
+      nameNow: node?.schema_name ?? "",
+      haName: node ? deviceHaName(this._hass, node) : "",
+      schemaName: node?.schema_name ?? "",
+      busy: false,
+      error: null,
+    };
+    this._render();
+  }
+
+  _saveRenameZone() {
+    const a = this._renameZone;
+    if (!a || a.busy) return;
+    // The name it started from: nothing to save, the schema stays.
+    if (!this._nameChanged(a)) {
+      this._renameZone = null;
+      this._render();
+      return;
+    }
+    if (a.device) {
+      this._sendZoneChange({
+        type: "ramses_extras/ramses_rf_ui/devices/name",
+        device_id: a.device,
+        name: a.name.trim(),
+      });
+      return;
+    }
+    // A blank name is allowed: it removes the schema `_name`, so the zone
+    // goes back to its Home Assistant name.
+    this._sendZoneChange({
+      type: "ramses_extras/ramses_rf_ui/zones/rename",
+      controller_id: a.controller,
+      zone_idx: a.index,
+      name: a.name.trim(),
+    });
+  }
+
+  /** Whether the name typed in the device dialog is not saved yet. */
+  _nameDirty() {
+    const a = this._assign;
+    return Boolean(a) && this._nameChanged(a);
+  }
+
+  /**
+   * Whether saving the typed name would change the schema. The edit
+   * starts from the schema `_name` (empty when there is none), so a
+   * blank left blank is a no-op, and clearing an existing name is a
+   * change that removes it.
+   */
+  _nameChanged(a) {
+    return a.name.trim() !== a.nameNow;
+  }
+
+  /** The "Save name" button: the schema `_name`; RAMSES RF reloads. */
+  _saveName() {
+    const a = this._assign;
+    if (!a || a.busy) return;
+    if (!this._nameDirty()) {
+      this._assign = null;
+      this._render();
+      return;
+    }
+    this._sendZoneChange({
+      type: "ramses_extras/ramses_rf_ui/devices/name",
+      device_id: a.device,
+      name: a.name.trim(),
+    });
+  }
+
+  /** Zone changes wait for the name, which is saved on its own. */
+  _nameFirst() {
+    if (!this._nameDirty()) return false;
+    this._assign.error = "Save the name first, or put it back.";
+    this._render();
+    return true;
+  }
+
+  _removeAssign() {
+    const a = this._assign;
+    if (!a || a.busy || this._nameFirst()) return;
+    this._sendZoneChange({
+      type: "ramses_extras/ramses_rf_ui/zones/remove",
+      device_id: a.device,
+    });
+  }
+
+  /** Take a dropped zone device out of its zone, after a confirmation. */
+  _dropOnOther(deviceId) {
+    const found = findZoneDevice(this._tree, deviceId);
+    if (!found?.from) return;
+    const index = found.from.split("|")[1];
+    if (
+      !confirm(
+        `Take ${deviceId} out of zone ${index}? It moves to the orphans ` +
+          "(orphans_heat) in the system schema, and RAMSES RF reloads. " +
+          "Only the schema changes, not the controller or the device.",
+      )
+    )
+      return;
+    this._sendZoneChange({
+      type: "ramses_extras/ramses_rf_ui/zones/remove",
+      device_id: deviceId,
+    });
+  }
+
+  /** Delete a zone after a confirmation; its devices become orphans. */
+  _deleteZone(zoneId) {
+    const [controller, index] = zoneId.split("|");
+    if (
+      !confirm(
+        `Delete zone ${index} of ${controller}? Its devices move to the ` +
+          "orphans (orphans_heat) in the system schema, and RAMSES RF " +
+          "reloads. Only the schema changes: the controller and the " +
+          "devices are not changed.",
+      )
+    )
+      return;
+    this._sendZoneChange({
+      type: "ramses_extras/ramses_rf_ui/zones/delete",
+      controller_id: controller,
+      zone_idx: index,
+    });
+  }
+
+  /** Move a zone in the display order: before `targetId`, or by `step`. */
+  async _moveZone(zoneId, { targetId = null, step = 0 } = {}) {
+    const sys = (this._tree?.systems ?? []).find((s) =>
+      s.zones.some((z) => z.id === zoneId),
+    );
+    if (!sys) return;
+    const zones = [...sys.zones];
+    const from = zones.findIndex((z) => z.id === zoneId);
+    const to = targetId ? zones.findIndex((z) => z.id === targetId) : from + step;
+    if (to < 0 || to >= zones.length || to === from) return;
+    const [moved] = zones.splice(from, 1);
+    zones.splice(to, 0, moved);
+    // Shown at once; saved in Ramses Extras for every browser.
+    sys.zones = zones;
+    writeCachedTree(this._tree);
+    this._render();
+    try {
+      await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/zones/order",
+        controller_id: sys.id,
+        order: zones.map((z) => z.index),
+      });
+    } catch (err) {
+      this._treeNote = `Could not save the zone order: ${err?.message || err}`;
+      this._load();
+    }
+  }
+
+  _bindAssign(root) {
+    const clearTargets = () =>
+      root
+        .querySelectorAll(".drop-target")
+        .forEach((z) => z.classList.remove("drop-target"));
+    root.querySelectorAll("[data-assign]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openAssign(b.dataset.assign);
+      }),
+    );
+    root.querySelectorAll("[data-add-zone]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openAddZone(b.dataset.addZone);
+      }),
+    );
+    root.querySelectorAll("[data-delete-zone]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._deleteZone(b.dataset.deleteZone);
+      }),
+    );
+    root.querySelectorAll("[data-main-tcs]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const ctl = b.dataset.mainTcs;
+        if (
+          !confirm(
+            `Make ${ctl} the main controller? Devices that ramses_cc accepts ` +
+              "from now on go under it. Only the schema changes, and " +
+              "RAMSES RF reloads.",
+          )
+        )
+          return;
+        this._sendZoneChange({
+          type: "ramses_extras/ramses_rf_ui/systems/main",
+          controller_id: ctl,
+        });
+      }),
+    );
+    root.querySelectorAll("[data-zone-use-name]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const [controller, index] = b.dataset.zoneUseName.split("|");
+        this._sendZoneChange({
+          type: "ramses_extras/ramses_rf_ui/zones/use_name",
+          controller_id: controller,
+          zone_idx: index,
+        });
+      }),
+    );
+    root.querySelectorAll("[data-rename-device]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openRenameDevice(b.dataset.renameDevice);
+      }),
+    );
+    root.querySelectorAll("[data-rename-zone]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const [controller, index] = b.dataset.renameZone.split("|");
+        this._openRenameZone(controller, index);
+      }),
+    );
+    root.querySelectorAll("[data-arrange]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._arrange = b.dataset.arrange || null;
+        this._render();
+      }),
+    );
+    root.querySelectorAll("[data-zone-move]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._moveZone(b.dataset.zoneMove, { step: Number(b.dataset.step) });
+      }),
+    );
+    // What is dragged: a device or (arranging) a zone.
+    const startDrag = (el, kind, id) => {
+      el.addEventListener("dragstart", (e) => {
+        e.stopPropagation();
+        this._dragging = kind;
+        this._dragId = id;
+        e.dataTransfer.setData("text/plain", id);
+        e.dataTransfer.effectAllowed = "move";
+      });
+      el.addEventListener("dragend", () => {
+        this._dragging = false;
+        clearTargets();
+      });
+    };
+    root
+      .querySelectorAll("[data-drag-device]")
+      .forEach((el) => startDrag(el, "device", el.dataset.dragDevice));
+    root
+      .querySelectorAll("[data-drag-zone]")
+      .forEach((el) => startDrag(el, "zone", el.dataset.dragZone));
+    const dropTarget = (el, accepts, onDrop) => {
+      el.addEventListener("dragover", (e) => {
+        if (!accepts()) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        el.classList.add("drop-target");
+      });
+      el.addEventListener("dragleave", (e) => {
+        if (!el.contains(e.relatedTarget)) el.classList.remove("drop-target");
+      });
+      el.addEventListener("drop", (e) => {
+        if (!accepts()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const kind = this._dragging;
+        const id = this._dragId;
+        this._dragging = false;
+        clearTargets();
+        onDrop(kind, id);
+      });
+    };
+    root.querySelectorAll("[data-drop-zone]").forEach((zone) => {
+      const zoneId = zone.dataset.dropZone;
+      dropTarget(
+        zone,
+        () =>
+          this._dragging === "device" ||
+          (this._dragging === "zone" &&
+            // Only among the zones of the same controller.
+            zoneId.slice(0, zoneId.lastIndexOf("_")) ===
+              String(this._dragId).slice(
+                0,
+                String(this._dragId).lastIndexOf("_"),
+              )),
+        (kind, id) => {
+          if (kind === "zone") {
+            this._moveZone(id, { targetId: zoneId });
+            return;
+          }
+          // The zone id is "<controller>_<index>".
+          const cut = zoneId.lastIndexOf("_");
+          this._openAssign(
+            id,
+            `${zoneId.slice(0, cut)}|${zoneId.slice(cut + 1)}`,
+          );
+        },
+      );
+    });
+    root.querySelectorAll("[data-drop-other]").forEach((section) =>
+      dropTarget(
+        section,
+        () =>
+          this._dragging === "device" &&
+          Boolean(findZoneDevice(this._tree, this._dragId)?.from),
+        (_kind, id) => this._dropOnOther(id),
+      ),
+    );
+    root.getElementById("addzone-index")?.addEventListener("change", (e) => {
+      this._addZone.index = e.target.value;
+    });
+    root.getElementById("addzone-class")?.addEventListener("change", (e) => {
+      this._addZone.class = e.target.value;
+    });
+    root.getElementById("addzone-name")?.addEventListener("input", (e) => {
+      this._addZone.name = e.target.value;
+    });
+    root.getElementById("renamezone-name")?.addEventListener("input", (e) => {
+      this._renameZone.name = e.target.value;
+    });
+    root.getElementById("renamezone-name")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") this._saveRenameZone();
+    });
+    root.querySelectorAll("[data-renamezone-cancel]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        if (e.target !== el || this._renameZone?.busy) return;
+        this._renameZone = null;
+        this._render();
+      }),
+    );
+    root
+      .querySelector("[data-renamezone-save]")
+      ?.addEventListener("click", () => this._saveRenameZone());
+    root.querySelectorAll("[data-addzone-cancel]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        if (e.target !== el || this._addZone?.busy) return;
+        this._addZone = null;
+        this._render();
+      }),
+    );
+    root
+      .querySelector("[data-addzone-save]")
+      ?.addEventListener("click", () => this._saveAddZone());
+    if (!this._assign) return;
+    root.getElementById("assign-name")?.addEventListener("input", (e) => {
+      this._assign.name = e.target.value;
+    });
+    root
+      .querySelector("[data-assign-name]")
+      ?.addEventListener("click", () => this._saveName());
+    root.getElementById("assign-zone")?.addEventListener("change", (e) => {
+      this._assign.zone = e.target.value;
+    });
+    root.getElementById("assign-type")?.addEventListener("change", (e) => {
+      this._assign.type = e.target.value;
+      this._render();
+    });
+    root.querySelectorAll("[data-assign-cancel]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        // The overlay closes only on a click outside the dialog.
+        if (e.target !== el || this._assign?.busy) return;
+        this._assign = null;
+        this._render();
+      }),
+    );
+    root
+      .querySelector("[data-assign-save]")
+      ?.addEventListener("click", () => this._saveAssign());
+    root
+      .querySelector("[data-assign-remove]")
+      ?.addEventListener("click", () => this._removeAssign());
+  }
+
+  async _weakSignal(action, deviceId) {
+    const def = WEAK_ACTIONS[action];
+    if (!def) return;
+    if (def.confirm && !confirm(def.confirm.replace("%s", deviceId))) return;
+    this._busy.add(deviceId);
+    this._render();
+    try {
+      const res = await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/health/weak_signal",
+        device_id: deviceId,
+        action,
+      });
+      this._error =
+        action === "suppress" && !res?.suppressed
+          ? `${deviceId} is not in the system schema, so its warnings ` +
+            "cannot be suppressed: it was dismissed instead."
+          : null;
+    } catch (err) {
+      this._error = `${def.label} ${deviceId}: ${err?.message || err}`;
+    } finally {
+      this._busy.delete(deviceId);
+      await this._load();
+    }
+  }
+
+  async _act(action, deviceId) {
+    const def = ACTIONS[action];
+    if (!def) return;
+    // A gateway owner typed just before this click is saved first.
+    if (this._ownerSaving) await this._ownerSaving;
+    if (def.confirm && !confirm(def.confirm.replace("%s", deviceId))) return;
+    // The owner typed, else the one the schema already has, else the
+    // default.
+    const known = (this._data?.devices ?? []).find(
+      (d) => d.device_id === deviceId,
+    );
+    const owner = (
+      this._owners.get(deviceId) ||
+      known?.schema_owner ||
+      this._data?.owner ||
+      ""
+    ).trim();
+    let setRoot = false;
+    if (action === "accept" && owner) {
+      const choice = this._askGatewayOwner(deviceId, owner);
+      if (!choice) return;
+      setRoot = choice.setRoot;
+    }
+    this._busy.add(deviceId);
+    this._render();
+    try {
+      await this._hass.callService(DOMAIN, def.service, {
+        device_id: deviceId,
+      });
+      this._error = null;
+      this._owners.delete(deviceId);
+      // As ramses_cc's review: the device gets the owner, by default
+      // the schema's own.
+      if (action === "accept" && owner)
+        await this._saveOwner(deviceId, owner, setRoot);
+    } catch (err) {
+      this._error = `${def.label} ${deviceId}: ${err?.message || err}`;
+    } finally {
+      this._busy.delete(deviceId);
+      await this._load();
+    }
+  }
+
+  /** Put an owner name on a device in the schema (`_owner`). */
+  async _saveOwner(deviceId, owner, setRoot = false) {
+    try {
+      await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/devices/owner",
+        device_id: deviceId,
+        owner,
+        set_root: setRoot,
+      });
+    } catch (err) {
+      this._error = `Owner of ${deviceId}: ${err?.message || err}`;
+    }
+  }
+
+  /**
+   * Ask what to do with a gateway owner that ramses_cc would treat as
+   * another owner's: such a gateway is left out of the gateway pool,
+   * and if it is the only one, ramses_cc has no radio and the scan sees
+   * no devices. Offers to make the name the schema's own owner too.
+   * Returns null to cancel, else whether to set the schema's owner.
+   */
+  _askGatewayOwner(deviceId, name) {
+    const stay = { setRoot: false };
+    const root = this._data?.root_owner;
+    if (!deviceId.startsWith("18:") || !root || name === root) return stay;
+    const devices = this._data?.devices ?? [];
+    const dev = devices.find((d) => d.device_id === deviceId);
+    // The schema's own owner follows when the gateway has it.
+    if (dev?.schema_owner === root) return stay;
+    if (
+      confirm(
+        `The owner "${name}" is not the schema's own owner ("${root}"), ` +
+          `so ramses_cc would treat gateway ${deviceId} as another owner's.\n\n` +
+          `Also set the schema's own owner to "${name}"? Devices with ` +
+          `"${root}" get "${name}" too, and the gateway stays in the pool.`,
+      )
+    )
+      return { setRoot: true };
+    const others = devices.some(
+      (d) =>
+        d.device_id.startsWith("18:") &&
+        d.device_id !== deviceId &&
+        d.in_schema &&
+        d.schema_owner === root,
+    );
+    const alone = others
+      ? ""
+      : " It is the only gateway with the schema's owner: ramses_cc " +
+        "would have no radio and the scan would see no devices.";
+    return confirm(
+      `Keep the schema's own owner "${root}" and give ${deviceId} the ` +
+        `owner "${name}" anyway? ramses_cc then leaves it out of the ` +
+        `gateway pool.${alone}`,
+    )
+      ? stay
+      : null;
+  }
+
+  /**
+   * Red notice for a gateway ramses_cc treats as another owner's: it is
+   * left out of the gateway pool, so (as the only one) no device is
+   * detected. A button makes the schema's own owner the gateway's.
+   */
+  _foreignNotice() {
+    const gateways = this._data?.foreign_gateways ?? [];
+    const root = this._data?.root_owner;
+    if (!gateways.length || !root) return "";
+    const can = Boolean(this._hass?.user?.is_admin);
+    return gateways
+      .map(
+        (g) => `<div class="error foreign">
+          <div><b>Gateway ${esc(g.id)} is left out.</b> Its owner is
+          "${esc(g.owner)}", the schema's own owner is "${esc(root)}", so
+          ramses_cc treats it as another owner's gateway and does not use
+          it. If it is your only gateway, no devices are detected.</div>
+          ${
+            can
+              ? `<button class="act" data-fix-gateway="${esc(g.id)}"
+                  data-owner="${esc(g.owner)}">Set the schema's owner to
+                  "${esc(g.owner)}"</button>`
+              : ""
+          }
+        </div>`,
+      )
+      .join("");
+  }
+
+  /** Make the schema's own owner a gateway's, to bring it back. */
+  async _fixGateway(deviceId, owner) {
+    const root = this._data?.root_owner;
+    if (
+      !confirm(
+        `Set the schema's own owner to "${owner}"? Devices with "${root}" ` +
+          `get "${owner}" too, and ${deviceId} is used again.`,
+      )
+    )
+      return;
+    this._error = null;
+    await this._saveOwner(deviceId, owner, true);
+    await this._load();
+  }
+
+  /**
+   * Save the owner typed in a gateway's box, when it is left (click
+   * elsewhere, another button, Enter). The row is not redrawn before
+   * the save is done, so the click on another button still lands.
+   */
+  _commitOwner(deviceId, value) {
+    const name = value.trim();
+    const dev = (this._data?.devices ?? []).find((d) => d.device_id === deviceId);
+    const now = dev?.schema_owner ?? this._data?.owner;
+    if (!name || name === now || this._busy.has(deviceId)) {
+      this._render();
+      return null;
+    }
+    const choice = this._askGatewayOwner(deviceId, name);
+    if (!choice) {
+      this._render();
+      return null;
+    }
+    this._error = null;
+    this._ownerSaving = (async () => {
+      await this._saveOwner(deviceId, name, choice.setRoot);
+      await this._load();
+      this._ownerSaving = null;
+    })();
+    return this._ownerSaving;
+  }
+
+  /**
+   * RAMSES id -> the device's name in Home Assistant (the user's own
+   * name if set). Read from HA's device registry, matched by the
+   * ramses_cc identifier; ids with no other name are left out.
+   */
+  /** A device's name: the one set in the panel, else HA's. */
+  _nameOf(id) {
+    return this._tree?.device_names?.[id] || this._deviceNames().get(id);
+  }
+
+  _deviceNames() {
+    const devices = this._hass?.devices;
+    if (devices === this._namesFrom) return this._names;
+    const names = new Map();
+    for (const dev of Object.values(devices || {})) {
+      for (const [domain, id] of dev.identifiers || []) {
+        if (domain !== DOMAIN) continue;
+        const name = dev.name_by_user || dev.name;
+        if (name && name !== id) names.set(id, name);
+      }
+    }
+    this._namesFrom = devices;
+    this._names = names;
+    return names;
+  }
+
+  _devices() {
+    const all = this._data?.devices ?? [];
+    const q = this._search.trim().toLowerCase();
+    return all.filter((d) => {
+      if (this._tab === "health" && problems(d).length === 0) return false;
+      if (this._tab === "devices" && this._filter !== "all")
+        if (d.status !== this._filter) return false;
+      if (!q) return true;
+      return [
+        d.device_id,
+        this._nameOf(d.device_id),
+        d.likely_type,
+        d.bound_to,
+        d.owner,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }
+
+  _counts() {
+    const counts = { all: 0 };
+    for (const d of this._data?.devices ?? []) {
+      counts.all += 1;
+      counts[d.status] = (counts[d.status] || 0) + 1;
+    }
+    return counts;
+  }
+
+  /**
+   * Owner of a device. A gateway (18:) takes any name: a field when
+   * new, an edit button once in the schema. Any other device only takes
+   * the owner of a gateway: fixed with one owner, a list with several.
+   */
+  _ownerCell(d, block) {
+    const root = this._data?.owner ?? "me";
+    const owners = this._data?.owners ?? [root];
+    const id = esc(d.device_id);
+    const gateway = d.device_id.startsWith("18:");
+    const busy = this._busy.has(d.device_id) ? "disabled" : "";
+    // The owner is a gateway's own, so a gateway (HGI) can always be
+    // given one — that is how it is accepted. Every other device can
+    // only have an owner edited once a gateway is accepted.
+    const hgiAccepted = !!this._data?.accepted?.hgi;
+    if (!gateway && !hgiAccepted)
+      return `<span class="muted" title="Accept the gateway (HGI) first.">–</span>`;
+    const choose = (attr, picked) =>
+      `<select class="owner-in" ${attr}="${id}" ${busy}
+        title="Owner of a gateway. Another owner marks the device as another owner's, and ramses_cc blocks it.">${owners
+          .map(
+            (o) =>
+              `<option value="${esc(o)}" ${o === picked ? "selected" : ""}>${esc(o)}</option>`,
+          )
+          .join("")}</select>`;
+    if (d.status === "new" && !block && !d.in_schema) {
+      if (gateway)
+        return `<input class="owner-in" data-owner="${id}" size="8"
+          placeholder="${esc(root)}" value="${esc(this._owners.get(d.device_id) ?? "")}"
+          title="Owner when accepted. Empty: ${esc(root)}. A name other than the schema's own owner marks it as another owner's gateway.">`;
+      if (owners.length > 1)
+        return choose("data-owner", this._owners.get(d.device_id) ?? root);
+      return esc(root);
+    }
+    if (!d.in_schema) return "–";
+    const own = d.schema_owner;
+    // A gateway in the schema: always a box with its current owner
+    // (or the default); leaving the box saves it.
+    if (gateway)
+      return `<input class="owner-in" data-owner-edit="${id}" size="8" ${busy}
+        value="${esc(this._owners.get(d.device_id) ?? own ?? root)}"
+        title="Owner of this gateway. Click elsewhere or press Enter to save, Escape to undo. A name other than the schema's own owner marks it as another owner's gateway.">${
+          own && own !== root
+            ? ' <span class="chip off" title="Another owner: ramses_cc blocks it">other</span>'
+            : ""
+        }`;
+    if (owners.length > 1) return choose("data-set-owner", own ?? root);
+    return own ? esc(own) : '<span class="muted">–</span>';
+  }
+
+  _renderRow(d) {
+    const busy = this._busy.has(d.device_id);
+    // Accepting is in order: gateway, controller, heating devices.
+    const block = acceptBlock(d, this._data?.accepted ?? null);
+    const buttons =
+      actionsFor(d)
+        .map((a) => {
+          const off = busy || (a === "accept" && block);
+          return `<button class="act ${a}" data-action="${a}" data-id="${esc(
+            d.device_id,
+          )}" ${off ? "disabled" : ""} ${
+            a === "accept" && block ? `title="${esc(block)}"` : ""
+          }>${ACTIONS[a].label}</button>`;
+        })
+        .join("") + (block ? `<div class="muted">${esc(block)}</div>` : "");
+    const weakButtons =
+      this._tab === "health" && weakSignal(d)
+        ? Object.entries(WEAK_ACTIONS)
+            .map(
+              ([a, def]) =>
+                `<button class="act weak" data-weak="${a}" data-id="${esc(
+                  d.device_id,
+                )}" title="${esc(def.title)}" ${busy ? "disabled" : ""}>${def.label}</button>`,
+            )
+            .join("")
+        : "";
+    // "Lost" is already shown as the status chip.
+    const health = problems(d)
+      .filter(([label]) => label !== "Lost")
+      .map(
+        ([label, detail]) =>
+          `<span class="chip warn" title="${esc(detail)}">${esc(label)}</span>`,
+      )
+      .join("");
+    const rssi = typeof d.rssi === "number" ? `${Math.round(d.rssi)}` : "–";
+    const name = this._nameOf(d.device_id);
+    return `
+      <tr>
+        <td>${
+          name
+            ? `<div class="dev-name">${esc(name)}</div>
+               <div class="mono muted">${esc(d.device_id)}</div>`
+            : `<span class="mono">${esc(d.device_id)}</span>`
+        }</td>
+        <td title="${esc(
+          d.codes_seen?.length ? `Codes seen: ${d.codes_seen.join(", ")}` : "",
+        )}">${esc(d.likely_type || "?")}
+          <span class="muted">${esc(d.confidence || "")}</span>${
+            d.is_battery ? ' <span class="muted" title="Battery device">🔋</span>' : ""
+          }</td>
+        <td><span class="chip ${esc(d.status)}">${esc(d.status)}</span>
+          ${
+            d.enabled || d.status === "new" || d.status === "discarded"
+              ? ""
+              : '<span class="chip off">disabled</span>'
+          }
+          ${d.faked ? '<span class="chip">faked</span>' : ""}
+          ${health}</td>
+        <td class="mono">${esc(d.bound_to || "–")}${
+          d.zone_index
+            ? ` <span class="muted" title="Zone seen in its packets">· zone ${esc(d.zone_index)}</span>`
+            : ""
+        }</td>
+        <td>${this._ownerCell(d, block)}</td>
+        <td class="num">${rssi}</td>
+        <td title="Packets: ${esc(d.source_count ?? 0)} sent, ${esc(
+          d.destination_count ?? 0,
+        )} received">${ago(d.last_seen)}</td>
+        <td class="actions">${busy ? "…" : weakButtons + buttons}</td>
+      </tr>`;
+  }
+
+  _render() {
+    if (!this.shadowRoot) return;
+    const counts = this._counts();
+    const devices = this._devices();
+    const scanOff = this._data && !this._data.scan_enabled;
+    const healthCount = (this._data?.devices ?? []).filter(
+      (d) => problems(d).length,
+    ).length;
+
+    const settings = this._tab === "settings";
+    const home = this._tab === "home";
+    const listTab = this._tab === "devices" || this._tab === "health";
+    const filters =
+      this._tab === "devices"
+        ? `<div class="filters">${STATUSES.map(
+            (s) =>
+              `<button class="filter ${
+                this._filter === s ? "on" : ""
+              }" data-filter="${s}">${s} <span>${counts[s] || 0}</span></button>`,
+          ).join("")}</div>`
+        : "";
+
+    let body;
+    if (!this._data && !this._error) {
+      body = `<p class="empty">Loading…</p>`;
+    } else if (scanOff) {
+      body = `<p class="empty">The passive device scan is off. Turn it on
+        in the Settings tab → Advanced features.</p>`;
+    } else if (devices.length === 0) {
+      body = `<p class="empty">${
+        this._tab === "health" ? "No health problems. 🎉" : "No devices."
+      }</p>`;
+    } else {
+      body = `
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th>Device</th><th>Type</th><th>Status</th><th>Bound to</th>
+            <th>Owner</th><th class="num">RSSI</th><th>Last seen</th><th></th>
+          </tr></thead>
+          <tbody>${devices.map((d) => this._renderRow(d)).join("")}</tbody>
+        </table></div>`;
+    }
+
+    // Keep focus and caret in the search box across re-renders.
+    const active = this.shadowRoot.activeElement;
+    const caret = active?.id === "search" ? active.selectionStart : null;
+
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
+      <header>
+        ${this._narrow ? '<button class="icon" id="menu" title="Menu">☰</button>' : ""}
+        <h1>RAMSES RF</h1>
+        <span class="spacer"></span>
+        <button class="icon" id="refresh" title="Refresh">⟳</button>
+      </header>
+      <nav>
+        <button class="tab ${home ? "on" : ""}" data-tab="home">Home</button>
+        <button class="tab ${
+          this._tab === "devices" ? "on" : ""
+        }" data-tab="devices">Device management <span>${counts.all}</span></button>
+        <button class="tab ${
+          this._tab === "health" ? "on" : ""
+        }" data-tab="health">Health <span>${healthCount}</span></button>
+        <button class="tab ${
+          this._tab === "settings" ? "on" : ""
+        }" data-tab="settings">Settings</button>
+        <span class="spacer"></span>
+        ${
+          !listTab
+            ? ""
+            : `<input id="search" type="search" placeholder="Search name, id, type…"
+          value="${esc(this._search)}">`
+        }
+      </nav>
+      <main>
+        ${
+          settings
+            ? '<div id="settings-slot"></div>'
+            : home
+              ? this._foreignNotice() +
+                (this._treeNote
+                  ? `<div class="error">${esc(this._treeNote)}</div>`
+                  : "") +
+                renderHome(
+                  this._hass,
+                  this._tree,
+                  this._treeError,
+                  this._system,
+                  {
+                    editable: Boolean(this._hass?.user?.is_admin),
+                    assign: this._assign,
+                    addZone: this._addZone,
+                    renameZone: this._renameZone,
+                    arrange: this._arrange,
+                    learned: this._learned,
+                  },
+                )
+              : `${this._foreignNotice()}${
+                  this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
+                }
+        ${this._error ? `<div class="error">${esc(this._error)}</div>` : ""}
+        ${filters}
+        ${body}`
+        }
+      </main>`;
+
+    if (settings) {
+      this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
+      this._settings.show();
+    }
+
+    if (caret !== null) {
+      const input = this.shadowRoot.getElementById("search");
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    }
+    this._bind();
+  }
+
+  _bind() {
+    const root = this.shadowRoot;
+    root
+      .getElementById("refresh")
+      ?.addEventListener("click", () => this._load());
+    root
+      .getElementById("menu")
+      ?.addEventListener("click", () =>
+        this.dispatchEvent(
+          new Event("hass-toggle-menu", { bubbles: true, composed: true }),
+        ),
+      );
+    root.getElementById("search")?.addEventListener("input", (e) => {
+      this._search = e.target.value;
+      this._render();
+    });
+    root.querySelectorAll("[data-tab]").forEach((b) =>
+      b.addEventListener("click", () => this._setTab(b.dataset.tab)),
+    );
+    root.querySelectorAll("[data-filter]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._filter = b.dataset.filter;
+        this._render();
+      }),
+    );
+    root.querySelectorAll("[data-learned]").forEach((box) =>
+      box.addEventListener("change", () => {
+        this._learned = box.checked;
+        localStorage.setItem(`${DOMAIN}.learned`, this._learned ? "1" : "0");
+        this._loading = false;
+        this._load();
+      }),
+    );
+    root.querySelectorAll("[data-system]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._system = b.dataset.system;
+        localStorage.setItem(`${DOMAIN}.system`, this._system);
+        this._render();
+      }),
+    );
+    root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openItem(this, this._hass, el);
+      }),
+    );
+    bindHomeControls(root, () => this._hass);
+    this._bindAssign(root);
+    root
+      .querySelectorAll("[data-weak]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._weakSignal(b.dataset.weak, b.dataset.id),
+        ),
+      );
+    root
+      .querySelectorAll("[data-action]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._act(b.dataset.action, b.dataset.id),
+        ),
+      );
+    root.querySelectorAll("[data-owner]").forEach((i) =>
+      ["input", "change"].forEach((ev) =>
+        i.addEventListener(ev, () => this._owners.set(i.dataset.owner, i.value)),
+      ),
+    );
+    root.querySelectorAll("[data-set-owner]").forEach((i) =>
+      i.addEventListener("change", async () => {
+        const id = i.dataset.setOwner;
+        this._busy.add(id);
+        this._error = null;
+        await this._saveOwner(id, i.value);
+        this._busy.delete(id);
+        await this._load();
+      }),
+    );
+    root.querySelectorAll("[data-fix-gateway]").forEach((b) =>
+      b.addEventListener("click", () =>
+        this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
+      ),
+    );
+    root.querySelectorAll("[data-owner-edit]").forEach((i) => {
+      i.addEventListener("input", () =>
+        this._owners.set(i.dataset.ownerEdit, i.value),
+      );
+      i.addEventListener("change", () => {
+        this._owners.delete(i.dataset.ownerEdit);
+        this._commitOwner(i.dataset.ownerEdit, i.value);
+      });
+      i.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          this._owners.delete(i.dataset.ownerEdit);
+          this._render();
+        }
+      });
+    });
+  }
+}
+
+const STYLE = `
+${HOME_STYLE}
+  :host {
+    display: block;
+    min-height: 100vh;
+    background: var(--primary-background-color);
+    color: var(--primary-text-color);
+    font-family: var(--ha-font-family-body, Roboto, sans-serif);
+  }
+  header {
+    display: flex; align-items: center; gap: 8px;
+    height: 56px; padding: 0 16px;
+    background: var(--app-header-background-color, var(--primary-color));
+    color: var(--app-header-text-color, #fff);
+  }
+  h1 { font-size: 20px; font-weight: 400; margin: 0; }
+  .spacer { flex: 1; }
+  button {
+    font: inherit; cursor: pointer; border: none; border-radius: 6px;
+    background: transparent; color: inherit;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  .icon { font-size: 20px; width: 40px; height: 40px; }
+  nav {
+    display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    padding: 8px 16px;
+    background: var(--card-background-color);
+    border-bottom: 1px solid var(--divider-color);
+  }
+  .tab { padding: 8px 14px; color: var(--secondary-text-color); }
+  .tab.on {
+    color: var(--primary-color);
+    box-shadow: inset 0 -2px 0 var(--primary-color);
+  }
+  .tab span, .filter span {
+    font-size: 12px; padding: 0 6px; border-radius: 10px;
+    background: var(--secondary-background-color);
+  }
+  input[type=search] {
+    font: inherit; padding: 6px 10px; min-width: 180px;
+    border: 1px solid var(--divider-color); border-radius: 6px;
+    background: var(--primary-background-color);
+    color: var(--primary-text-color);
+  }
+  main { padding: 16px; }
+  /* Phone: tabs scroll sideways instead of wrapping onto two lines. */
+  @media (max-width: 600px) {
+    main { padding: 10px; }
+    nav { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; }
+    nav .tab { flex: none; white-space: nowrap; }
+    nav #search { min-width: 140px; }
+  }
+  /* Phone in landscape: a lower header leaves more room for zones. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    header { height: 44px; }
+    nav { padding: 4px 8px; }
+    main { padding: 8px 10px; }
+  }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .filter {
+    padding: 4px 10px; text-transform: capitalize;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color);
+  }
+  .filter.on {
+    border-color: var(--primary-color); color: var(--primary-color);
+  }
+  .table-wrap {
+    overflow-x: auto;
+    background: var(--card-background-color);
+    border-radius: var(--ha-card-border-radius, 12px);
+    border: 1px solid var(--divider-color);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td {
+    text-align: left; padding: 10px 12px; vertical-align: middle;
+    border-bottom: 1px solid var(--divider-color);
+  }
+  tr:last-child td { border-bottom: none; }
+  th {
+    font-weight: 500; font-size: 12px; text-transform: uppercase;
+    color: var(--secondary-text-color);
+  }
+  .num { text-align: right; }
+  .mono { font-family: var(--ha-font-family-code, monospace); }
+  .dev-name { font-weight: 500; }
+  .muted { color: var(--secondary-text-color); font-size: 12px; }
+  .foreign {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .foreign > div { flex: 1 1 260px; }
+  .foreign .act {
+    background: #fff; color: var(--error-color, #db4437);
+  }
+  .note {
+    margin-bottom: 12px; padding: 10px 14px; font-size: 13px;
+    border-left: 4px solid var(--primary-color);
+    border-radius: 4px; background: var(--secondary-background-color);
+    color: var(--primary-text-color);
+  }
+  .chip {
+    display: inline-block; font-size: 12px; padding: 1px 8px;
+    margin: 1px 2px 1px 0; border-radius: 10px;
+    background: var(--secondary-background-color);
+  }
+  .chip.new { background: var(--info-color, #039be5); color: #fff; }
+  .chip.accepted { background: var(--success-color, #43a047); color: #fff; }
+  .chip.lost, .chip.warn {
+    background: var(--warning-color, #ffa600); color: #000;
+  }
+  .chip.discarded, .chip.removed, .chip.off {
+    color: var(--secondary-text-color);
+  }
+  .actions { white-space: nowrap; text-align: right; }
+  .owner-in {
+    font: inherit; width: 90px; padding: 3px 6px; border-radius: 6px;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color); color: var(--primary-text-color);
+  }
+  .act {
+    padding: 4px 10px; margin-left: 4px;
+    border: 1px solid var(--divider-color);
+  }
+  .act.accept { background: var(--primary-color); color: #fff; border: none; }
+  .act.remove, .act.discard { color: var(--error-color, #db4437); }
+  .error {
+    margin-bottom: 12px; padding: 10px 12px; border-radius: 6px;
+    background: var(--error-color, #db4437); color: #fff;
+  }
+  .empty { color: var(--secondary-text-color); padding: 24px 0; }
+  .settings {
+    display: grid; grid-template-columns: 240px minmax(0, 1fr);
+    gap: 16px; align-items: start; max-width: 1100px; margin: 0 auto;
+  }
+  .settings-nav {
+    display: flex; flex-direction: column; padding: 6px;
+    position: sticky; top: 8px;
+    background: var(--card-background-color);
+    border-radius: var(--ha-card-border-radius, 12px);
+    border: 1px solid var(--divider-color);
+  }
+  .nav-item {
+    display: block; width: 100%; box-sizing: border-box;
+    text-align: left; padding: 10px 12px; margin: 1px 0;
+    color: var(--primary-text-color);
+  }
+  .nav-item:hover:not(:disabled) {
+    background: var(--secondary-background-color);
+  }
+  .nav-item.on {
+    color: var(--primary-color); font-weight: 500;
+    background: rgba(var(--rgb-primary-color, 3, 169, 244), .12);
+  }
+  .subbar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+    margin-bottom: 12px;
+  }
+  .subtab {
+    padding: 6px 14px; border-radius: 16px;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color);
+  }
+  .subtab.on {
+    border-color: var(--primary-color); color: var(--primary-color);
+  }
+  .subtab:disabled:not(.on) { opacity: .6; }
+  .subbar .sep { color: var(--secondary-text-color); }
+  .card {
+    padding: 16px 20px;
+    background: var(--card-background-color);
+    border-radius: var(--ha-card-border-radius, 12px);
+    border: 1px solid var(--divider-color);
+  }
+  .card h2 { font-size: 20px; font-weight: 400; margin: 4px 0 12px; }
+  .description { display: block; margin-bottom: 16px; }
+  @media (max-width: 760px) {
+    .settings { grid-template-columns: 1fr; }
+    .settings-nav {
+      position: static; flex-direction: row; overflow-x: auto;
+    }
+    .nav-item { white-space: nowrap; }
+  }
+  .form-actions {
+    display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;
+  }
+  .form-actions .act { padding: 8px 16px; }
+  .notice {
+    margin-bottom: 12px; padding: 10px 12px; border-radius: 6px;
+    background: var(--success-color, #43a047); color: #fff;
+  }
+`;
+
+if (!customElements.get("ramses-rf-ui-panel")) {
+  customElements.define("ramses-rf-ui-panel", RamsesRfUiPanel);
+}

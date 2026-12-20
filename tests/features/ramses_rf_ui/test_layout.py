@@ -1,0 +1,202 @@
+"""Tests for the saved zone order (ramses_rf_ui layout)."""
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from custom_components.ramses_extras.features.ramses_rf_ui import (
+    layout as layout_mod,
+)
+from custom_components.ramses_extras.features.ramses_rf_ui.layout import (
+    PanelLayout,
+    sort_zones,
+)
+
+
+def test_sort_zones_saved_order_first_then_by_index() -> None:
+    # Arrange
+    zones = [{"index": i} for i in ("00", "01", "02", "03")]
+
+    # Act
+    ordered = sort_zones(zones, ["02", "00"])
+
+    # Assert: saved ones first, the others after by index
+    assert [z["index"] for z in ordered] == ["02", "00", "01", "03"]
+
+
+async def test_layout_loads_and_saves_zone_order() -> None:
+    # Arrange
+    store = MagicMock()
+    saved = {"zone_order": {"01:1": ["03", "01"]}}
+    store.async_load = AsyncMock(return_value=saved)
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+        # Act
+        await layout.async_load()
+        await layout.async_set_zone_order("01:2", ["00"])
+
+    # Assert
+    assert layout.zone_order == {"01:1": ["03", "01"], "01:2": ["00"]}
+    saved = store.async_save.await_args.args[0]
+    assert saved["zone_order"] == {"01:1": ["03", "01"], "01:2": ["00"]}
+
+
+async def test_manual_marks_are_saved_loaded_and_shown() -> None:
+    # Arrange
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    store.async_load = AsyncMock(return_value=None)
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    tree = {
+        "systems": [
+            {
+                "id": "01:1",
+                "zones": [
+                    {
+                        "index": "00",
+                        "devices": [{"id": "04:1", "role": "actuator"}],
+                    },
+                    {"index": "01", "devices": []},
+                ],
+            }
+        ],
+        "other_devices": [{"id": "04:2", "weak_signal": None}],
+    }
+
+    # Act
+    await layout.async_mark_manual(["04:1"])
+    layout.mark_tree(tree)
+
+    # Assert: marked in the tree and saved; others are not marked, and
+    # a zone carries no mark
+    zone0, zone1 = tree["systems"][0]["zones"]
+    assert "manual" not in zone0
+    assert "manual" not in zone1
+    assert zone0["devices"][0]["manual"] is True
+    assert tree["other_devices"][0]["manual"] is False
+    saved = store.async_save.await_args.args[0]
+    assert saved["manual_devices"] == ["04:1"]
+    assert "manual_zones" not in saved
+
+    # Act: a restart keeps the marks
+    last = store.async_save.await_args.args[0]
+    store.async_load = AsyncMock(return_value=last)
+    with patch.object(layout_mod, "Store", return_value=store):
+        again = PanelLayout(MagicMock())
+    await again.async_load()
+
+    # Assert
+    assert again.manual_devices == {"04:1"}
+
+
+def test_autoclear_drops_mark_when_back_at_its_origin() -> None:
+    # Arrange
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {
+        "04:kit",
+        "04:moved",
+        "04:named",
+        "04:odd",
+        "04:gone",
+        "04:out",
+    }
+    layout.device_origin = {"04:kit": "00", "04:moved": "05"}
+    schema = {
+        "01:1": {
+            "zones": {
+                "00": {"sensor": "04:kit", "actuators": ["04:kit"]},
+                "03": {"sensor": "04:moved", "actuators": ["04:moved"]},
+                "05": {"sensor": "04:named", "actuators": ["04:named"]},
+                "07": {"sensor": "04:odd", "actuators": ["04:odd"]},
+            },
+            # taken out of its zone by hand -> kept
+            "orphans_heat": ["04:out"],
+        },
+        "device_comments": {
+            # never moved, in the zone its comment names -> cleared
+            "04:named": "Likely TRV. bound to 01:1. zone 05.",
+            # never moved, but not in the zone its comment names -> kept
+            "04:odd": "Likely TRV. bound to 01:1. zone 02.",
+            # moved: the comment follows the move, the origin decides
+            "04:moved": "Likely TRV. bound to 01:1. zone 03.",
+        },
+    }
+
+    # Act
+    removed = layout.autoclear_manual_devices(schema)
+
+    # Assert: back in its origin zone, or never placed and not taken out
+    assert removed == {"04:kit", "04:named", "04:gone"}
+    assert layout.manual_devices == {"04:moved", "04:odd", "04:out"}
+    # the origin of a cleared mark is forgotten
+    assert layout.device_origin == {"04:moved": "05"}
+
+
+async def test_a_moved_device_keeps_its_mark_until_put_back() -> None:
+    # Arrange: discovery put 04:1 in zone 00; the panel moves it to 03
+    # and, like the ramses_cc editor, rewrites its comment to match
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+    def schema(zone: str) -> dict:
+        return {
+            "01:1": {"zones": {zone: {"sensor": "04:1", "actuators": ["04:1"]}}},
+            "device_comments": {"04:1": f"Likely TRV. zone {zone}."},
+        }
+
+    # Act
+    await layout.async_mark_manual(
+        ["04:1"], old_schema=schema("00"), new_schema=schema("03")
+    )
+    kept = layout.autoclear_manual_devices(schema("03"))
+    await layout.async_mark_manual(
+        ["04:1"], old_schema=schema("03"), new_schema=schema("04")
+    )
+    kept_again = layout.autoclear_manual_devices(schema("04"))
+    cleared = layout.autoclear_manual_devices(schema("00"))
+
+    # Assert: kept in 03 and 04 (first origin stays), gone back in 00
+    assert kept == set()
+    assert kept_again == set()
+    assert cleared == {"04:1"}
+    assert layout.manual_devices == set()
+
+
+async def test_a_name_change_in_place_records_no_origin() -> None:
+    # Arrange
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    old = {
+        "01:1": {"zones": {"00": {"sensor": "04:1", "actuators": ["04:1"]}}},
+        "device_comments": {"04:1": "Likely TRV. zone 00."},
+    }
+    new = {**old, "04:1": {"_name": "Kitchen TRV"}}
+
+    # Act
+    await layout.async_mark_manual(["04:1"], old_schema=old, new_schema=new)
+    removed = layout.autoclear_manual_devices(new)
+
+    # Assert: no origin; it is in the zone its comment names, so, like
+    # the other devices, the mark goes
+    assert layout.device_origin == {}
+    assert removed == {"04:1"}
+    assert layout.manual_devices == set()
+
+
+def test_autoclear_ignores_a_non_mapping_schema() -> None:
+    # Arrange
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:1"}
+
+    # Act / Assert: nothing removed, no crash
+    assert layout.autoclear_manual_devices(None) == set()
+    assert layout.manual_devices == {"04:1"}

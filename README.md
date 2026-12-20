@@ -58,6 +58,7 @@ note: the following are tested with an Orcon WTW
 - **Temp Control** – temperature-based bypass management (free cooling & heating retention)
 - **FAN Configuration (Sensor Control)** – central sensor mapping for Humidity Control + CO2 Control + Temp Control + HVAC Fan Card
 - **Ramses Debugger** – advanced debugging tools for Ramses RF protocol analysis
+- **RAMSES RF UI** – sidebar panel and dashboard card for heating systems (controllers, zones, devices, device management, health, settings)
 - **Default feature** - Common/reusable websockets, entities, etc to be used by other features
 
 ### **✅ HVAC Fan Card**
@@ -226,6 +227,145 @@ The debugger provides comprehensive tools for troubleshooting Ramses RF communic
 - Advanced log search with context extraction and traceback highlighting
 - Packet-level analysis with parsed payload display
 - Cross-referencing between traffic events and log entries
+
+### **✅ RAMSES RF UI**
+
+**An app-like view of `ramses_cc`, in the sidebar and on any dashboard.**
+
+The panel, **RAMSES RF UI** in the sidebar, has four tabs:
+
+- **Home**: each controller with its zones and their devices, live from the
+  entity states. Per zone: the heating status as `ramses_cc` reports it,
+  temperature and setpoint, heat demand, override mode and end time, window
+  open. Per device: its name (the schema `_name` if set, else its Home Assistant
+  name) before the id, temperature, demand and a
+  battery icon (green normal, red low, grey not reported); a weak signal
+  shows as an orange type badge.
+  Controller mode and preset can be changed here. With several controllers,
+  a picker selects one. Missing values show as `--`. A click opens the device
+  in Home Assistant. The gateways (HGI) are listed with their connection
+  (USB, MQTT, ...), the active one, and their status.
+
+  Home also edits the zones:
+  - **Put a device in a zone**: drag a device from _Other devices_ onto its
+    zone, or use **Add to zone**, which suggests the zone the passive device
+    scan saw it in. You pick the device type (thermostat, radiator valve,
+    relay, ...): a thermostat becomes the zone's sensor, a valve or relay
+    one of its actuators.
+  - **Move or take out**: drag a zone's device onto another zone, or onto
+    _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
+    the ✎ button next to it does the same, also on a phone.
+  - These are saved in the `ramses_cc` system schema, as _Settings → System
+    schema_ does (validated, the device's `_class` set, out of every other
+    zone and orphan list), and `ramses_cc` reloads to apply them.
+  - **Add a zone**: for a zone the system did not detect, use **Add zone**
+    on the controller. Pick a free zone number (00-0B) and, optionally, a
+    name and a class; leaving the class unset creates an empty zone, which
+    `ramses_cc` accepts. The controller must already be in the schema.
+  - **Rename a zone**: the **Rename** button on a zone sets its name
+    (`_name` in the schema), also for a zone with no devices, whether
+    `ramses_cc` detected it or you added it (`zones/rename`). A blank name
+    removes the `_name`, so the zone goes back to the name read from the
+    controller, as for a device.
+  - **Name a device**: a controller (**Rename**), a gateway (✎) or any
+    other device (✎, then the Name box in its dialog and **Save name**) gets
+    its name as `_name` on its entry in the schema, which `ramses_cc` uses
+    as the device's name (`devices/name`). The panel then shows it instead of
+    the Home Assistant name. It is better to rename the entity in Home
+    Assistant than to set the name here; a blank name removes it. The name
+    box starts from the schema name, else the Home Assistant entity name, and
+    a note under it says that saving overwrites the entity name (rename it in
+    Home Assistant and regenerate the entity ids instead). Zones work the same
+    way.
+  - **Delete a zone**: the **Delete** button on a zone (next to **Rename**),
+    after a confirmation.
+    Its devices are not lost: they go to `orphans_heat`, as when taken out
+    of a zone, and can be put in another zone again.
+  - **M mark**: a device changed by hand in the panel (put in a zone,
+    moved, taken out, or orphaned by a deleted zone) shows an orange **M**.
+    A zone has no M: a zone name set with `_name` is marked by the tag icon
+    after the name. The marks are kept by Ramses Extras, not in the
+    schema: ramses_cc's `_skipped` trait would put the device on its block
+    list.
+    A mark goes away by itself when it no longer says anything: a device
+    in the zone auto-detect inferred (a device moved by hand keeps its
+    mark until it is put back in that zone), and a device in no zone that
+    was never taken out of one (only its owner was set).
+  - **Schema only**: these edits change the `ramses_cc` system schema,
+    like _Settings → System schema_. Nothing is sent to the controller or
+    the devices, so a zone added here does not exist on the controller,
+    and a moved or removed device keeps its physical binding. `ramses_cc`
+    may later place a device again from what it learns from the traffic.
+  - **Show learned**: Home shows the schema only. The **Show learned (not in
+    schema)** switch also shows the zones and devices `ramses_rf` knows at
+    runtime but the schema lacks, with a dashed **learned** badge. A zone you
+    deleted from the schema comes back there, because the controller still
+    has it: a sign that the schema and the system differ. They cannot be
+    edited, only shown. The choice is kept in the browser.
+  - **Main controller**: with several controllers, the one marked **main**
+    is the one `ramses_cc` puts the devices it accepts under. **Make main
+    controller** (edit mode) sets it as `main_tcs` in the schema, after a
+    confirmation.
+  - **Arrange zones**: order the zones of a controller by dragging them or
+    with ◀ ▶. Only the display order changes, for every browser and the
+    dashboard card, not the zone numbers or the schema.
+
+- **Device management**: the devices found by the `ramses_cc` passive device
+  scan, with their Home Assistant names, status, RSSI and last seen; accept,
+  discard, enable, disable and remove them (through the `ramses_cc` services).
+  The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
+  are not devices and are not listed. A zone whose schema `_name` differs from
+  the controller's name shows that on its Home row; in edit mode a **Use
+  controller name** button puts the controller's name in the schema. The table
+  shows the zone a device was seen in next to its controller.
+  Accepting goes in order: a controller can only be accepted once a gateway
+  (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
+  is; until then their Accept button is off and says what to accept first.
+  The **Owner** column shows the `_owner` of a device in the schema. Only a
+  gateway (HGI) can be given any owner name: a field when it is accepted, a ✎
+  button afterwards. Giving a gateway an owner also sets the schema's own owner
+  when it has none, as `ramses_cc` does when it adopts a gateway. Changing the
+  owner of a gateway that had one gives the new name to every device (and the
+  schema's own owner) that had the previous owner. Any other
+  device takes the owner of an accepted gateway, by default the first one's;
+  with gateways of different owners there is a dropdown to choose from. An
+  owner that is not the schema's own marks the device as another owner's, and
+  `ramses_cc` then blocks it.
+  The panel asks first when a gateway would get an owner other than the
+  schema's own: `ramses_cc` then leaves that gateway out of its pool, and if it
+  is the only one there is no radio and the scan sees no devices. It offers to
+  set the schema's own owner to the same name (the devices with the old own
+  owner follow), or to keep it and go on anyway.
+  If a gateway already has another owner than the schema's own, a red notice
+  at the top of Home and Devices says so, and why no device is detected, with a
+  button that makes the schema's own owner the gateway's.
+  While there are new devices to accept, a note at the top of the tab reminds
+  you to check that a device is detected as bound to the right controller;
+  otherwise you change it by hand in the schema. Better to wait until the
+  schema is detected automatically.
+- **Health**: devices with problems. A weak-signal warning can be
+  **suppressed** (no future warnings) or **dismissed** (warn again if the
+  signal degrades again), as in `ramses_cc` _Review device health_.
+- **Settings**: the `ramses_cc` options, sections on the left, sub-steps on top.
+
+Each tab has its own browser history entry (`#home`, `#devices`, `#health`,
+`#settings`), so the browser Back button returns to the tab before instead
+of leaving the panel.
+
+**Dashboard**: the Home view is also a card, `custom:ramses-rf-ui-home-card`
+(options `controller`, `show_other_devices`, `title`), and a dashboard,
+_Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
+`custom:ramses-rf-ui`), with a view per controller when there are several.
+
+The layout adapts to phones (portrait and landscape), tablets and large
+monitors, and follows the Home Assistant theme (light, dark).
+
+**Enabling**: _Ramses Extras → Configure → Enable/Disable Features →
+RAMSES RF UI_ (off by default). Its settings, _Feature: RAMSES RF
+UI_, turn the sidebar panel and the dashboard card on or off (both on by
+default); changes apply without a restart. A standard `ramses_cc` is all it
+needs; Device management uses its passive device scan (`ramses_cc` _Advanced
+features_).
 
 ### **🏛️ Framework Foundation**
 

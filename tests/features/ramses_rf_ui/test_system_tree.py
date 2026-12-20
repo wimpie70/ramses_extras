@@ -1,0 +1,383 @@
+"""Tests for the controller/zone/device tree of the web interface."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+from custom_components.ramses_extras.features.ramses_rf_ui.system_tree import (
+    build_system_tree,
+    scan_zone_hints,
+)
+
+CTL = "01:145038"
+
+SCHEMA = {
+    CTL: {
+        "system": {"appliance_control": "10:123456"},
+        "zones": {
+            "00": {"sensor": "03:123456", "actuators": ["04:111111"]},
+            "01": {"actuators": ["04:222222"]},
+        },
+        "stored_hotwater": {"sensor": "07:045960", "hotwater_valve": None},
+    },
+    "04:222222": {"_class": "TRV"},
+    "32:155617": {"_class": "FAN"},
+}
+
+
+def _entities(*pairs: tuple[str, str]) -> dict[str, SimpleNamespace]:
+    return {uid: SimpleNamespace(entity_id=eid) for uid, eid in pairs}
+
+
+def test_tree_comes_from_the_schema_only() -> None:
+    # Arrange: ramses_rf may know more zones; the tree gets none of them
+    devices = [
+        SimpleNamespace(id=CTL, _SLUG="CTL"),
+        SimpleNamespace(id="04:111111", _SLUG="TRV"),
+        SimpleNamespace(id="04:222222", _SLUG=None),
+        SimpleNamespace(id="18:000730", _SLUG="HGI"),
+        SimpleNamespace(id="32:155617", _SLUG=None),
+    ]
+    entities = _entities(
+        (f"{CTL}_00", "climate.zone_00"),
+        (f"{CTL}_00-heat_demand", "sensor.zone_00_heat_demand"),
+        (f"{CTL}_01", "climate.zone_01"),
+        ("04:111111-temperature", "sensor.trv_temperature"),
+        (f"{CTL}_HW", "water_heater.dhw"),
+        (CTL, "climate.controller"),
+    )
+
+    # Act
+    tree = build_system_tree(SCHEMA, devices, entities)
+
+    # Assert: one system with its schema zones, DHW and the OTB
+    (system,) = tree["systems"]
+    assert system["id"] == CTL
+    assert system["type"] == "CTL"
+    assert system["entities"] == ["climate.controller"]
+    assert [z["index"] for z in system["zones"]] == ["00", "01"]
+
+    zone_00 = system["zones"][0]
+    assert zone_00["entities"] == [
+        "climate.zone_00",
+        "sensor.zone_00_heat_demand",
+    ]
+    assert [(d["id"], d["role"]) for d in zone_00["devices"]] == [
+        ("03:123456", "sensor"),
+        ("04:111111", "actuator"),
+    ]
+    assert zone_00["devices"][1]["entities"] == ["sensor.trv_temperature"]
+
+    # schema _class fills in an unknown runtime type
+    assert system["zones"][1]["devices"][0]["type"] == "TRV"
+
+    assert system["dhw"]["entities"] == ["water_heater.dhw"]
+    assert [d["id"] for d in system["dhw"]["devices"]] == ["07:045960"]
+    assert system["devices"][0]["role"] == "appliance_control"
+
+    # the FAN is in no system; the gateway is left out
+    assert [d["id"] for d in tree["other_devices"]] == ["32:155617"]
+    assert tree["other_devices"][0]["type"] == "FAN"
+
+
+def test_tree_empty() -> None:
+    # Arrange / Act
+    tree = build_system_tree({}, [], {})
+
+    # Assert
+    assert tree == {
+        "systems": [],
+        "gateways": [],
+        "other_devices": [],
+        "device_names": {},
+    }
+
+
+def test_tree_system_without_dhw() -> None:
+    # Arrange: a system without stored hot water
+    schema = {CTL: {"zones": {"00": {}}}}
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert
+    (system,) = tree["systems"]
+    assert system["dhw"] is None
+    assert system["devices"] == []
+    assert system["zones"][0]["devices"] == []
+
+
+def test_tree_marks_weak_signal_devices() -> None:
+    # Arrange: the zone actuator has a weak-signal warning
+    schema = {CTL: {"zones": {"00": {"actuators": ["04:111111"]}}}}
+
+    # Act
+    weak = {"04:111111": "RSSI -92 dBm"}
+    tree = build_system_tree(schema, [], {}, weak_signal=weak)
+
+    # Assert
+    (device,) = tree["systems"][0]["zones"][0]["devices"]
+    assert device["weak_signal"] == "RSSI -92 dBm"
+
+
+def test_tree_without_weak_signal_is_none() -> None:
+    # Arrange: no warnings given
+    schema = {CTL: {"zones": {"00": {"actuators": ["04:111111"]}}}}
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert
+    (device,) = tree["systems"][0]["zones"][0]["devices"]
+    assert device["weak_signal"] is None
+
+
+def test_controller_without_zones_is_a_system() -> None:
+    # Arrange: a second controller with no zones, known only by its
+    # class
+    schema = {
+        "main_tcs": "01:087800",
+        "01:087800": {
+            "_class": "CTL",
+            "zones": {"00": {"actuators": ["04:157419"]}},
+        },
+        "01:226586": {"_class": "CTL"},
+        "04:157419": {"_class": "TRV"},
+    }
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert: both controllers are systems, the empty one with no zones
+    systems = {s["id"]: s for s in tree["systems"]}
+    assert set(systems) == {"01:087800", "01:226586"}
+    assert systems["01:226586"]["zones"] == []
+    assert systems["01:226586"]["type"] == "CTL"
+    assert "01:226586" not in {d["id"] for d in tree["other_devices"]}
+
+
+def test_runtime_controller_without_schema_is_a_system() -> None:
+    # Arrange: a controller seen at runtime only
+    ctl = SimpleNamespace(id="01:000001", _SLUG="CTL")
+
+    # Act
+    tree = build_system_tree({}, [ctl], {})
+
+    # Assert
+    assert [s["id"] for s in tree["systems"]] == ["01:000001"]
+
+
+def test_gateways_listed_with_transport_and_pool_status() -> None:
+    # Arrange: an MQTT gateway in the schema, active, with pool status
+    schema = {"18:109940": {"_class": "HGI", "_preferred_type": "mqtt"}}
+    pool = [{"hgi_id": "18:109940", "connected": True, "pkts_received": 12}]
+
+    # Act
+    hgi = "18:109940"
+    tree = build_system_tree(schema, [], {}, active_hgi=hgi, pool_status=pool)
+
+    # Assert: a gateway, not an other device
+    (gwy,) = tree["gateways"]
+    assert gwy["id"] == "18:109940"
+    assert gwy["active"] is True
+    assert gwy["transport"] == "mqtt"
+    assert gwy["pool"]["connected"] is True
+    assert gwy["pool"]["pkts_received"] == 12
+    assert tree["other_devices"] == []
+
+
+def test_unassigned_device_gets_the_zone_the_scan_saw() -> None:
+    # Arrange
+    schema = {
+        "01:087800": {"_class": "CTL", "zones": {"05": {"actuators": []}}},
+        "orphans_heat": ["22:014440"],
+        "22:014440": {"_class": "THM"},
+        "04:000001": {"_class": "TRV"},
+    }
+    hints = scan_zone_hints(
+        [
+            {
+                "device_id": "22:014440",
+                "bound_to": "01:087800",
+                "zone_index": "5",
+            },
+            # A zone the system does not have: no suggestion
+            {
+                "device_id": "04:000001",
+                "bound_to": "01:087800",
+                "zone_index": "09",
+            },
+        ]
+    )
+
+    # Act
+    tree = build_system_tree(schema, [], {}, zone_hints=hints)
+
+    # Assert
+    others = {d["id"]: d for d in tree["other_devices"]}
+    assert others["22:014440"]["suggested_zone"] == {
+        "controller": "01:087800",
+        "index": "05",
+    }
+    assert others["04:000001"]["suggested_zone"] is None
+
+
+def test_zone_missing_from_the_schema_is_not_shown() -> None:
+    # Arrange: a controller whose schema has no zones, while ramses_rf
+    # may still hold a zone 00 for it at runtime
+    schema = {CTL: {"_class": "CTL", "zones": {}}}
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert: the controller is shown, with no zones
+    (system,) = tree["systems"]
+    assert system["zones"] == []
+
+
+def test_the_main_controller_is_flagged() -> None:
+    # Arrange: two controllers, the second is the main one
+    schema = {
+        "main_tcs": "01:000002",
+        "01:000001": {"_class": "CTL", "zones": {}},
+        "01:000002": {"_class": "CTL", "zones": {}},
+    }
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert
+    assert {s["id"]: s["main"] for s in tree["systems"]} == {
+        "01:000001": False,
+        "01:000002": True,
+    }
+
+
+def _runtime_zone(index: str, sensor: str | None, *actuators: str) -> Any:
+    return SimpleNamespace(
+        tcs=SimpleNamespace(id=CTL),
+        index=index,
+        sensor=SimpleNamespace(id=sensor) if sensor else None,
+        actuators=[SimpleNamespace(id=a) for a in actuators],
+    )
+
+
+def _learned(schema: dict, zones: list, devices: list | None = None) -> Any:
+    return build_system_tree(
+        schema, devices or [], {}, include_runtime=True, runtime_zones=zones
+    )
+
+
+def test_learned_zone_is_added_only_when_asked() -> None:
+    # Arrange: zone 00 was deleted from the schema; ramses_rf still has it
+    schema = {CTL: {"_class": "CTL", "zones": {}}}
+    zones = [_runtime_zone("00", "03:000001", "04:000001")]
+
+    # Act
+    plain = build_system_tree(schema, [], {}, runtime_zones=zones)
+    shown = _learned(schema, zones)
+
+    # Assert: not by default; learned and badged when asked
+    assert plain["systems"][0]["zones"] == []
+    (zone,) = shown["systems"][0]["zones"]
+    assert (zone["index"], zone["learned"]) == ("00", True)
+    assert [(d["id"], d["role"], d["learned"]) for d in zone["devices"]] == [
+        ("03:000001", "sensor", True),
+        ("04:000001", "actuator", True),
+    ]
+    assert shown["systems"][0]["learned"] is False
+
+
+def test_learned_devices_are_taken_out_of_other_devices() -> None:
+    # Arrange: a TRV only ramses_rf has in a zone
+    schema = {CTL: {"_class": "CTL", "zones": {}}}
+    devices = [SimpleNamespace(id="04:000001", _SLUG="TRV")]
+    zones = [_runtime_zone("00", None, "04:000001")]
+
+    # Act
+    plain = build_system_tree(schema, devices, {}, runtime_zones=zones)
+    shown = _learned(schema, zones, devices)
+
+    # Assert: an orphan without the view, placed in its zone with it
+    assert [d["id"] for d in plain["other_devices"]] == ["04:000001"]
+    assert shown["other_devices"] == []
+
+
+def test_schema_zone_keeps_its_devices_and_gets_the_learned_ones() -> None:
+    # Arrange: the schema has zone 00 with a sensor; ramses_rf has more
+    schema = {
+        CTL: {
+            "_class": "CTL",
+            "zones": {"00": {"sensor": "03:000001"}},
+        }
+    }
+    zones = [_runtime_zone("00", "03:000009", "04:000001")]
+
+    # Act
+    tree = _learned(schema, zones)
+
+    # Assert: the schema's sensor stays; the TRV is added as learned
+    (zone,) = tree["systems"][0]["zones"]
+    assert zone["learned"] is False
+    assert [(d["id"], d["learned"]) for d in zone["devices"]] == [
+        ("03:000001", False),
+        ("04:000001", True),
+    ]
+
+
+def test_learned_system_is_flagged() -> None:
+    # Arrange: a controller only ramses_rf has a zone for
+    zones = [_runtime_zone("00", None)]
+
+    # Act
+    tree = _learned({}, zones)
+
+    # Assert
+    (system,) = tree["systems"]
+    assert (system["id"], system["learned"]) == (CTL, True)
+
+
+def test_zone_node_has_its_schema_name() -> None:
+    # Arrange: an empty zone with a name, one without
+    schema = {
+        "01:087800": {
+            "_class": "CTL",
+            "zones": {"00": {"_name": "Hall"}, "01": {}},
+        }
+    }
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert
+    names = {z["index"]: z["name"] for z in tree["systems"][0]["zones"]}
+    assert names == {"00": "Hall", "01": None}
+
+
+def test_controller_gateway_and_device_carry_their_schema_name() -> None:
+    # Arrange
+    schema = {
+        "main_tcs": "01:087800",
+        "01:087800": {
+            "_class": "CTL",
+            "_name": "Main",
+            "zones": {"00": {"actuators": ["04:157419"]}},
+        },
+        "04:157419": {"_class": "TRV", "_name": "Hall"},
+        "18:109940": {"_class": "HGI", "_name": "MQTT"},
+    }
+
+    # Act
+    tree = build_system_tree(schema, [], {})
+
+    # Assert
+    (system,) = tree["systems"]
+    assert system["schema_name"] == "Main"
+    assert system["zones"][0]["devices"][0]["schema_name"] == "Hall"
+    assert tree["gateways"][0]["schema_name"] == "MQTT"
+    assert tree["device_names"] == {
+        "01:087800": "Main",
+        "04:157419": "Hall",
+        "18:109940": "MQTT",
+    }

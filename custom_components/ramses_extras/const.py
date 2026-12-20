@@ -157,6 +157,17 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "has_device_config": False,
         "platforms": ["sensor"],
     },
+    "ramses_rf_ui": {
+        "name": "RAMSES RF UI",
+        "description": (
+            "Sidebar panel and dashboard card for ramses_cc heating systems"
+        ),
+        "feature_module": "features.ramses_rf_ui",
+        "handler": None,
+        "default_enabled": False,
+        "allowed_device_slugs": ["*"],
+        "has_device_config": False,
+    },
     "floorplan_helper": {
         "name": "Floorplan Helper",
         "description": (
