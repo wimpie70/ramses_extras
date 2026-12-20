@@ -32,6 +32,7 @@ def _build_hass(loop: asyncio.AbstractEventLoop) -> MagicMock:
         return loop.create_task(coro)
 
     hass.async_create_background_task = MagicMock(side_effect=_create_task)
+    hass.async_create_task = MagicMock(side_effect=_create_task)
     return hass
 
 
@@ -227,6 +228,73 @@ class TestMqttEndpointConnection:
 
         endpoint._connected = True
         assert endpoint.is_connected is True
+
+    @pytest.mark.asyncio
+    async def test_broker_reconnect_republishes_online(self) -> None:
+        """Broker (re)connect republishes the retained online status.
+
+        A broker restart wipes retained messages, and the pool child in
+        ramses_cc only comes back online when a fresh online arrives —
+        mirroring real ramses_esp behaviour.
+        """
+        hass = _build_hass(asyncio.get_running_loop())
+        endpoint = MqttEndpoint(hass)
+        endpoint._connected = True
+
+        with patch(
+            "homeassistant.components.mqtt.async_publish",
+            new_callable=AsyncMock,
+        ) as mock_publish:
+            endpoint._on_broker_status(True)
+            # The task is scheduled — let it run.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        assert mock_publish.called
+        assert mock_publish.call_args[0][2] == "online"
+        assert mock_publish.call_args[1].get("retain") is True
+
+    @pytest.mark.asyncio
+    async def test_broker_disconnect_or_not_connected_no_republish(self) -> None:
+        """No republish on disconnect events or when endpoint is down."""
+        hass = _build_hass(asyncio.get_running_loop())
+        endpoint = MqttEndpoint(hass)
+        endpoint._connected = True
+
+        with patch(
+            "homeassistant.components.mqtt.async_publish",
+            new_callable=AsyncMock,
+        ) as mock_publish:
+            endpoint._on_broker_status(False)
+            endpoint._connected = False
+            endpoint._on_broker_status(True)
+            await asyncio.sleep(0)
+
+        mock_publish.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_connect_subscribes_broker_status(self) -> None:
+        """async_connect registers the broker connection-status callback."""
+        hass = _build_hass(asyncio.get_running_loop())
+        endpoint = MqttEndpoint(hass)
+
+        with (
+            patch(
+                "homeassistant.components.mqtt.async_subscribe",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "homeassistant.components.mqtt.async_publish",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "homeassistant.components.mqtt.async_subscribe_connection_status"
+            ) as mock_status_sub,
+        ):
+            await endpoint.async_connect()
+
+        mock_status_sub.assert_called_once()
+        assert endpoint._unsub_broker_status is not None
 
 
 class TestMqttEndpointPacketSending:
