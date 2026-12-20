@@ -22,6 +22,8 @@ import json
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.core import callback
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
@@ -99,6 +101,7 @@ class MqttEndpoint(SimulatorCommEndpoint):
 
         self._connected = False
         self._unsubscribe: Any = None
+        self._unsub_broker_status: Any = None
         self._inbound_handlers: list[InboundHandler] = []
         self._send_queue: asyncio.Queue[str] = asyncio.Queue()
         self._send_task: asyncio.Task | None = None
@@ -121,6 +124,16 @@ class MqttEndpoint(SimulatorCommEndpoint):
             )
             self._connected = True
 
+            # Republish the retained online status whenever the broker
+            # connection is (re)established.  A broker restart wipes
+            # retained messages (no persistence), and real ramses_esp
+            # hardware re-announces itself on every broker connect —
+            # without this the pool child in ramses_cc stays offline
+            # forever after a broker restart.
+            self._unsub_broker_status = mqtt.async_subscribe_connection_status(
+                self.hass, self._on_broker_status
+            )
+
             await self._publish_status("online")
 
             self._send_task = self.hass.async_create_background_task(
@@ -138,6 +151,23 @@ class MqttEndpoint(SimulatorCommEndpoint):
             LOGGER.error("Failed to connect MQTT endpoint: %s", err)
             raise
 
+    @callback
+    def _on_broker_status(self, connected: bool) -> None:
+        """Republish the retained online status on broker (re)connect.
+
+        Mirrors real ramses_esp behaviour: the device re-announces
+        itself every time its MQTT client connects to the broker.
+        The @callback decorator is required so the dispatcher runs this
+        on the event loop — undecorated callbacks run in the executor,
+        where hass.async_create_task is not thread-safe.
+        """
+        if connected and self._connected:
+            LOGGER.debug(
+                "Broker (re)connected — republishing online status to %s",
+                self._topic_status,
+            )
+            self.hass.async_create_task(self._publish_status("online"))
+
     async def async_disconnect(self) -> None:
         """Unsubscribe and stop the send worker."""
         self._connected = False
@@ -147,6 +177,10 @@ class MqttEndpoint(SimulatorCommEndpoint):
         if self._unsubscribe:
             self._unsubscribe()
             self._unsubscribe = None
+
+        if self._unsub_broker_status:
+            self._unsub_broker_status()
+            self._unsub_broker_status = None
 
         if self._send_task:
             self._send_task.cancel()
