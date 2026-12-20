@@ -21,6 +21,7 @@ from .response_templates import (
     build_schema_000c_response,
     build_schema_0004_response,
 )
+from .schedule_emulator import ScheduleEmulator
 from .system_config import ConfigProfileStore
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from .scenario_engine import ScenarioEngine
 
 
-SUPPORTED_WRITE_CODES: Final[set[str]] = {"2411"}
+SUPPORTED_WRITE_CODES: Final[set[str]] = {"2411", "0404"}
 
 
 def build_2411_payload(
@@ -94,6 +95,7 @@ class ResponseEngine:
         self._pending_tasks: set[asyncio.Task] = set()
         self._config_store = config_store
         self._engine: ScenarioEngine | None = None
+        self._schedule_emulator = ScheduleEmulator(self._send_immediate)
 
     def set_engine(self, engine: ScenarioEngine | None) -> None:
         """Provide the ScenarioEngine so we can skip duplicate replies."""
@@ -148,6 +150,26 @@ class ResponseEngine:
             if dst == "--:------" or not dst:
                 LOGGER.debug("ResponseEngine: dropping RQ - broadcast destination")
                 return
+
+            # 0404 schedule writes/reads emulate real controller behaviour:
+            # fragment echo acks, a final accept/reject verdict, and read-back
+            # of accepted schedules. Reads fall through to legacy handling
+            # when no schedule was written this session.
+            if code == "0404":
+                if verb == "W" and await self._schedule_emulator.handle_write(parsed):
+                    return
+                if verb == "RQ":
+                    rp_payload = self._schedule_emulator.build_read_response(parsed)
+                    if rp_payload is not None:
+                        await self._send_response(
+                            parsed,
+                            ResponseEntry(
+                                code=code,
+                                delay_ms=0,
+                                payloads=[rp_payload],
+                            ),
+                        )
+                        return
 
             if (
                 verb == "RQ"
