@@ -84,10 +84,11 @@ EXPECTED_WARNINGS: list[str] = [
     "rf_config_validation",
     # ramses_tx: MQTT disconnect during restart (expected)
     "MQTT disconnected",
-    # ramses_cc: MQTT transport reconnecting after profile reload or
-    # parallel run residue (transient — the transport reconnects within
-    # a few seconds)
-    "Connection to RAMSES RF gateway lost",
+    # NOTE: "Connection to RAMSES RF gateway lost" is deliberately NOT
+    # whitelisted — since ramses_cc issue 1433 it only fires for genuine
+    # unexpected transport loss (past the reconnect grace period), never
+    # for an intentional reload, so any occurrence in a test run is a
+    # real regression signal.
     # ramses_rf: discovery cmd timeout (simulator may not respond to all RQ)
     "Failed to send discovery cmd",
     # ramses_cc: migration warning for known_list devices not in schema
