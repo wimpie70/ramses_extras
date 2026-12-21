@@ -59,7 +59,7 @@ def accepted_roles(
 
     def accepted(dev_id: str) -> bool:
         if dev_id in status:
-            return status[dev_id] == ACCEPTED
+            return bool(status[dev_id] == ACCEPTED)
         return _accepted_in_schema(schema, dev_id)
 
     ids = {k for k in schema if isinstance(k, str)} | set(status)
