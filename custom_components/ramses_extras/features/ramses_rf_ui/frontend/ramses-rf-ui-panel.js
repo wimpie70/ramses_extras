@@ -660,6 +660,9 @@ class RamsesRfUiPanel extends HTMLElement {
     this._system = localStorage.getItem(`${DOMAIN}.system`) || "all";
     // Also show what ramses_rf has learned and the schema lacks.
     this._learned = localStorage.getItem(`${DOMAIN}.learned`) === "1";
+    // Zones per row on a phone-width view: 2 unless set to 1.
+    this._phoneColumns =
+      localStorage.getItem(`${DOMAIN}.phone_columns`) === "1" ? 1 : 2;
     this._filter = "all";
     this._search = "";
     this._data = null;
@@ -1795,6 +1798,8 @@ class RamsesRfUiPanel extends HTMLElement {
                     renameZone: this._renameZone,
                     arrange: this._arrange,
                     learned: this._learned,
+                    phoneColumns: this._phoneColumns,
+                    phoneColumnsToggle: true,
                   },
                 )
               : `${this._foreignNotice()}${
@@ -1850,6 +1855,16 @@ class RamsesRfUiPanel extends HTMLElement {
         localStorage.setItem(`${DOMAIN}.learned`, this._learned ? "1" : "0");
         this._loading = false;
         this._load();
+      }),
+    );
+    root.querySelectorAll("[data-phone-cols]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._phoneColumns = b.dataset.phoneCols === "1" ? 1 : 2;
+        localStorage.setItem(
+          `${DOMAIN}.phone_columns`,
+          String(this._phoneColumns),
+        );
+        this._render();
       }),
     );
     root.querySelectorAll("[data-system]").forEach((b) =>
