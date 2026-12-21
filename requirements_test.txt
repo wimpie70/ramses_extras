@@ -40,6 +40,9 @@
   pytest >= 9.0.3
   # pytest-asyncio and pytest-cov are pinned by pytest_homeassistant_custom_component
   pytest_homeassistant_custom_component >= 0.13.371
+  # habluetooth 10.x dropped util.recover_adapter, which
+  # pytest_homeassistant still patches. Pin the production version.
+  habluetooth == 7.2.1
 
 # Python 3.14 compatibility constraints
 # Note: aiodns is pinned by HA (4.0.4 for HA 2026.8.1)
