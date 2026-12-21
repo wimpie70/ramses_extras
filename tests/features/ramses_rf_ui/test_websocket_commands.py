@@ -1,0 +1,998 @@
+"""Tests for the ramses_rf_ui websocket commands."""
+
+import inspect
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from custom_components.ramses_extras.features.ramses_rf_ui import (
+    layout as layout_mod,
+)
+from custom_components.ramses_extras.features.ramses_rf_ui import (
+    websocket_commands,
+)
+
+LAYOUT_DATA_KEY = layout_mod.DATA_KEY
+PanelLayout = layout_mod.PanelLayout
+
+ERR_NOT_FOUND = websocket_commands.ERR_NOT_FOUND
+ERR_NOT_LOADED = websocket_commands.ERR_NOT_LOADED
+ws_discovery_devices = websocket_commands.ws_discovery_devices
+ws_zone_use_name = websocket_commands.ws_zone_use_name
+ws_set_main_tcs = websocket_commands.ws_set_main_tcs
+ws_device_owner = websocket_commands.ws_device_owner
+ws_systems_tree = websocket_commands.ws_systems_tree
+
+# Past require_admin and async_response, to the coroutine itself.
+ws_weak_signal = inspect.unwrap(websocket_commands.ws_weak_signal)
+
+
+class _FakeConnection:
+    def __init__(self, *, admin: bool = True) -> None:
+        self.user = SimpleNamespace(is_admin=admin)
+        self.errors: list[tuple[int, str, str]] = []
+        self.results: list[tuple[int, dict[str, Any]]] = []
+
+    def send_error(self, msg_id: int, code: str, message: str) -> None:
+        self.errors.append((msg_id, code, message))
+
+    def send_result(self, msg_id: int, payload: dict[str, Any]) -> None:
+        self.results.append((msg_id, payload))
+
+    def send_message(self, message: Any) -> None:
+        self.errors.append((0, "unauthorized", str(message)))
+
+
+def _hass(coordinator: Any) -> MagicMock:
+    """Return a mock hass with one loaded ramses_cc entry."""
+    hass = MagicMock()
+    # The feature is running: it has its layout in hass.data.
+    layout = PanelLayout.__new__(PanelLayout)
+    layout.zone_order = {}
+    layout.manual_devices = set()
+    layout.device_origin = {}
+    layout._store = MagicMock(async_save=AsyncMock())
+    hass.data = {LAYOUT_DATA_KEY: layout}
+    entries = []
+    if coordinator is not None:
+        entries.append(SimpleNamespace(runtime_data=coordinator))
+    hass.config_entries.async_loaded_entries.return_value = entries
+    return hass
+
+
+def _coordinator() -> MagicMock:
+    coordinator = MagicMock(zones=[], devices=[], entities={})
+    coordinator.entry.options = {
+        "schema": {"01:145038": {"zones": {"00": {"sensor": "03:000001"}}}}
+    }
+    coordinator.discovery_manager.metadata = {
+        "03:000001": SimpleNamespace(
+            weak_signal="RSSI -92", weak_signal_dismissed=False
+        )
+    }
+    coordinator.async_save_client_state = AsyncMock()
+    return coordinator
+
+
+def test_systems_tree() -> None:
+    # Arrange
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+
+    # Assert
+    assert not conn.errors
+    (msg_id, result) = conn.results[0]
+    (system,) = result["systems"]
+    assert system["id"] == "01:145038"
+    (sensor,) = system["zones"][0]["devices"]
+    assert sensor["weak_signal"] == "RSSI -92"
+
+
+def test_systems_tree_autoclears_stale_manual_mark() -> None:
+    # Arrange: a device back in zone 00, where discovery had put it
+    coordinator = MagicMock(zones=[], devices=[], entities={})
+    coordinator.entry.options = {
+        "schema": {
+            "01:145038": {
+                "zones": {
+                    "00": {
+                        "sensor": "04:000009",
+                        "actuators": ["04:000009"],
+                    }
+                }
+            },
+            "device_comments": {
+                "04:000009": "Likely TRV. bound to 01:145038. zone 00."
+            },
+        }
+    }
+    coordinator.discovery_manager.metadata = {}
+    hass = _hass(coordinator)
+    hass.async_create_task = lambda coro: coro.close()  # schedule + no warning
+    layout = hass.data[LAYOUT_DATA_KEY]
+    layout.manual_devices = {"04:000009"}
+    layout.device_origin = {"04:000009": "00"}
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 9})
+
+    # Assert: the stale mark is gone and the device is not marked in the tree
+    assert not conn.errors
+    assert layout.manual_devices == set()
+    (_, result) = conn.results[0]
+    (system,) = result["systems"]
+    (dev,) = system["zones"][0]["devices"]
+    assert dev["manual"] is False
+
+
+def _scan_entry(device_id: str) -> MagicMock:
+    entry = MagicMock()
+    entry.to_dict.return_value = {"device_id": device_id, "status": "new"}
+    return entry
+
+
+def test_discovery_devices_sorted() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry("04:000002"),
+        _scan_entry("04:000001"),
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 4})
+
+    # Assert
+    (msg_id, result) = conn.results[0]
+    assert result["scan_enabled"] is True
+    assert [d["device_id"] for d in result["devices"]] == [
+        "04:000001",
+        "04:000002",
+    ]
+
+
+def _note_entry(zone_id: str, note: str) -> MagicMock:
+    entry = MagicMock()
+    entry.to_dict.return_value = {
+        "device_id": zone_id,
+        "status": "new",
+        "name_mismatch": note,
+    }
+    return entry
+
+
+def test_discovery_devices_leave_out_zone_ids() -> None:
+    # Arrange: ramses_cc keeps a name note under the zone id
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry("04:000001"),
+        _note_entry("01:145038_00", "schema=Office, controller=Hall"),
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 4})
+
+    # Assert: only the real device is listed
+    (_, result) = conn.results[0]
+    assert [d["device_id"] for d in result["devices"]] == ["04:000001"]
+
+
+def test_systems_tree_shows_zone_name_mismatch() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = [
+        _note_entry("01:145038_00", "schema=Office, controller=Hall"),
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(_hass(coordinator), conn, {"id": 3})
+
+    # Assert: the zone carries both names
+    (_, result) = conn.results[0]
+    zone = result["systems"][0]["zones"][0]
+    assert zone["name_mismatch"] == {"schema": "Office", "controller": "Hall"}
+
+
+def test_systems_tree_include_runtime_adds_learned_zones() -> None:
+    # Arrange: ramses_rf has a zone 05 the schema does not
+    coordinator = _coordinator()
+    coordinator.zones = [
+        SimpleNamespace(
+            tcs=SimpleNamespace(id="01:145038"),
+            index="05",
+            sensor=None,
+            actuators=[],
+        )
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    hass = _hass(coordinator)
+    ws_systems_tree(hass, conn, {"id": 30})
+    ws_systems_tree(hass, conn, {"id": 31, "include_runtime": True})
+
+    # Assert: only the second, asked-for tree has it, as learned
+    plain, learned = (r for _, r in conn.results)
+    assert [z["index"] for z in plain["systems"][0]["zones"]] == ["00"]
+    zones = learned["systems"][0]["zones"]
+    assert [(z["index"], z["learned"]) for z in zones] == [
+        ("00", False),
+        ("05", True),
+    ]
+
+
+def test_discovery_devices_report_a_foreign_gateway() -> None:
+    # Arrange: the schema is "me", the gateway "HomeG"
+    coordinator = _coordinator()
+    schema = coordinator.entry.options["schema"]
+    schema["_owner"] = "me"
+    schema["18:109940"] = {"_class": "HGI", "_owner": "HomeG"}
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 33})
+
+    # Assert: the panel can say why nothing is detected
+    (_, result) = conn.results[0]
+    (foreign,) = result["foreign_gateways"]
+    assert foreign == {"id": "18:109940", "owner": "HomeG"}
+
+
+def test_discovery_devices_without_a_schema_owner() -> None:
+    # Arrange: the schema has no own owner yet
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 32})
+
+    # Assert: reported as none, so the panel does not warn
+    (_, result) = conn.results[0]
+    assert result["root_owner"] is None
+
+
+def test_discovery_devices_scan_off() -> None:
+    # Arrange: the passive scan is off in ramses_cc
+    coordinator = _coordinator()
+    coordinator.discovery_manager = None
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 5})
+
+    # Assert
+    assert conn.results == [(5, {"scan_enabled": False, "devices": []})]
+
+
+@pytest.mark.parametrize("command", ["tree", "devices"])
+def test_not_loaded(command: str) -> None:
+    # Arrange: no loaded ramses_cc entry
+    conn = _FakeConnection()
+    handler = ws_systems_tree if command == "tree" else ws_discovery_devices
+
+    # Act
+    handler(_hass(None), conn, {"id": 6})
+
+    # Assert
+    assert conn.errors[0][1] == ERR_NOT_LOADED
+    assert not conn.results
+
+
+async def test_weak_signal_dismiss() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    meta = coordinator.discovery_manager.metadata["03:000001"]
+    conn = _FakeConnection()
+
+    # Act
+    await ws_weak_signal(
+        _hass(coordinator),
+        conn,
+        {"id": 2, "device_id": "03:000001", "action": "dismiss"},
+    )
+
+    # Assert
+    assert conn.results == [(2, {"suppressed": False})]
+    assert meta.weak_signal_dismissed is True
+    assert meta.weak_signal is None
+
+
+async def test_weak_signal_unknown_device() -> None:
+    # Arrange
+    conn = _FakeConnection()
+
+    # Act
+    await ws_weak_signal(
+        _hass(_coordinator()),
+        conn,
+        {"id": 3, "device_id": "04:999999", "action": "dismiss"},
+    )
+
+    # Assert
+    assert conn.errors[0][1] == ERR_NOT_FOUND
+    assert not conn.results
+
+
+def test_discovery_devices_admin_only() -> None:
+    # Arrange: a user who is not an administrator
+    coordinator = _coordinator()
+    conn = _FakeConnection(admin=False)
+
+    # Act / Assert: refused before any device is read
+    try:
+        ws_discovery_devices(_hass(coordinator), conn, {"id": 7})
+    except Exception as err:  # HA raises Unauthorized
+        assert type(err).__name__ == "Unauthorized"
+    assert not conn.results
+    coordinator.discovery_manager.get_devices.assert_not_called()
+
+
+ws_zone_assign = inspect.unwrap(websocket_commands.ws_zone_assign)
+
+
+def _assign_msg(**kw: Any) -> dict[str, Any]:
+    return {
+        "id": 7,
+        "device_id": "22:014440",
+        "device_type": "THM",
+        "controller_id": "01:145038",
+        "zone_idx": "01",
+    } | kw
+
+
+async def test_zone_assign_writes_schema() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+
+    # Act
+    await ws_zone_assign(hass, conn, _assign_msg())
+
+    # Assert: the new schema is saved in the ramses_cc options
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    assert schema["01:145038"]["zones"]["01"] == {"sensor": "22:014440"}
+    assert schema["22:014440"]["_class"] == "THM"
+
+
+@pytest.mark.parametrize(
+    ("msg", "code"),
+    [
+        (_assign_msg(controller_id="01:999999"), ERR_NOT_FOUND),
+        (_assign_msg(zone_idx="00"), "sensor_taken"),
+    ],
+)
+async def test_zone_assign_refused(msg: dict[str, Any], code: str) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+
+    # Act
+    await ws_zone_assign(hass, conn, msg)
+
+    # Assert: nothing saved
+    assert conn.errors[0][1] == code
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_systems_tree_lists_zone_device_types() -> None:
+    # Arrange
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+
+    # Assert
+    result = conn.results[0][1]
+    types = {t["type"]: t["role"] for t in result["zone_device_types"]}
+    assert types["THM"] == "sensor"
+    assert types["TRV"] == "actuator"
+    assert conn.results[0][1]["gateways"] == []
+
+
+ws_zone_remove = inspect.unwrap(websocket_commands.ws_zone_remove)
+ws_zone_order = inspect.unwrap(websocket_commands.ws_zone_order)
+ws_zone_add = inspect.unwrap(websocket_commands.ws_zone_add)
+ws_zone_rename = inspect.unwrap(websocket_commands.ws_zone_rename)
+ws_device_name = inspect.unwrap(websocket_commands.ws_device_name)
+ws_zone_delete = inspect.unwrap(websocket_commands.ws_zone_delete)
+
+
+async def test_zone_remove_writes_schema() -> None:
+    # Arrange: 03:000001 is the sensor of zone 00
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+
+    # Act
+    await ws_zone_remove(hass, conn, {"id": 3, "device_id": "03:000001"})
+
+    # Assert
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    assert schema["01:145038"]["zones"]["00"] == {}
+    assert schema["orphans_heat"] == ["03:000001"]
+
+
+async def test_zone_order_saved_in_layout() -> None:
+    # Arrange
+    layout = MagicMock()
+    layout.async_set_zone_order = AsyncMock()
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+
+    # Act
+    msg = {"id": 4, "controller_id": "01:145038", "order": ["01", "00"]}
+    with patch.object(websocket_commands, "get_layout", return_value=layout):
+        await ws_zone_order(hass, conn, msg)
+
+    # Assert
+    layout.async_set_zone_order.assert_awaited_once_with(
+        "01:145038",
+        ["01", "00"],
+    )
+    assert conn.results == [(4, {"order": ["01", "00"]})]
+
+
+def test_systems_tree_in_saved_zone_order() -> None:
+    # Arrange: two zones, saved as 01 then 00
+    coordinator = _coordinator()
+    coordinator.entry.options = {
+        "schema": {"01:145038": {"zones": {"00": {}, "01": {}}}}
+    }
+    layout = MagicMock(
+        spec=[
+            "zone_order",
+            "mark_tree",
+            "autoclear_manual_devices",
+        ]
+    )
+    layout.autoclear_manual_devices.return_value = set()
+    layout.zone_order = {"01:145038": ["01", "00"]}
+    hass = _hass(coordinator)
+    hass.data = {}
+    conn = _FakeConnection()
+
+    # Act
+    with patch.object(websocket_commands, "get_layout", return_value=layout):
+        ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert
+    (system,) = conn.results[0][1]["systems"]
+    assert [z["index"] for z in system["zones"]] == ["01", "00"]
+
+
+async def test_zone_add_writes_empty_zone() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {
+        "id": 5,
+        "controller_id": "01:145038",
+        "zone_idx": "03",
+        "zone_class": "radiator_valve",
+    }
+
+    # Act
+    await ws_zone_add(hass, conn, msg)
+
+    # Assert: the empty zone is saved; the existing one is kept
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    zones = kwargs["options"]["schema"]["01:145038"]["zones"]
+    assert zones["03"] == {"class": "radiator_valve"}
+    assert zones["00"] == {"sensor": "03:000001"}
+
+
+async def test_zone_add_with_a_name() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {
+        "id": 5,
+        "controller_id": "01:145038",
+        "zone_idx": "03",
+        "zone_name": "Hall",
+    }
+
+    # Act
+    await ws_zone_add(hass, conn, msg)
+
+    # Assert
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    zones = kwargs["options"]["schema"]["01:145038"]["zones"]
+    assert zones["03"] == {"_name": "Hall"}
+
+
+@pytest.mark.parametrize("device", ["03:000001", "01:145038"])
+async def test_device_name_is_written_as_the_schema_name(
+    device: str,
+) -> None:
+    # Arrange: a sensor and a controller, both in the schema
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 8, "device_id": device, "name": " Hall "}
+    coordinator = hass.config_entries.async_loaded_entries()[0].runtime_data
+    schema = coordinator.entry.options["schema"]
+    schema.setdefault("03:000001", {"_class": "THM"})
+
+    # Act
+    await ws_device_name(hass, conn, msg)
+
+    # Assert: `_name` is on the device's own entry, and it is marked M
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    assert kwargs["options"]["schema"][device]["_name"] == "Hall"
+    assert device in hass.data[LAYOUT_DATA_KEY].manual_devices
+
+
+async def test_a_name_the_schema_already_has_is_not_written() -> None:
+    # Arrange: zone 00 and the controller already have these names
+    coordinator = _coordinator()
+    ctl = {"_name": "Main", "zones": {"00": {"_name": "Hall"}}}
+    coordinator.entry.options = {"schema": {"01:145038": ctl}}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    rename = {
+        "id": 2,
+        "controller_id": "01:145038",
+        "zone_idx": "00",
+        "name": "Hall",
+    }
+
+    # Act
+    await ws_device_name(
+        hass, conn, {"id": 1, "device_id": "01:145038", "name": "Main"}
+    )
+    await ws_zone_rename(hass, conn, rename)
+
+    # Assert: answered, but the schema is not rewritten (no reload)
+    assert not conn.errors
+    assert [m for m, _ in conn.results] == [1, 2]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_name_refused_for_an_unknown_device() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 9, "device_id": "04:999999", "name": "A"}
+
+    # Act
+    await ws_device_name(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [ERR_NOT_FOUND]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_zone_rename_names_a_zone_without_devices() -> None:
+    # Arrange: an empty zone 05 next to zone 00
+    coordinator = _coordinator()
+    coordinator.entry.options = {
+        "schema": {"01:145038": {"zones": {"00": {}, "05": {}}}}
+    }
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {
+        "id": 6,
+        "controller_id": "01:145038",
+        "zone_idx": "5",
+        "name": " Garage ",
+    }
+
+    # Act
+    await ws_zone_rename(hass, conn, msg)
+
+    # Assert: only zone 05 is named
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    zones = kwargs["options"]["schema"]["01:145038"]["zones"]
+    assert zones == {"00": {}, "05": {"_name": "Garage"}}
+
+
+async def test_zone_rename_with_a_blank_name_removes_it() -> None:
+    # Arrange: zone 05 has a schema name
+    coordinator = _coordinator()
+    coordinator.entry.options = {
+        "schema": {"01:145038": {"zones": {"05": {"_name": "Garage"}}}}
+    }
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {
+        "id": 6,
+        "controller_id": "01:145038",
+        "zone_idx": "5",
+        "name": "  ",
+    }
+
+    # Act
+    await ws_zone_rename(hass, conn, msg)
+
+    # Assert: no error, and the zone is saved without its name
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    zones = kwargs["options"]["schema"]["01:145038"]["zones"]
+    assert zones == {"05": {}}
+
+
+@pytest.mark.parametrize(
+    ("controller", "idx", "name", "code"),
+    [
+        ("01:999999", "00", "A", ERR_NOT_FOUND),
+        ("01:145038", "09", "A", "no_such_zone"),
+    ],
+)
+async def test_zone_rename_refused(
+    controller: str, idx: str, name: str, code: str
+) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {
+        "id": 7,
+        "controller_id": controller,
+        "zone_idx": idx,
+        "name": name,
+    }
+
+    # Act
+    await ws_zone_rename(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [code]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("controller", "idx", "code"),
+    [
+        ("01:999999", "03", ERR_NOT_FOUND),
+        ("01:145038", "00", "zone_exists"),
+        ("01:145038", "ZZ", "invalid_zone"),
+    ],
+)
+async def test_zone_add_refused(controller: str, idx: str, code: str) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 6, "controller_id": controller, "zone_idx": idx}
+
+    # Act
+    await ws_zone_add(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [code]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_systems_tree_lists_zone_classes() -> None:
+    # Arrange
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+
+    # Assert
+    classes = [c["class"] for c in conn.results[0][1]["zone_classes"]]
+    assert "radiator_valve" in classes
+
+
+async def test_zone_delete_orphans_devices() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 7, "controller_id": "01:145038", "zone_idx": "00"}
+
+    # Act
+    await ws_zone_delete(hass, conn, msg)
+
+    # Assert
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    assert "00" not in schema["01:145038"]["zones"]
+    assert "03:000001" in schema["orphans_heat"]
+
+
+@pytest.mark.parametrize(
+    ("ctl", "idx", "code"),
+    [
+        ("01:999999", "00", ERR_NOT_FOUND),
+        ("01:145038", "05", "no_such_zone"),
+    ],
+)
+async def test_zone_delete_refused(ctl: str, idx: str, code: str) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 8, "controller_id": ctl, "zone_idx": idx}
+
+    # Act
+    await ws_zone_delete(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [code]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_zone_use_name_takes_the_name_the_controller_has() -> None:
+    # Arrange: the controller calls zone 00 "Hall"
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = [
+        _note_entry("01:145038_00", "schema=Office, controller=Hall"),
+    ]
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 11, "controller_id": "01:145038", "zone_idx": "00"}
+
+    # Act
+    await inspect.unwrap(ws_zone_use_name)(hass, conn, msg)
+
+    # Assert: the schema _name is the controller's
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    zone = kwargs["options"]["schema"]["01:145038"]["zones"]["00"]
+    assert zone["_name"] == "Hall"
+
+
+async def test_zone_use_name_refused_without_a_mismatch() -> None:
+    # Arrange: no name note for the zone
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 12, "controller_id": "01:145038", "zone_idx": "00"}
+
+    # Act
+    await inspect.unwrap(ws_zone_use_name)(hass, conn, msg)
+
+    # Assert: nothing written
+    assert [e[1] for e in conn.errors] == [ERR_NOT_FOUND]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_set_main_tcs_writes_the_schema() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"]["01:226586"] = {"zones": {}}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 13, "controller_id": "01:226586"}
+
+    # Act
+    await inspect.unwrap(ws_set_main_tcs)(hass, conn, msg)
+
+    # Assert
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    assert kwargs["options"]["schema"]["main_tcs"] == "01:226586"
+
+
+async def test_set_main_tcs_refused_for_an_unknown_controller() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 14, "controller_id": "01:999999"}
+
+    # Act
+    await inspect.unwrap(ws_set_main_tcs)(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [ERR_NOT_FOUND]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_discovery_devices_report_what_is_accepted() -> None:
+    # Arrange: the schema has a controller but no gateway
+    coordinator = _coordinator()
+    ctl = coordinator.entry.options["schema"]["01:145038"]
+    ctl.update({"_class": "CTL", "_owner": "me"})
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 15})
+
+    # Assert
+    (_, result) = conn.results[0]
+    assert result["accepted"] == {"hgi": False, "controller": True}
+
+
+async def test_device_owner_writes_the_trait() -> None:
+    # Arrange: a device just accepted, in the schema
+    coordinator = _coordinator()
+    schema = coordinator.entry.options["schema"]
+    schema["18:000009"] = {"_class": "HGI", "_owner": "piet"}
+    schema["03:000001"] = {"_class": "THM"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 16, "device_id": "03:000001", "owner": "piet"}
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    written = kwargs["options"]["schema"]
+    assert written["03:000001"]["_owner"] == "piet"
+
+
+async def test_gateway_owner_change_marks_the_followers() -> None:
+    # Arrange: a gateway and a device with the same owner
+    coordinator = _coordinator()
+    schema = coordinator.entry.options["schema"]
+    schema["18:000009"] = {"_class": "HGI", "_owner": "henk"}
+    schema["03:000001"] = {"_class": "THM", "_owner": "henk"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 21, "device_id": "18:000009", "owner": "jan"}
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert: the device followed, and is marked M like the gateway
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    written = kwargs["options"]["schema"]
+    assert written["03:000001"]["_owner"] == "jan"
+    assert hass.data[LAYOUT_DATA_KEY].manual_devices == {
+        "18:000009",
+        "03:000001",
+    }
+
+
+async def test_gateway_owner_with_set_root_changes_the_schema_owner() -> None:
+    # Arrange: the schema's own owner is "me"; the gateway has none
+    coordinator = _coordinator()
+    schema = coordinator.entry.options["schema"]
+    schema["_owner"] = "me"
+    schema["18:000009"] = {"_class": "HGI"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {
+        "id": 22,
+        "device_id": "18:000009",
+        "owner": "jan",
+        "set_root": True,
+    }
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    written = kwargs["options"]["schema"]
+    assert written["_owner"] == "jan"
+    assert written["18:000009"]["_owner"] == "jan"
+
+
+async def test_device_owner_refuses_a_name_typed_for_a_device() -> None:
+    # Arrange: the owner is not a gateway's
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"]["03:000001"] = {"_class": "THM"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 20, "device_id": "03:000001", "owner": "neighbour"}
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == ["owner_not_allowed"]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_owner_unchanged_is_not_written() -> None:
+    # Arrange: the device already has that owner
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"]["03:000001"] = {"_owner": "me"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 19, "device_id": "03:000001", "owner": "me"}
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert: a result, but no write, so no reload
+    assert not conn.errors
+    assert conn.results
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_owner_refused_for_a_device_not_in_the_schema() -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    conn = _FakeConnection()
+    msg = {"id": 17, "device_id": "04:999999", "owner": "neighbour"}
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert
+    assert [e[1] for e in conn.errors] == [ERR_NOT_FOUND]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_discovery_devices_carry_the_schema_owner() -> None:
+    # Arrange: one device in the schema with an owner, one not in it
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"]["_owner"] = "me"
+    coordinator.entry.options["schema"]["04:000001"] = {"_owner": "other"}
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry("04:000001"),
+        _scan_entry("04:000002"),
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 18})
+
+    # Assert
+    (_, result) = conn.results[0]
+    first, second = result["devices"]
+    assert (first["in_schema"], first["schema_owner"]) == (True, "other")
+    assert (second["in_schema"], second["schema_owner"]) == (False, None)
+    assert result["owner"] == "me"
+    assert result["root_owner"] == "me"
+    # a TRV's owner is not offered, only the schema's and gateways'
+    assert result["owners"] == ["me"]
+
+
+async def test_changes_are_marked_as_manual() -> None:
+    # Arrange
+    layout = MagicMock()
+    layout.async_mark_manual = AsyncMock()
+    ws_zone_remove = inspect.unwrap(websocket_commands.ws_zone_remove)
+
+    async def run(handler: Any, msg: dict[str, Any]) -> None:
+        hass = _hass(_coordinator())
+        with patch.object(websocket_commands, "get_layout") as get:
+            get.return_value = layout
+            await handler(hass, _FakeConnection(), msg)
+
+    # Act
+    await run(
+        ws_zone_add,
+        {"id": 1, "controller_id": "01:145038", "zone_idx": "03"},
+    )
+    await run(
+        ws_zone_delete,
+        {"id": 2, "controller_id": "01:145038", "zone_idx": "00"},
+    )
+    await run(ws_zone_remove, {"id": 3, "device_id": "03:000001"})
+
+    # Assert: a zone is not marked; the orphaned device is
+    awaits = layout.async_mark_manual.await_args_list
+    calls = [list(c.args[0]) for c in awaits]
+    assert calls == [[], ["03:000001"], ["03:000001"]]
+
+
+async def test_commands_refuse_when_the_feature_is_off() -> None:
+    # Arrange: ramses_cc is loaded, but the feature has no layout
+    hass = _hass(_coordinator())
+    hass.data = {}
+    conn = _FakeConnection()
+
+    # Act
+    await ws_zone_add(
+        hass, conn, {"id": 9, "controller_id": "01:145038", "zone_idx": "03"}
+    )
+    ws_systems_tree(hass, conn, {"id": 10})
+
+    # Assert: refused, and the schema was not written
+    assert [e[1] for e in conn.errors] == [ERR_NOT_LOADED, ERR_NOT_LOADED]
+    hass.config_entries.async_update_entry.assert_not_called()
