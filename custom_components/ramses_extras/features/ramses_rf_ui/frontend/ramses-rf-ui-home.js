@@ -359,9 +359,11 @@ const deviceRow = (hass, dev, editMode = null) => {
       ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
       ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
       <span class="spacer"></span>
-      <span class="vals">${bits.join(" · ") || NONE}</span>
-      ${batteryIcon(r)}
-      ${assign}
+      <span class="dev-tail">
+        <span class="vals">${bits.join(" · ") || NONE}</span>
+        ${batteryIcon(r)}
+        ${assign}
+      </span>
     </li>`;
 };
 
@@ -446,9 +448,13 @@ const zoneBox = (hass, zone, opts = {}) => {
     opts.edit && !zone.learned
       ? `<div class="zone-tools">
         <button class="tool-btn edit" data-rename-zone="${key}"
-          title="Rename this zone">${toolIcon(EDIT_PATH)}Rename</button>
+          title="Rename this zone" aria-label="Rename">${toolIcon(
+            EDIT_PATH,
+          )}<span class="tool-label">Rename</span></button>
         <button class="tool-btn delete" data-delete-zone="${key}"
-          title="Delete this zone">${toolIcon(DELETE_PATH)}Delete</button>
+          title="Delete this zone" aria-label="Delete">${toolIcon(
+            DELETE_PATH,
+          )}<span class="tool-label">Delete</span></button>
       </div>`
       : "";
   return `<div class="zone ${zone.learned ? "learned-zone" : ""} ${heating ? "heating" : ""} ${
@@ -1244,6 +1250,7 @@ export const HOME_STYLE = `
 
   .zone {
     display: flex; flex-direction: column; gap: 8px; padding: 12px;
+    min-width: 0;
     border-radius: 10px; border: 1px solid var(--divider-color);
     background: var(--primary-background-color);
     border-top: 4px solid var(--disabled-text-color, #bdbdbd);
@@ -1291,8 +1298,11 @@ export const HOME_STYLE = `
     list-style: none; margin: 4px 0 0; padding: 0;
     border-top: 1px solid var(--divider-color);
   }
+  /* A row that does not fit wraps: the readings, battery and buttons go
+     to a second line, right-aligned, instead of out of the zone box. */
   .devs li {
-    display: flex; align-items: center; gap: 6px; padding: 5px 0;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px;
+    padding: 5px 0;
     font-size: 13px; border-bottom: 1px dashed var(--divider-color);
   }
   .devs li:last-child { border-bottom: none; }
@@ -1300,6 +1310,12 @@ export const HOME_STYLE = `
   .devs .role { font-size: 11px; color: var(--secondary-text-color); }
   .devs .vals {
     color: var(--primary-text-color); white-space: nowrap; flex: none;
+    margin-left: auto;
+  }
+  /* Reading, battery and buttons stay together when the row wraps. */
+  .devs .dev-tail {
+    display: flex; align-items: center; justify-content: flex-end;
+    flex-wrap: wrap; gap: 2px 6px; margin-left: auto; max-width: 100%;
   }
   .devs li > .mono {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1387,15 +1403,24 @@ export const HOME_STYLE = `
   .dtype.weak { background: var(--warning-color, #ffa600); color: #000; }
 
   /* ---- Sizes: last, so they override the rules above. ---- */
-  /* Phone (portrait) or a narrow dashboard column: one zone per row,
-     mode/preset/count on their own row under the controller name. */
+  /* Phone (portrait) or a narrow dashboard column: two compact zones
+     per row, mode/preset/count on their own row under the controller
+     name, and the zone's Rename/Delete as icons only. */
   @container home (max-width: 560px) {
     .system { padding: 10px; margin-bottom: 12px; }
     .system-name { font-size: 18px; }
     .stats { width: 100%; justify-content: space-between; margin-left: 0; }
     .stats .stat:first-child { padding-left: 0; border-left: none; }
-    .zones { grid-template-columns: 1fr; gap: 10px; }
-    .zone { padding: 10px; }
+    .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .zone { padding: 8px; gap: 6px; }
+    .zone-head > div { min-width: 0; }
+    .zone-name { font-size: 14px; overflow-wrap: anywhere; }
+    .zone-head .muted { font-size: 11px; }
+    .zone-temps { flex-wrap: wrap; gap: 2px 8px; }
+    .zone-temps .big { font-size: 24px; }
+    .tool-btn { padding: 5px 8px; }
+    .tool-btn .tool-label { display: none; }
+    .devs li { font-size: 12px; }
   }
   /* Small tablet, or a half-width dashboard column: two zones per row. */
   @container home (min-width: 561px) and (max-width: 900px) {
