@@ -149,9 +149,18 @@ class PanelLayout:
         for dev_id in devices:
             if dev_id in self.device_origin:
                 continue
-            if before.get(dev_id) == after.get(dev_id):
+            before_zone = before.get(dev_id)
+            if before_zone == after.get(dev_id):
                 continue
-            if (zone := _comment_zone(comments, dev_id)) is not None:
+            # The comment names the discovery zone for a device scan
+            # placed on its own — but ramses_cc rewrites comments from
+            # the effective placement every save cycle, so for a device
+            # already placed the comment just echoes the schema.  At the
+            # first move the zone before the move is the discovery
+            # placement itself: use it when the comment has nothing
+            # (not written yet, or never will be).
+            zone = _comment_zone(comments, dev_id) or before_zone
+            if zone is not None:
                 self.device_origin[dev_id] = zone
 
     async def async_persist(self) -> None:

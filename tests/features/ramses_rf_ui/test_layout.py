@@ -272,3 +272,35 @@ def test_autoclear_falls_back_when_scan_evidence_is_missing() -> None:
     # Assert: comment parse and origin each decide as before
     assert removed == {"04:scanless", "04:origin"}
     assert layout.manual_devices == set()
+
+
+async def test_move_without_a_comment_captures_the_before_zone() -> None:
+    # Arrange: a fresh install — no comment written yet when the panel
+    # first moves the device.  The zone before that first move is the
+    # discovery placement itself.
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+    def schema(zone: str) -> dict:
+        return {
+            "01:1": {"zones": {zone: {"sensor": "04:1", "actuators": ["04:1"]}}},
+        }
+
+    # Act: move 00 -> 03, then back to 00
+    await layout.async_mark_manual(
+        ["04:1"], old_schema=schema("00"), new_schema=schema("03")
+    )
+
+    # Assert: the before-zone became the origin
+    assert layout.device_origin == {"04:1": "00"}
+
+    # Act
+    kept = layout.autoclear_manual_devices(schema("03"))
+    cleared = layout.autoclear_manual_devices(schema("00"))
+
+    # Assert: the mark keeps in 03 and clears back in 00
+    assert kept == set()
+    assert cleared == {"04:1"}
+    assert layout.manual_devices == set()
