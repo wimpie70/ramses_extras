@@ -13,6 +13,8 @@ on:
       [
         '.github/workflows/tests.yml',
         'requirements_dev.txt',
+        'requirements.txt',
+        'requirements_test.txt',
         'package.json',
         'config/package.json',
         'config/package-lock.json',
@@ -27,6 +29,8 @@ on:
       [
         '.github/workflows/tests.yml',
         'requirements_dev.txt',
+        'requirements.txt',
+        'requirements_test.txt',
         'package.json',
         'config/package.json',
         'config/package-lock.json',
