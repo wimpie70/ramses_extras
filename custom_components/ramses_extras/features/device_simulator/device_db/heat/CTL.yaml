@@ -247,8 +247,10 @@ responses:
   rp_verb: RP
   delay_ms: 100
   payloads:
-  - '00050000'
-  notes: Real captured payloads from log (score=100)
+  - '00050135'
+  notes: Synthetic non-zero schedule change counter; captured controllers often
+    report 00050000, but ramses_rf treats a zero counter as unknown and can
+    therefore never exercise its synchronised-cache fast path.
 - code: 000A
   rq_verb: RQ
   rp_verb: RP
