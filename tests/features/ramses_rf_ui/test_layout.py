@@ -200,3 +200,107 @@ def test_autoclear_ignores_a_non_mapping_schema() -> None:
     # Act / Assert: nothing removed, no crash
     assert layout.autoclear_manual_devices(None) == set()
     assert layout.manual_devices == {"04:1"}
+
+
+def test_autoclear_prefers_scan_evidence_over_the_comment() -> None:
+    # Arrange: the comment names zone 02, the scan engine's pure RF
+    # evidence says zone 05, and the device sits in 05
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:1"}
+    schema = {
+        "01:1": {"zones": {"05": {"sensor": "04:1", "actuators": ["04:1"]}}},
+        "device_comments": {"04:1": "Likely TRV. bound to 01:1. zone 02."},
+    }
+
+    # Act
+    removed = layout.autoclear_manual_devices(schema, scan_zones={"04:1": "05"})
+
+    # Assert: the scan evidence decides, the mark goes
+    assert removed == {"04:1"}
+    assert layout.manual_devices == set()
+
+
+def test_autoclear_prefers_scan_evidence_over_a_stale_origin() -> None:
+    # Arrange: the origin was captured when discovery inferred 00, but
+    # the scan evidence has since been updated to 03 — and the device
+    # sits in 03
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:1"}
+    layout.device_origin = {"04:1": "00"}
+    schema = {
+        "01:1": {"zones": {"03": {"sensor": "04:1", "actuators": ["04:1"]}}},
+        "device_comments": {"04:1": "Likely TRV. bound to 01:1. zone 03."},
+    }
+
+    # Act
+    removed = layout.autoclear_manual_devices(schema, scan_zones={"04:1": "03"})
+
+    # Assert: the fresher scan evidence decides, the mark goes
+    assert removed == {"04:1"}
+    assert layout.manual_devices == set()
+    assert layout.device_origin == {}
+
+
+def test_autoclear_falls_back_when_scan_evidence_is_missing() -> None:
+    # Arrange: the scan has no zone evidence for the device (older
+    # ramses_cc, or none seen yet); the comment and origin rule as before
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:scanless", "04:origin"}
+    layout.device_origin = {"04:origin": "04"}
+    schema = {
+        "01:1": {
+            "zones": {
+                "05": {"sensor": "04:scanless", "actuators": ["04:scanless"]},
+                "04": {"sensor": "04:origin", "actuators": ["04:origin"]},
+            }
+        },
+        "device_comments": {
+            "04:scanless": "Likely TRV. bound to 01:1. zone 05.",
+            "04:origin": "Likely TRV. bound to 01:1. zone 04.",
+        },
+    }
+
+    # Act: scan evidence covers neither device
+    removed = layout.autoclear_manual_devices(schema, scan_zones={})
+
+    # Assert: comment parse and origin each decide as before
+    assert removed == {"04:scanless", "04:origin"}
+    assert layout.manual_devices == set()
+
+
+async def test_move_without_a_comment_captures_the_before_zone() -> None:
+    # Arrange: a fresh install — no comment written yet when the panel
+    # first moves the device.  The zone before that first move is the
+    # discovery placement itself.
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+    def schema(zone: str) -> dict:
+        return {
+            "01:1": {"zones": {zone: {"sensor": "04:1", "actuators": ["04:1"]}}},
+        }
+
+    # Act: move 00 -> 03, then back to 00
+    await layout.async_mark_manual(
+        ["04:1"], old_schema=schema("00"), new_schema=schema("03")
+    )
+
+    # Assert: the before-zone became the origin
+    assert layout.device_origin == {"04:1": "00"}
+
+    # Act
+    kept = layout.autoclear_manual_devices(schema("03"))
+    cleared = layout.autoclear_manual_devices(schema("00"))
+
+    # Assert: the mark keeps in 03 and clears back in 00
+    assert kept == set()
+    assert cleared == {"04:1"}
+    assert layout.manual_devices == set()

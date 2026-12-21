@@ -149,9 +149,18 @@ class PanelLayout:
         for dev_id in devices:
             if dev_id in self.device_origin:
                 continue
-            if before.get(dev_id) == after.get(dev_id):
+            before_zone = before.get(dev_id)
+            if before_zone == after.get(dev_id):
                 continue
-            if (zone := _comment_zone(comments, dev_id)) is not None:
+            # The comment names the discovery zone for a device scan
+            # placed on its own — but ramses_cc rewrites comments from
+            # the effective placement every save cycle, so for a device
+            # already placed the comment just echoes the schema.  At the
+            # first move the zone before the move is the discovery
+            # placement itself: use it when the comment has nothing
+            # (not written yet, or never will be).
+            zone = _comment_zone(comments, dev_id) or before_zone
+            if zone is not None:
                 self.device_origin[dev_id] = zone
 
     async def async_persist(self) -> None:
@@ -164,27 +173,39 @@ class PanelLayout:
         """
         await self._async_save()
 
-    def autoclear_manual_devices(self, schema: Mapping[str, Any]) -> set[str]:
+    def autoclear_manual_devices(
+        self,
+        schema: Mapping[str, Any],
+        scan_zones: Mapping[str, str] | None = None,
+    ) -> set[str]:
         """Drop the ``M`` mark of a device the schema and auto-detect agree on.
 
         A device that sits in the zone ramses_cc's discovery inferred has
-        nothing hand-made left, so its mark goes.  That zone is the one
-        in the ``zone NN`` of its ``device_comments`` entry, or, for a
-        device moved by hand, its origin: the comment is rewritten with
-        every move, so the zone before the first move is kept apart.  A
-        moved device keeps its mark until it is put back there.  The mark
-        of a device in no zone that was not taken out of one (an orphans
-        list) goes too: only its owner was set, and nothing placed it by
-        hand.  This does not save; the caller persists with
-        :meth:`async_persist` when the returned set is non-empty.
+        nothing hand-made left, so its mark goes.  That zone is, when
+        ramses_cc provides it, the scan engine's ``scan_zone_index`` —
+        pure RF evidence that is never rewritten by schema placement.
+        Without it (older ramses_cc) the fallbacks are, for a device
+        moved by hand, its origin — the comment is rewritten with every
+        move, so the zone before the first move is kept apart — and the
+        ``zone NN`` of its ``device_comments`` entry.  A moved device
+        keeps its mark until it is put back there.  The mark of a device
+        in no zone that was not taken out of one (an orphans list) goes
+        too: only its owner was set, and nothing placed it by hand.  This
+        does not save; the caller persists with :meth:`async_persist`
+        when the returned set is non-empty.
 
         :param schema: The ramses_cc system schema.
         :type schema: Mapping[str, Any]
+        :param scan_zones: The scan engine's zone evidence by device id
+            (its ``scan_zone_index``, already normalized), or None when
+            ramses_cc does not provide it.
+        :type scan_zones: Mapping[str, str] | None
         :returns: The device ids whose mark was removed (empty if none).
         :rtype: set[str]
         """
         if not isinstance(schema, Mapping):
             return set()  # type: ignore[unreachable]
+        scan_zones = scan_zones or {}
         placed = _schema_device_zones(schema)
         comments = schema.get(SZ_DEVICE_COMMENTS)
         comments = comments if isinstance(comments, Mapping) else {}
@@ -194,7 +215,7 @@ class PanelLayout:
             for dev_id in self.manual_devices
             if (
                 (actual := placed.get(dev_id)) is not None
-                and self._known_zone(comments, dev_id) == actual
+                and self._known_zone(comments, dev_id, scan_zones) == actual
             )
             or (actual is None and dev_id not in out)
         }
@@ -206,9 +227,25 @@ class PanelLayout:
         }
         return stale
 
-    def _known_zone(self, notes: Mapping[str, Any], dev: str) -> str | None:
-        """Return the zone discovery put a device in, if it is known."""
-        return self.device_origin.get(dev) or _comment_zone(notes, dev)
+    def _known_zone(
+        self,
+        notes: Mapping[str, Any],
+        dev: str,
+        scan_zones: Mapping[str, str],
+    ) -> str | None:
+        """Return the zone discovery put a device in, if it is known.
+
+        The scan engine's evidence comes first: it is pure RF evidence,
+        sticky across restarts and never rewritten by schema placement,
+        so it is fresher than the origin captured at move time.  The
+        origin and the comment parse are the fallbacks for a ramses_cc
+        that does not expose the evidence yet.
+        """
+        return (
+            scan_zones.get(dev)
+            or self.device_origin.get(dev)
+            or _comment_zone(notes, dev)
+        )
 
     def mark_tree(self, tree: dict[str, Any]) -> None:
         """Add ``manual`` to the devices of a system tree.

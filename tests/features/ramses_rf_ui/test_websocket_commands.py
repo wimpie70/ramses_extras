@@ -136,6 +136,91 @@ def _scan_entry(device_id: str) -> MagicMock:
     return entry
 
 
+def test_systems_tree_autoclears_on_scan_evidence() -> None:
+    # Arrange: the device sits in zone 00.  Its comment names zone 02
+    # (rewritten by an earlier move) and no origin was captured — without
+    # scan evidence the mark would stay — but the scan engine's metadata
+    # carries the pure RF evidence "00".
+    coordinator = MagicMock(zones=[], devices=[], entities={})
+    coordinator.entry.options = {
+        "schema": {
+            "01:145038": {
+                "zones": {
+                    "00": {
+                        "sensor": "04:000009",
+                        "actuators": ["04:000009"],
+                    }
+                }
+            },
+            "device_comments": {
+                "04:000009": "Likely TRV. bound to 01:145038. zone 02."
+            },
+        }
+    }
+    entry = MagicMock()
+    entry.to_dict.return_value = {
+        "device_id": "04:000009",
+        "status": "accepted",
+        "scan_zone_index": "00",
+    }
+    coordinator.discovery_manager.get_devices.return_value = [entry]
+    coordinator.discovery_manager.metadata = {}
+    hass = _hass(coordinator)
+    hass.async_create_task = lambda coro: coro.close()  # schedule + no warning
+    layout = hass.data[LAYOUT_DATA_KEY]
+    layout.manual_devices = {"04:000009"}
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 9})
+
+    # Assert: the scan evidence decides over the rewritten comment
+    assert not conn.errors
+    assert layout.manual_devices == set()
+
+
+def test_systems_tree_scan_evidence_never_erases_a_real_deviation() -> None:
+    # Arrange: the device sits in zone 03, but the scan evidence says
+    # discovery inferred zone 00 — a genuine manual deviation
+    coordinator = MagicMock(zones=[], devices=[], entities={})
+    coordinator.entry.options = {
+        "schema": {
+            "01:145038": {
+                "zones": {
+                    "03": {
+                        "sensor": "04:000009",
+                        "actuators": ["04:000009"],
+                    }
+                }
+            },
+            "device_comments": {
+                "04:000009": "Likely TRV. bound to 01:145038. zone 03."
+            },
+        }
+    }
+    entry = MagicMock()
+    entry.to_dict.return_value = {
+        "device_id": "04:000009",
+        "status": "accepted",
+        "scan_zone_index": "00",
+    }
+    coordinator.discovery_manager.get_devices.return_value = [entry]
+    coordinator.discovery_manager.metadata = {}
+    hass = _hass(coordinator)
+    hass.async_create_task = lambda coro: coro.close()  # schedule + no warning
+    layout = hass.data[LAYOUT_DATA_KEY]
+    layout.manual_devices = {"04:000009"}
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 9})
+
+    # Assert: the comment would agree (03), but the scan evidence rules —
+    # the device deviates from discovery, so the mark stays
+    assert not conn.errors
+    assert layout.manual_devices == {"04:000009"}
+
+
 def test_discovery_devices_sorted() -> None:
     # Arrange
     coordinator = _coordinator()
@@ -256,9 +341,9 @@ def test_discovery_devices_without_a_schema_owner() -> None:
     # Act
     ws_discovery_devices(_hass(coordinator), conn, {"id": 32})
 
-    # Assert: reported as none, so the panel does not warn
+    # Assert: reported as "me", the owner ramses_cc then applies
     (_, result) = conn.results[0]
-    assert result["root_owner"] is None
+    assert result["root_owner"] == "me"
 
 
 def test_discovery_devices_scan_off() -> None:
@@ -830,7 +915,7 @@ async def test_device_owner_writes_the_trait() -> None:
     assert written["03:000001"]["_owner"] == "piet"
 
 
-async def test_gateway_owner_change_marks_the_followers() -> None:
+async def test_gateway_owner_change_marks_only_the_gateway() -> None:
     # Arrange: a gateway and a device with the same owner
     coordinator = _coordinator()
     schema = coordinator.entry.options["schema"]
@@ -843,15 +928,39 @@ async def test_gateway_owner_change_marks_the_followers() -> None:
     # Act
     await inspect.unwrap(ws_device_owner)(hass, conn, msg)
 
-    # Assert: the device followed, and is marked M like the gateway
+    # Assert: without set_root nothing follows (ramses_cc mass-renames
+    # only on a rename of the schema's own owner), so only the gateway
+    # is marked M
     assert not conn.errors
     _args, kwargs = hass.config_entries.async_update_entry.call_args
     written = kwargs["options"]["schema"]
-    assert written["03:000001"]["_owner"] == "jan"
-    assert hass.data[LAYOUT_DATA_KEY].manual_devices == {
-        "18:000009",
-        "03:000001",
-    }
+    assert written["03:000001"]["_owner"] == "henk"
+    assert hass.data[LAYOUT_DATA_KEY].manual_devices == {"18:000009"}
+
+
+async def test_owner_write_marks_devices_only() -> None:
+    # Arrange: a write that also changes a key that is not a device
+    coordinator = _coordinator()
+    entry = coordinator.entry
+    entry.options["schema"]["04:000001"] = {"_class": "TRV"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {"id": 22, "device_id": "04:000001", "owner": "me"}
+    real = websocket_commands.set_device_owner
+
+    def also_comment(*args: Any) -> dict[str, Any]:
+        new = real(*args)
+        new["device_comments"] = {"04:000001": "zone 01"}
+        return new
+
+    # Act
+    with patch.object(websocket_commands, "set_device_owner", also_comment):
+        await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert: only the device is marked, not device_comments
+    assert not conn.errors
+    marked = hass.data[LAYOUT_DATA_KEY].manual_devices
+    assert marked == {"04:000001"}
 
 
 async def test_gateway_owner_with_set_root_changes_the_schema_owner() -> None:
@@ -878,6 +987,35 @@ async def test_gateway_owner_with_set_root_changes_the_schema_owner() -> None:
     written = kwargs["options"]["schema"]
     assert written["_owner"] == "jan"
     assert written["18:000009"]["_owner"] == "jan"
+
+
+async def test_set_root_followers_get_the_owner_but_no_mark() -> None:
+    # Arrange: the schema's own owner is "me", and a device has it too
+    coordinator = _coordinator()
+    schema = coordinator.entry.options["schema"]
+    schema["_owner"] = "me"
+    schema["18:000009"] = {"_class": "HGI", "_owner": "me"}
+    schema["03:000001"] = {"_class": "THM", "_owner": "me"}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    msg = {
+        "id": 23,
+        "device_id": "18:000009",
+        "owner": "jan",
+        "set_root": True,
+    }
+
+    # Act
+    await inspect.unwrap(ws_device_owner)(hass, conn, msg)
+
+    # Assert: the device follows the own owner, but only the gateway,
+    # the device edited, is marked M
+    assert not conn.errors
+    _args, kwargs = hass.config_entries.async_update_entry.call_args
+    written = kwargs["options"]["schema"]
+    assert written["_owner"] == "jan"
+    assert written["03:000001"]["_owner"] == "jan"
+    assert hass.data[LAYOUT_DATA_KEY].manual_devices == {"18:000009"}
 
 
 async def test_device_owner_refuses_a_name_typed_for_a_device() -> None:
