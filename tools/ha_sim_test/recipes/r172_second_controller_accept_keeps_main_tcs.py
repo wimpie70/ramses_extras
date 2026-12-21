@@ -85,12 +85,18 @@ class R172SecondControllerAcceptKeepsMainTcs(Recipe):
         )
         wait_for_transport_ready(timeout=30)
 
+        # Baseline: fresh_start should leave no main_tcs, but state can
+        # leak across runs.  A main_tcs only counts as a baseline when it
+        # is valid — pointing at a controller present in the schema; a
+        # stale one is self-healing territory for the fix, not a baseline.
         schema0 = get_schema_retry()
-        ctx.check(
-            "baseline schema has no main_tcs",
-            schema0.get("main_tcs") is None,
-            f"main_tcs={schema0.get('main_tcs')}",
+        baseline = schema0.get("main_tcs")
+        baseline_valid = isinstance(baseline, str) and isinstance(
+            schema0.get(baseline), dict
         )
+        print(f"  baseline main_tcs={baseline} (valid={baseline_valid})")
+        # anchor: what main_tcs must read after each accept
+        anchor = baseline if baseline_valid else _CTL_1
 
         # ── First controller: discovery + accept ─────────────────────
         print(f"  Injecting 1FC9 heartbeats from {_CTL_1}...")
@@ -121,18 +127,25 @@ class R172SecondControllerAcceptKeepsMainTcs(Recipe):
         if accepted_1:
             ctx.wait_for_ramses_cc_reload(timeout=30)
             wait_for(
-                lambda: get_schema_retry(max_tries=1).get("main_tcs") == _CTL_1,
+                lambda: _CTL_1 in get_schema_retry(max_tries=1),
                 timeout=20,
                 interval=2,
-                msg="for main_tcs to land in the stored schema",
+                msg="for the first controller to land in the schema",
                 floor=3.0,
             )
             schema1 = get_schema_retry(max_tries=2)
-            ctx.check(
-                "main_tcs set to the first controller",
-                schema1.get("main_tcs") == _CTL_1,
-                f"main_tcs={schema1.get('main_tcs')}",
-            )
+            if baseline_valid:
+                ctx.check(
+                    "first accept keeps an existing valid main_tcs",
+                    schema1.get("main_tcs") == baseline,
+                    f"main_tcs={schema1.get('main_tcs')}, baseline={baseline}",
+                )
+            else:
+                ctx.check(
+                    "main_tcs set to the first controller",
+                    schema1.get("main_tcs") == _CTL_1,
+                    f"main_tcs={schema1.get('main_tcs')}",
+                )
 
         # ── Second controller: discovery + accept ────────────────────
         # The accept above reloaded ramses_cc — the scan restarted, so
@@ -176,10 +189,10 @@ class R172SecondControllerAcceptKeepsMainTcs(Recipe):
             )
             schema2 = get_schema_retry(max_tries=2)
             ctx.check(
-                "main_tcs still the first controller after second accept",
-                schema2.get("main_tcs") == _CTL_1,
-                f"main_tcs={schema2.get('main_tcs')} (issue 1500: "
-                "the second accept must not overwrite it)",
+                "main_tcs unchanged after second accept",
+                schema2.get("main_tcs") == anchor,
+                f"main_tcs={schema2.get('main_tcs')}, expected={anchor} "
+                "(issue 1500: an accept must not overwrite it)",
             )
             ctx.check(
                 "second controller in the schema",
