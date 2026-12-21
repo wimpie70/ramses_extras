@@ -20,8 +20,16 @@ FAN/REM/CO2 HVAC devices):
   puts a device in ``orphans_heat`` and a re-assign puts it back.
 - Devices and zones changed by hand get a ``manual`` marker in the
   next ``systems/tree`` (persisted in the layout store).
+- ``discovery/devices`` carries no child ids (``01:234567_06`` review
+  notes are not devices), every entry has ``in_schema``/``schema_owner``,
+  and the accept-gate payload is a pair of booleans.
+- ``devices/owner`` round-trips a foreign owner into the stored schema
+  and back; ``systems/main`` accepts the sim controller as ``main_tcs``.
 - Invalid requests are refused with the right error codes
-  (``zone_exists``, ``not_found``).
+  (``zone_exists``, ``not_found``) — including ``devices/owner`` and
+  ``systems/main`` on unknown ids, and ``zones/use_name`` when no
+  name mismatch exists (its positive path needs an engineered mismatch,
+  which belongs to the playback recipe).
 - Disabling the feature removes the sidebar panel and makes every
   feature command answer ``not_loaded`` — ``_coordinator_for`` gates
   on the layout object, which only exists while the feature runs.
@@ -74,6 +82,10 @@ _WS_DELETE = "ramses_extras/ramses_rf_ui/zones/delete"
 _WS_ASSIGN = "ramses_extras/ramses_rf_ui/zones/assign"
 _WS_REMOVE = "ramses_extras/ramses_rf_ui/zones/remove"
 _WS_WEAK = "ramses_extras/ramses_rf_ui/health/weak_signal"
+_WS_DISCOVERY = "ramses_extras/ramses_rf_ui/discovery/devices"
+_WS_OWNER = "ramses_extras/ramses_rf_ui/devices/owner"
+_WS_MAIN_TCS = "ramses_extras/ramses_rf_ui/systems/main"
+_WS_USE_NAME = "ramses_extras/ramses_rf_ui/zones/use_name"
 
 _PANEL_PATH = "ramses-rf"  # PANEL_URL_PATH in the feature's const.py
 _STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
@@ -402,6 +414,49 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             f"types={len(tree.get('zone_device_types') or [])}",
         )
 
+        # --- 4b. discovery/devices shape + invariants (read-only) ------------
+        ctx.log_section("Recipe 167: discovery/devices invariants")
+        try:
+            discovery = await self._ws(ctx, {"type": _WS_DISCOVERY})
+        except RuntimeError as e:
+            discovery = {}
+            ctx.check("discovery/devices answers", False, str(e)[:120])
+        if discovery:
+            devices = discovery.get("devices") or []
+            ctx.check(
+                "discovery/devices advertises scan state and owner",
+                isinstance(discovery.get("scan_enabled"), bool)
+                and isinstance(discovery.get("owner"), str)
+                and bool(discovery.get("owner")),
+                f"scan_enabled={discovery.get('scan_enabled')}, "
+                f"owner={discovery.get('owner')}, devices={len(devices)}",
+            )
+            # Child-id invariant: review-note ids (01:234567_06) are not
+            # devices and must never reach the panel's device list.
+            child_ids = [
+                d.get("device_id") for d in devices if "_" in str(d.get("device_id"))
+            ]
+            ctx.check(
+                "no child ids in discovery/devices",
+                not child_ids,
+                f"child_ids={child_ids}",
+            )
+            ctx.check(
+                "every device carries in_schema/schema_owner",
+                all(
+                    isinstance(d.get("in_schema"), bool) and "schema_owner" in d
+                    for d in devices
+                ),
+                f"sample={devices[:1]}",
+            )
+            accepted = discovery.get("accepted") or {}
+            ctx.check(
+                "accept-gate payload shape (hgi/controller booleans)",
+                isinstance(accepted.get("hgi"), bool)
+                and isinstance(accepted.get("controller"), bool),
+                f"accepted={accepted}",
+            )
+
         # --- 5. zones/order → layout store + tree order ----------------------
         original_order = indexes  # zones are index-sorted by default
         new_order = list(reversed(original_order))
@@ -676,6 +731,70 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             f"orphans_heat={schema.get('orphans_heat')}",
         )
 
+        # --- 7b. devices/owner round trip + systems/main ----------------------
+        ctx.log_section("Recipe 167: devices/owner + systems/main")
+        probe_owner = "rf_ui_probe"
+        try:
+            result = await self._ws(
+                ctx,
+                {"type": _WS_OWNER, "device_id": TRV, "owner": probe_owner},
+            )
+            ctx.check(
+                "devices/owner sets a foreign owner in the schema",
+                result.get("schema", {}).get(TRV, {}).get("_owner") == probe_owner,
+                f"entry={result.get('schema', {}).get(TRV)}",
+            )
+        except RuntimeError as e:
+            ctx.check(
+                "devices/owner sets a foreign owner in the schema",
+                False,
+                str(e)[:120],
+            )
+        ctx.wait_for_ramses_cc_reload(timeout=30)
+        ctx.refresh_token()
+        ctx.check(
+            "owner write reaches the stored schema",
+            wait_for(
+                lambda: get_schema().get(TRV, {}).get("_owner") == probe_owner,
+                timeout=30,
+                msg="for the owner write to reach .storage",
+            ),
+            f"stored={get_schema().get(TRV)}",
+        )
+        # Restore: the sim baseline has no _owner keys, which the accept
+        # gate reads as the root owner — writing "me" back is equivalent.
+        try:
+            await self._ws(
+                ctx,
+                {"type": _WS_OWNER, "device_id": TRV, "owner": "me"},
+            )
+        except RuntimeError:
+            pass
+        ctx.wait_for_ramses_cc_reload(timeout=30)
+
+        # systems/main on the only controller: the canonical full-profile
+        # schema carries no main_tcs, so this adds the key — functionally
+        # identical for a single-controller system, and the config switch
+        # reseeds the canonical schema on the next run anyway.
+        try:
+            result = await self._ws(
+                ctx,
+                {"type": _WS_MAIN_TCS, "controller_id": CTL},
+            )
+            ctx.check(
+                "systems/main makes the sim controller the main one",
+                result.get("schema", {}).get("main_tcs") == CTL,
+                f"main_tcs={result.get('schema', {}).get('main_tcs')}",
+            )
+        except RuntimeError as e:
+            ctx.check(
+                "systems/main makes the sim controller the main one",
+                False,
+                str(e)[:120],
+            )
+        ctx.wait_for_ramses_cc_reload(timeout=30)
+        ctx.refresh_token()
+
         # --- 8. Negative checks ----------------------------------------------
         ctx.log_section("Recipe 167: invalid requests refused")
         err = await self._ws_error(
@@ -716,6 +835,36 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         )
         ctx.check(
             "weak_signal on an unknown device refused",
+            "not_found" in err,
+            err[:150],
+        )
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_OWNER, "device_id": "04:999999", "owner": "me"},
+        )
+        ctx.check(
+            "devices/owner on an unknown device refused",
+            "not_found" in err,
+            err[:150],
+        )
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_MAIN_TCS, "controller_id": "01:999999"},
+        )
+        ctx.check(
+            "systems/main on an unknown controller refused",
+            "not_found" in err,
+            err[:150],
+        )
+        # The sim zones have no name mismatch, so use_name must refuse:
+        # it only fires on a mismatch ramses_cc noted (the positive path
+        # needs an engineered mismatch — covered by the playback recipe).
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_USE_NAME, "controller_id": CTL, "zone_idx": "03"},
+        )
+        ctx.check(
+            "zones/use_name refused without a name mismatch",
             "not_found" in err,
             err[:150],
         )
