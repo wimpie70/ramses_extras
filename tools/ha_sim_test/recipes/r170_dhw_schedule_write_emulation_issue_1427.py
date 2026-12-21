@@ -8,7 +8,8 @@ evohome controller behaviour, and the ramses_rf verdict handling
    the final verdict frame carries byte 6 = 00 (accepted), and the
    library marks the write synchronised instead of falsely reporting
    success.
-2. The emulator serves the written schedule back on RQ 0404.
+2. The emulator serves the written schedule back on RQ 0404 when a
+   fresh read is requested.
 3. A hand-crafted write with the pre-fix record packing (byte 0 = 00
    in DHW switchpoint records) is REJECTED with verdict byte 6 = FF,
    matching real controller captures byte-for-byte.
@@ -58,6 +59,20 @@ _SCHEDULE = [
     }
     for dow in range(7)
 ]
+
+
+def _entity_has_switchpoints(token: str, entity_id: str) -> bool:
+    """Return whether an entity's schedule attribute has switchpoints."""
+    for entity in get_entities(token):
+        if entity.get("entity_id") != entity_id:
+            continue
+        schedule = entity.get("attributes", {}).get("schedule")
+        if not isinstance(schedule, list):
+            return False
+        return any(
+            bool(day.get("switchpoints")) for day in schedule if isinstance(day, dict)
+        )
+    return False
 
 
 def _record(flag: int, zi: int, dow: int, mins: int, val: int) -> bytes:
@@ -132,8 +147,8 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
             if e["entity_id"].startswith("water_heater.")
         ]
         ctx.check(
-            bool(wh_entities),
             "water_heater entity exists",
+            bool(wh_entities),
             "no water_heater entity found",
         )
         if not wh_entities:
@@ -156,8 +171,8 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
             write_ok = False
             print(f"  set_dhw_schedule raised: {str(err)[:120]}")
         ctx.check(
-            write_ok,
             "set_dhw_schedule service call succeeded (verdict accepted)",
+            write_ok,
             "set_dhw_schedule raised — write not accepted",
         )
 
@@ -166,52 +181,45 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
         verdicts = [m.group(1) for line in lines if (m := _RE_VERDICT.search(line))]
         accept = [v for v in verdicts if v[12:14] == "00"]
         ctx.check(
-            bool(accept),
             "accept verdict (byte6=00) on the wire",
+            bool(accept),
             f"no accept verdict found; verdicts seen: {verdicts}",
         )
 
-        # 3. Read the schedule back — served from the emulator's store
-        print("  Reading schedule back via get_dhw_schedule...")
+        # 3. Read the schedule back — served from the emulator's store.
+        # force_io is required here because a correct cache implementation
+        # does not re-fetch fragments after the write has synchronised them.
+        print("  Reading schedule back via get_dhw_schedule(force_io=true)...")
         ts_read = container_log_timestamp()
-        readback: dict = {}
+        read_ok = True
         try:
-            resp = call_service(
+            call_service(
                 ctx.token,
                 "ramses_cc",
                 "get_dhw_schedule",
-                {"entity_id": wh},
+                {"entity_id": wh, "force_io": True},
                 timeout=30,
             )
-            readback = resp or {}
         except Exception as err:  # noqa: BLE001
+            read_ok = False
             print(f"  get_dhw_schedule raised: {str(err)[:120]}")
-
-        # service responses come back wrapped per entity
-        schedule_data = None
-        if isinstance(readback, dict):
-            schedule_data = readback.get(wh) or readback.get("schedule")
-        got_switchpoints = False
-        if isinstance(schedule_data, dict):
-            for day in schedule_data.get("schedule", []):
-                if day.get("switchpoints"):
-                    got_switchpoints = True
-        elif isinstance(schedule_data, list):
-            got_switchpoints = any(
-                d.get("switchpoints") for d in schedule_data if isinstance(d, dict)
-            )
         ctx.check(
-            got_switchpoints,
-            "readback returns the written switchpoints",
-            f"readback empty or mismatch: {str(readback)[:120]}",
+            "get_dhw_schedule service call succeeded",
+            read_ok,
+            "get_dhw_schedule raised — readback failed",
+        )
+        ctx.check(
+            "readback exposes the written switchpoints",
+            _entity_has_switchpoints(ctx.token, wh),
+            f"entity {wh} has no schedule switchpoints",
         )
 
         ctx.wait(2.0, "for read wire frames", floor=1.0)
         lines = log_lines_since("packet_log.log*", ts_read)
         rp_frags = [m.group(1) for line in lines if (m := _RE_RP_FRAG.search(line))]
         ctx.check(
-            bool(rp_frags),
             "RP fragments served on the wire for the read",
+            bool(rp_frags),
             "no RP 0404 fragments seen during readback",
         )
 
@@ -225,8 +233,8 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
         verdicts = [m.group(1) for line in lines if (m := _RE_VERDICT.search(line))]
         rejected = [v for v in verdicts if v[12:14] == "FF"]
         ctx.check(
-            bool(rejected),
             "pre-fix write rejected with verdict FF (real controller behaviour)",
+            bool(rejected),
             f"no FF verdict; verdicts seen: {verdicts}",
         )
 
