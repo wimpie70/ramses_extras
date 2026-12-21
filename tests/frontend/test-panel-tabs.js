@@ -1,0 +1,114 @@
+/**
+ * Tests for the browser history of the RAMSES RF UI panel tabs: each
+ * tab gets its own entry, so Back returns to the tab before instead of
+ * leaving the panel.
+ *
+ * The suite setup mocks HTMLElement, so the panel is driven through its
+ * methods with the drawing stubbed; history and location are jsdom's.
+ */
+
+import { beforeEach, describe, expect, jest, test } from '@jest/globals';
+
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+
+globalThis.console = {
+  log: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+  debug: jest.fn(),
+};
+
+const STATE = 'ramsesRfUiTab';
+
+/** A panel that is connected, with its drawing stubbed out. */
+const open = () => {
+  const Panel = customElements.get('ramses-rf-ui-panel');
+  const panel = new Panel();
+  panel._render = jest.fn();
+  panel.connectedCallback();
+  return panel;
+};
+
+const popTo = (state, hash) => {
+  window.history.replaceState(state, '', `#${hash}`);
+  window.dispatchEvent(new window.PopStateEvent('popstate', { state }));
+};
+
+describe('panel tab history', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  test('marks the first entry and starts on Home', () => {
+    const panel = open();
+
+    expect(panel._tab).toBe('home');
+    expect(window.history.state[STATE]).toBe('home');
+    panel.disconnectedCallback();
+  });
+
+  test('starts on the tab named in the URL hash', () => {
+    window.history.replaceState(null, '', '/#health');
+
+    const panel = open();
+
+    expect(panel._tab).toBe('health');
+    expect(window.history.state[STATE]).toBe('health');
+    panel.disconnectedCallback();
+  });
+
+  test('opening a tab adds a history entry', () => {
+    const panel = open();
+    const before = window.history.length;
+
+    panel._setTab('devices');
+
+    expect(panel._tab).toBe('devices');
+    expect(window.history.length).toBe(before + 1);
+    expect(window.location.hash).toBe('#devices');
+    expect(window.history.state[STATE]).toBe('devices');
+    expect(panel._render).toHaveBeenCalled();
+    panel.disconnectedCallback();
+  });
+
+  test('opening the tab already open adds nothing', () => {
+    const panel = open();
+    const before = window.history.length;
+
+    panel._setTab('home');
+
+    expect(window.history.length).toBe(before);
+    panel.disconnectedCallback();
+  });
+
+  test('Back and Forward switch between the tabs', () => {
+    const panel = open();
+    panel._setTab('devices');
+
+    popTo({ [STATE]: 'home' }, 'home');
+    expect(panel._tab).toBe('home');
+    popTo({ [STATE]: 'devices' }, 'devices');
+    expect(panel._tab).toBe('devices');
+    panel.disconnectedCallback();
+  });
+
+  test('an entry that is not one of the tabs is left alone', () => {
+    const panel = open();
+    panel._setTab('health');
+
+    popTo({ other: 1 }, 'elsewhere');
+
+    expect(panel._tab).toBe('health');
+    panel.disconnectedCallback();
+  });
+
+  test('stops listening once removed', () => {
+    const panel = open();
+    panel._setTab('health');
+    panel.disconnectedCallback();
+
+    popTo({ [STATE]: 'home' }, 'home');
+
+    expect(panel._tab).toBe('health');
+  });
+});

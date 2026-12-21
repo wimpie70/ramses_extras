@@ -1,0 +1,977 @@
+# Part of the Ramses Extra integration
+# See https://github.com/wimpie70/ramses_extras for more information
+#
+"""WebSocket commands for the RAMSES RF UI feature.
+
+- ``ramses_extras/ramses_rf_ui/systems/tree``: the ramses_cc heating
+  systems as a controller/zone/device tree (see ``system_tree.py``).
+- ``ramses_extras/ramses_rf_ui/discovery/devices``: the devices known to
+  the ramses_cc passive device scan, with their status.
+- ``ramses_extras/ramses_rf_ui/health/weak_signal``: suppress or dismiss a
+  device's weak-signal warning (see ``health.py``).
+- ``ramses_extras/ramses_rf_ui/zones/assign``: put a device in a zone, or
+  move it to another, as a given device type (``zone_assign.py``).
+- ``ramses_extras/ramses_rf_ui/zones/delete``: delete a zone; its devices
+  go to ``orphans_heat``.
+- ``ramses_extras/ramses_rf_ui/zones/remove``: take a device out of its
+  zone.
+- ``ramses_extras/ramses_rf_ui/zones/add``: add an empty zone to a
+  controller, for a zone that was not detected.
+- ``ramses_extras/ramses_rf_ui/zones/order``: the display order of the
+  zones of a controller (see ``layout.py``); the schema is not changed.
+
+All read the coordinator of the loaded ramses_cc config entry.  Actions
+on devices (accept, discard, enable, ...) are not duplicated: the panel
+calls the ramses_cc services, so the same validation applies.
+
+:platform: Home Assistant
+:feature: RAMSES RF UI WebSocket Commands
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any, Final
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
+
+from .accept_gate import (
+    accepted_roles,
+    foreign_gateways,
+    owner_choices,
+)
+from .cc import (
+    CC_DOMAIN,
+    ORDER_SCHEMA,
+    STRIP_TRAITS,
+    CcApiError,
+    CcCoordinator,
+    CcDiscoveryManager,
+)
+from .const import SZ_DEVICE_COMMENTS
+from .health import (
+    CONF_SCHEMA,
+    WEAK_SIGNAL_ACTIONS,
+    UnknownDeviceError,
+    active_weak_signals,
+    async_resolve_weak_signal,
+)
+from .layout import get_layout, sort_zones
+from .system_tree import build_system_tree, scan_zone_hints
+from .zone_assign import (
+    ZONE_CLASSES,
+    ZONE_DEVICE_TYPES,
+    ZoneAssignError,
+    add_zone,
+    assign_to_zone,
+    delete_zone,
+    remove_from_zone,
+    rename_zone,
+    set_device_name,
+    set_device_owner,
+    set_main_tcs,
+    zone_index,
+)
+
+if TYPE_CHECKING:
+    from homeassistant.components.websocket_api import ActiveConnection
+
+_LOGGER = logging.getLogger(__name__)
+
+WS_SYSTEMS_TREE: Final = "ramses_extras/ramses_rf_ui/systems/tree"
+WS_DISCOVERY_DEVICES: Final = "ramses_extras/ramses_rf_ui/discovery/devices"
+WS_WEAK_SIGNAL: Final = "ramses_extras/ramses_rf_ui/health/weak_signal"
+WS_ZONE_ASSIGN: Final = "ramses_extras/ramses_rf_ui/zones/assign"
+WS_ZONE_REMOVE: Final = "ramses_extras/ramses_rf_ui/zones/remove"
+WS_ZONE_DELETE: Final = "ramses_extras/ramses_rf_ui/zones/delete"
+WS_ZONE_USE_NAME: Final = "ramses_extras/ramses_rf_ui/zones/use_name"
+WS_ZONE_RENAME: Final = "ramses_extras/ramses_rf_ui/zones/rename"
+WS_DEVICE_NAME: Final = "ramses_extras/ramses_rf_ui/devices/name"
+WS_SET_MAIN_TCS: Final = "ramses_extras/ramses_rf_ui/systems/main"
+WS_DEVICE_OWNER: Final = "ramses_extras/ramses_rf_ui/devices/owner"
+WS_ZONE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/order"
+WS_ZONE_ADD: Final = "ramses_extras/ramses_rf_ui/zones/add"
+
+ERR_NOT_LOADED: Final = "not_loaded"
+ERR_NOT_FOUND: Final = "not_found"
+ERR_INVALID_SCHEMA: Final = "invalid_schema"
+ERR_CC_TOO_OLD: Final = "ramses_cc_too_old"
+
+
+def _send_edit_error(
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    err: ZoneAssignError,
+    missing: str = "unknown_controller",
+) -> None:
+    """Send the error of a schema edit that was refused.
+
+    The ``missing`` code (an unknown controller or device) goes out as
+    ``not_found``; any other code is passed on as it is.
+    """
+    code = ERR_NOT_FOUND if err.code == missing else err.code
+    connection.send_error(msg["id"], code, str(err))
+
+
+def _coordinator_for(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> CcCoordinator | None:
+    """Return the ramses_cc coordinator, else send ``not_loaded``.
+
+    Also not loaded when the feature is off (it has no saved layout
+    then), so a disabled feature does not answer, or write the schema.
+    """
+    if get_layout(hass) is None:
+        connection.send_error(
+            msg["id"],
+            ERR_NOT_LOADED,
+            "The RAMSES RF UI feature is not enabled",
+        )
+        return None
+    for entry in hass.config_entries.async_loaded_entries(CC_DOMAIN):
+        coordinator: CcCoordinator | None = getattr(
+            entry,
+            "runtime_data",
+            None,
+        )
+        if coordinator is not None:
+            return coordinator
+    connection.send_error(
+        msg["id"],
+        ERR_NOT_LOADED,
+        "RAMSES RF is not loaded",
+    )
+    return None
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): WS_DISCOVERY_DEVICES})
+@callback
+def ws_discovery_devices(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return all devices known to the ramses_cc passive device scan.
+
+    Each device is the same dict the ramses_cc
+    ``get_discovered_devices`` service fires in its event: the scan
+    engine's data merged with the ramses_cc metadata (status, enabled,
+    health flags).  The zone ids ramses_cc keeps review notes under are
+    left out: they are not devices (see ``zone_name_mismatches``).
+
+    ``scan_enabled`` is False when the passive device scan is off in
+    the ramses_cc advanced features; ``devices`` is then empty.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+
+    manager = _scan_manager(coordinator)
+    if manager is None:
+        connection.send_result(
+            msg["id"],
+            {"scan_enabled": False, "devices": []},
+        )
+        return
+
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    devices = sorted(
+        _with_owner(_scan_devices(coordinator), schema),
+        key=lambda device: str(device["device_id"]),
+    )
+    connection.send_result(
+        msg["id"],
+        {
+            "scan_enabled": True,
+            "devices": devices,
+            "accepted": accepted_roles(schema, devices),
+            "owner": owner_choices(schema)[0],
+            "owners": owner_choices(schema),
+            "root_owner": _root_owner(schema),
+            "foreign_gateways": foreign_gateways(schema),
+        },
+    )
+
+
+# Not admin-only: dashboards (the home card) are for every user, and
+# this returns only the structure of the systems, no settings.
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_SYSTEMS_TREE,
+        vol.Optional("include_runtime", default=False): bool,
+    }
+)
+@callback
+def ws_systems_tree(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the heating systems as a controller/zone/device tree.
+
+    See ``system_tree.build_system_tree`` for the shape.  Live values
+    are not included: the panel reads them from the entity states.
+    The zones are in the display order saved from the panel, and the
+    device types a zone can hold are added for the type picker.  With
+    ``include_runtime`` the zones and devices ramses_rf has learned, but
+    the schema lacks, are added with ``learned`` set.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    tree = build_system_tree(
+        schema if isinstance(schema, dict) else {},
+        coordinator.devices,
+        coordinator.entities,
+        active_weak_signals(coordinator),
+        active_hgi=_str_or_none(_safe(lambda: coordinator.active_hgi_id)),
+        pool_status=_list_or_empty(_safe(coordinator.get_pool_child_status)),
+        zone_hints=scan_zone_hints(_scan_devices(coordinator)),
+        include_runtime=bool(msg.get("include_runtime")),
+        runtime_zones=coordinator.zones,
+    )
+    mismatches = zone_name_mismatches(coordinator)
+    for system in tree["systems"]:
+        for zone in system["zones"]:
+            zone["name_mismatch"] = mismatches.get(zone["id"])
+    if (layout := get_layout(hass)) is not None:
+        # Drop any stale M mark the schema and the controller now agree
+        # on, then persist (the handler is synchronous).
+        cleared = layout.autoclear_manual_devices(schema)
+        if cleared:
+            hass.async_create_task(layout.async_persist())
+        for system in tree["systems"]:
+            system["zones"] = sort_zones(
+                system["zones"], layout.zone_order.get(system["id"], [])
+            )
+        layout.mark_tree(tree)
+    tree["zone_classes"] = [
+        {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
+    ]
+    tree["zone_device_types"] = [
+        {"type": dev_type, "role": role, "name": name}
+        for dev_type, (role, name) in ZONE_DEVICE_TYPES.items()
+    ]
+    connection.send_result(msg["id"], tree)
+
+
+def _safe(read: Callable[[], Any]) -> Any:
+    """Return ``read()``, or None if ramses_cc does not have it."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - optional information only
+        return None
+
+
+def _str_or_none(value: Any) -> str | None:
+    """Return a value if it is a non-empty string, else None."""
+    return value if isinstance(value, str) and value else None
+
+
+def _list_or_empty(value: Any) -> list[Any]:
+    """Return a value if it is a list, else an empty list."""
+    return value if isinstance(value, list) else []
+
+
+def _scan_manager(coordinator: CcCoordinator) -> CcDiscoveryManager | None:
+    """Return the passive device scan; None when it is off or absent."""
+    # getattr: older ramses_cc versions have no discovery_manager.
+    manager: CcDiscoveryManager | None = getattr(
+        coordinator,
+        "discovery_manager",
+        None,
+    )
+    return manager
+
+
+def _all_scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
+    """Return every scan entry, devices and zone-id carriers alike."""
+    manager = _scan_manager(coordinator)
+    if manager is None:
+        return []
+    entries = [entry.to_dict() for entry in manager.get_devices()]
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _is_child_id(device_id: Any) -> bool:
+    """Return whether an id is a zone or circuit id, not a device.
+
+    ramses_cc keeps review notes (zone name mismatches) under ids such
+    as ``01:072034_06``.  They are not devices and never send packets;
+    a real device id has no underscore (as ramses_cc's own rule).
+    """
+    return "_" in str(device_id)
+
+
+def _scan_devices(coordinator: CcCoordinator) -> list[dict[str, Any]]:
+    """Return the passive device scan entries of real devices."""
+    return [
+        entry
+        for entry in _all_scan_entries(coordinator)
+        if not _is_child_id(entry.get("device_id"))
+    ]
+
+
+def zone_name_mismatches(
+    coordinator: CcCoordinator,
+) -> dict[str, dict[str, str]]:
+    """Return the zones whose schema name is not the controller's.
+
+    ramses_cc notes ``schema=<name>, controller=<name>`` on the entry of
+    the zone id (``<controller>_<index>``).
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: CcCoordinator
+    :returns: ``{"schema": ..., "controller": ...}`` by zone id.
+    :rtype: dict[str, dict[str, str]]
+    """
+    found: dict[str, dict[str, str]] = {}
+    for entry in _all_scan_entries(coordinator):
+        zone_id, note = entry.get("device_id"), entry.get("name_mismatch")
+        if not (_is_child_id(zone_id) and isinstance(note, str) and note):
+            continue
+        schema_part, _, controller = note.partition(", controller=")
+        found[str(zone_id)] = {
+            "schema": schema_part.removeprefix("schema="),
+            "controller": controller,
+        }
+    return found
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_WEAK_SIGNAL,
+        vol.Required("device_id"): str,
+        vol.Required("action"): vol.In(WEAK_SIGNAL_ACTIONS),
+    }
+)
+@websocket_api.async_response
+async def ws_weak_signal(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Suppress or dismiss the weak-signal warning of a device.
+
+    The same choices as ramses_cc Settings -> Review device health.
+    The result says whether future warnings are suppressed
+    (``suppressed``), or the warning was only dismissed.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+
+    try:
+        suppressed = await async_resolve_weak_signal(
+            coordinator, msg["device_id"], msg["action"]
+        )
+    except UnknownDeviceError:
+        connection.send_error(
+            msg["id"], ERR_NOT_FOUND, f"Unknown device {msg['device_id']}"
+        )
+        return
+    except CcApiError as err:
+        connection.send_error(msg["id"], ERR_CC_TOO_OLD, str(err))
+        return
+    connection.send_result(msg["id"], {"suppressed": suppressed})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_ASSIGN,
+        vol.Required("device_id"): str,
+        vol.Required("device_type"): vol.In(list(ZONE_DEVICE_TYPES)),
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_zone_assign(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Put a device in a zone of a controller, as a given device type.
+
+    Writes the ramses_cc system schema (the device's ``_class`` and the
+    zone's sensor or actuators); ramses_cc then reloads to apply it.
+    A device already in a zone is moved.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+
+    entry = coordinator.entry
+    schema = entry.options.get(CONF_SCHEMA) or {}
+    if not isinstance(schema.get(msg["controller_id"]), dict):
+        connection.send_error(
+            msg["id"],
+            ERR_NOT_FOUND,
+            f"Unknown controller {msg['controller_id']}",
+        )
+        return
+    try:
+        new_schema = assign_to_zone(
+            schema,
+            msg["device_id"],
+            msg["device_type"],
+            msg["controller_id"],
+            msg["zone_idx"],
+        )
+    except ZoneAssignError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    _LOGGER.info(
+        "RAMSES RF UI: %s (%s) put in zone %s of %s",
+        msg["device_id"],
+        msg["device_type"],
+        msg["zone_idx"],
+        msg["controller_id"],
+    )
+    await _save_schema(
+        hass, connection, msg, entry, new_schema, devices=[msg["device_id"]]
+    )
+
+
+async def _save_schema(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    entry: ConfigEntry,
+    new_schema: dict[str, Any],
+    *,
+    devices: Iterable[str] = (),
+) -> None:
+    """Validate and save a ramses_cc schema; ramses_cc then reloads.
+
+    The devices changed are marked as changed by hand (``M`` in the
+    panel).
+    """
+    if (problem := _schema_problem(new_schema)) is not None:
+        connection.send_error(msg["id"], ERR_INVALID_SCHEMA, problem)
+        return
+    new_schema = _ordered(new_schema)
+    old_schema = entry.options.get(CONF_SCHEMA) or {}
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_SCHEMA: new_schema}
+    )
+    if (layout := get_layout(hass)) is not None:
+        await layout.async_mark_manual(
+            devices, old_schema=old_schema, new_schema=new_schema
+        )
+    connection.send_result(msg["id"], {"schema": new_schema})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_ADD,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+        vol.Optional("zone_class"): vol.In(list(ZONE_CLASSES)),
+        vol.Optional("zone_name"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_zone_add(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add an empty zone to a controller, as the schema editor would.
+
+    For a zone ramses_rf did not detect.  Writes the ramses_cc system
+    schema; ramses_cc then reloads to apply it.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    try:
+        new_schema = add_zone(
+            entry.options.get(CONF_SCHEMA) or {},
+            msg["controller_id"],
+            msg["zone_idx"],
+            msg.get("zone_class"),
+            msg.get("zone_name"),
+        )
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    _LOGGER.info(
+        "RAMSES RF UI: zone %s added to %s",
+        msg["zone_idx"],
+        msg["controller_id"],
+    )
+    await _save_schema(hass, connection, msg, entry, new_schema)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_DELETE,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_zone_delete(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete a zone; its devices go to ``orphans_heat``.
+
+    Writes the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    old_schema = entry.options.get(CONF_SCHEMA) or {}
+    try:
+        ctl, idx = msg["controller_id"], msg["zone_idx"]
+        new_schema = delete_zone(old_schema, ctl, idx)
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    # The devices of the zone, now orphans, are marked as moved by hand.
+    gone = old_schema[ctl][SZ_ZONES][zone_index(idx)]
+    moved = [gone.get(SZ_SENSOR), *(gone.get(SZ_ACTUATORS) or [])]
+    moved = [d for d in moved if isinstance(d, str)]
+    _LOGGER.info(
+        "RAMSES RF UI: zone %s deleted from %s",
+        msg["zone_idx"],
+        msg["controller_id"],
+    )
+    await _save_schema(
+        hass,
+        connection,
+        msg,
+        entry,
+        new_schema,
+        devices=moved,
+    )
+
+
+def _root_owner(schema: Any) -> str | None:
+    """Return the schema's own ``_owner``, or None if it has none."""
+    root = schema.get("_owner") if isinstance(schema, dict) else None
+    return root if isinstance(root, str) and root else None
+
+
+_Entry = dict[str, Any]
+
+
+def _with_owner(devices: list[_Entry], schema: Any) -> list[_Entry]:
+    """Add ``in_schema`` and ``schema_owner`` to each scan entry.
+
+    The scan data does not carry the ``_owner`` of the schema entry.
+    """
+    schema = schema if isinstance(schema, dict) else {}
+    out = []
+    for device in devices:
+        entry = schema.get(device.get("device_id"))
+        owner = entry.get("_owner") if isinstance(entry, dict) else None
+        out.append(
+            {
+                **device,
+                "in_schema": isinstance(entry, dict),
+                "schema_owner": owner if isinstance(owner, str) else None,
+            }
+        )
+    return out
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_DEVICE_OWNER,
+        vol.Required("device_id"): str,
+        vol.Required("owner"): str,
+        vol.Optional("set_root", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_device_owner(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set the ``_owner`` of a device in the schema.
+
+    Used right after a device is accepted, and to change an owner
+    later.  Another owner's name than the schema's tags a device as
+    foreign (a neighbour's), as ramses_cc's review does; a gateway's new
+    owner is also given to the devices of its previous owner.  Writes
+    the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    dev = msg["device_id"]
+    old_schema = entry.options.get(CONF_SCHEMA) or {}
+    try:
+        new_schema = set_device_owner(
+            old_schema,
+            dev,
+            msg["owner"],
+            bool(msg.get("set_root")),
+        )
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err, "unknown_device")
+        return
+    if new_schema == old_schema:
+        # Already so: no write, so no reload.
+        connection.send_result(msg["id"], {"schema": new_schema})
+        return
+    _LOGGER.info("RAMSES RF UI: owner of %s is %r", dev, msg["owner"])
+    # The devices that followed a changed gateway owner are marked too.
+    changed = [
+        k
+        for k, v in new_schema.items()
+        if isinstance(v, dict) and v != old_schema.get(k)
+    ]
+    await _save_schema(
+        hass, connection, msg, entry, new_schema, devices=changed or [dev]
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_SET_MAIN_TCS,
+        vol.Required("controller_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_set_main_tcs(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Make a controller the main one (``main_tcs`` in the schema).
+
+    ramses_cc puts the devices it accepts under the main controller.
+    Writes the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    ctl = msg["controller_id"]
+    try:
+        new_schema = set_main_tcs(entry.options.get(CONF_SCHEMA) or {}, ctl)
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    _LOGGER.info("RAMSES RF UI: main controller is now %s", ctl)
+    await _save_schema(hass, connection, msg, entry, new_schema)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_USE_NAME,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_zone_use_name(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Put the controller's name of a zone in the schema ``_name``.
+
+    For a zone whose schema name differs from the name the controller
+    reports.  The name is the one ramses_cc noted, not one from the
+    caller.  Writes the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    ctl, idx = msg["controller_id"], zone_index(msg["zone_idx"])
+    mismatch = zone_name_mismatches(coordinator).get(f"{ctl}_{idx}")
+    if mismatch is None:
+        connection.send_error(
+            msg["id"], ERR_NOT_FOUND, f"Zone {msg['zone_idx']} has no mismatch"
+        )
+        return
+    try:
+        new_schema = rename_zone(
+            entry.options.get(CONF_SCHEMA) or {},
+            ctl,
+            idx,
+            mismatch["controller"],
+        )
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    _LOGGER.info(
+        "RAMSES RF UI: zone %s of %s named %r as the controller has it",
+        idx,
+        ctl,
+        mismatch["controller"],
+    )
+    await _save_schema(hass, connection, msg, entry, new_schema)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_DEVICE_NAME,
+        vol.Required("device_id"): vol.Match(r"^\d\d:\d{6}$"),
+        vol.Required("name"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_device_name(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set the ``_name`` of a device; a blank name removes it.
+
+    Writes the ``_name`` of the device in the ramses_cc system schema,
+    which ramses_cc uses as its display name; ramses_cc then reloads.
+    Better to rename the entity in Home Assistant.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    try:
+        new_schema = set_device_name(
+            entry.options.get(CONF_SCHEMA) or {},
+            msg["device_id"],
+            msg["name"],
+        )
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err, "unknown_device")
+        return
+    old_schema = entry.options.get(CONF_SCHEMA) or {}
+    if new_schema == old_schema:
+        # Same name already: no write, so no reload.
+        connection.send_result(msg["id"], {"schema": old_schema})
+        return
+    _LOGGER.info("RAMSES RF UI: device %s renamed", msg["device_id"])
+    await _save_schema(
+        hass, connection, msg, entry, new_schema, devices=[msg["device_id"]]
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_RENAME,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+        vol.Required("name"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_zone_rename(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set the ``_name`` of a zone, empty or not.
+
+    Writes the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    ctl, idx = msg["controller_id"], zone_index(msg["zone_idx"])
+    try:
+        new_schema = rename_zone(
+            entry.options.get(CONF_SCHEMA) or {}, ctl, idx, msg["name"]
+        )
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    old_schema = entry.options.get(CONF_SCHEMA) or {}
+    if new_schema == old_schema:
+        connection.send_result(msg["id"], {"schema": old_schema})
+        return
+    _LOGGER.info("RAMSES RF UI: zone %s of %s renamed", idx, ctl)
+    await _save_schema(hass, connection, msg, entry, new_schema)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): WS_ZONE_REMOVE, vol.Required("device_id"): str}
+)
+@websocket_api.async_response
+async def ws_zone_remove(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Take a device out of its zone; it goes to ``orphans_heat``.
+
+    Writes the ramses_cc system schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    try:
+        new_schema = remove_from_zone(
+            entry.options.get(CONF_SCHEMA) or {}, msg["device_id"]
+        )
+    except ZoneAssignError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    _LOGGER.info("RAMSES RF UI: %s taken out of its zone", msg["device_id"])
+    await _save_schema(
+        hass, connection, msg, entry, new_schema, devices=[msg["device_id"]]
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ZONE_ORDER,
+        vol.Required("controller_id"): str,
+        vol.Required("order"): [str],
+    }
+)
+@websocket_api.async_response
+async def ws_zone_order(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save the display order of the zones of a controller.
+
+    Only how the panel and the card show them: the zone numbers of the
+    controller and the ramses_cc schema are not changed.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (layout := get_layout(hass)) is None:
+        connection.send_error(
+            msg["id"],
+            ERR_NOT_LOADED,
+            "The RAMSES RF UI is off",
+        )
+        return
+    await layout.async_set_zone_order(msg["controller_id"], msg["order"])
+    connection.send_result(msg["id"], {"order": msg["order"]})
+
+
+def _schema_problem(schema: dict[str, Any]) -> str | None:
+    """Return why ramses_rf would refuse a schema, else None."""
+    # As the ramses_cc schema editor validates: without its own keys
+    # (traits, device comments).  Skipped without its helper.
+    if STRIP_TRAITS is None:
+        return None
+    raw = {k: v for k, v in schema.items() if k != SZ_DEVICE_COMMENTS}
+    try:
+        SCH_GLOBAL_SCHEMAS(STRIP_TRAITS(raw))
+    # ramses_rf validates with probatio, whose errors are not
+    # voluptuous's.
+    except Exception as err:  # noqa: BLE001
+        return f"The new schema is not valid: {getattr(err, 'msg', err)}"
+    return None
+
+
+def _ordered(schema: dict[str, Any]) -> dict[str, Any]:
+    """Return a schema in the ramses_cc key order, when available."""
+    if ORDER_SCHEMA is None:
+        return schema
+    return dict(ORDER_SCHEMA(schema))
