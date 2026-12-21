@@ -31,7 +31,6 @@ calls the ramses_cc services, so the same validation applies.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Final
 
@@ -104,9 +103,6 @@ ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
 ERR_INVALID_SCHEMA: Final = "invalid_schema"
 ERR_CC_TOO_OLD: Final = "ramses_cc_too_old"
-
-
-_DEVICE_ID_RE: Final = re.compile(r"^\d\d:\d{6}$")
 
 
 def _send_edit_error(
@@ -679,17 +675,9 @@ async def ws_device_owner(
         connection.send_result(msg["id"], {"schema": new_schema})
         return
     _LOGGER.info("RAMSES RF UI: owner of %s is %r", dev, msg["owner"])
-    # The devices that followed a changed gateway owner are marked too.
-    changed = [
-        k
-        for k, v in new_schema.items()
-        if _DEVICE_ID_RE.match(str(k))
-        and isinstance(v, dict)
-        and v != old_schema.get(k)
-    ]
-    await _save_schema(
-        hass, connection, msg, entry, new_schema, devices=changed or [dev]
-    )
+    # Only the device edited is marked: devices that followed a gateway's
+    # new owner were not changed by hand, and no other schema key is.
+    await _save_schema(hass, connection, msg, entry, new_schema, devices=[dev])
 
 
 @websocket_api.require_admin
