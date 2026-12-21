@@ -758,51 +758,83 @@ class ConfigProfileStore:
 # Module-level storage for original timeout values
 _original_timeout_values: dict[str, float] | None = None
 
+# Original ``_HEARTBEAT_TIMEOUT`` class attributes, keyed by
+# "<module>.<qualname>" — the constants are copied onto device classes at
+# class-definition time, so patching module constants alone has no effect.
+_original_class_timeouts: dict[str, tuple[Any, float]] | None = None
 
-# Heartbeat timeout constant names in ramses_rf.const (as of current ramses_rf)
-_HEARTBEAT_CONST_NAMES: Final = (
-    "HEARTBEAT_TIMEOUT_DEFAULT",
-    "HEARTBEAT_TIMEOUT_OTB",
-    "HEARTBEAT_TIMEOUT_HGI",
-)
+# Package that holds the device modules carrying ``_HEARTBEAT_TIMEOUT``
+# class attributes (ramses_rf.devices since the module restructure).
+_HEARTBEAT_DEVICE_PACKAGE: Final = "ramses_rf.devices"
 
-_HEARTBEAT_CONSUMER_MODULES: Final = (
-    "ramses_rf.device.base",
-    "ramses_rf.device.fan",
-    "ramses_rf.device.hvac",
-    "ramses_rf.device.thermostat",
-)
+
+def _heartbeat_device_classes() -> list[Any]:
+    """Collect device classes carrying a ``_HEARTBEAT_TIMEOUT`` class attribute.
+
+    Uses already-imported ``ramses_rf.devices.*`` modules, importing any
+    missing submodules of the package best-effort.  Missing modules are
+    skipped silently — the layout varies across ramses_rf versions.
+    """
+    import importlib
+    import sys
+
+    # Importing the package pulls in all submodules eagerly (see
+    # ramses_rf/devices/__init__.py), so scanning sys.modules suffices and
+    # avoids pkgutil.iter_modules' blocking listdir in the event loop.
+    try:
+        importlib.import_module(_HEARTBEAT_DEVICE_PACKAGE)
+    except ImportError:
+        pass
+
+    classes: list[Any] = []
+    for name, mod in list(sys.modules.items()):
+        if not name.startswith(_HEARTBEAT_DEVICE_PACKAGE + "."):
+            continue
+        for obj in vars(mod).values():
+            if isinstance(obj, type) and "_HEARTBEAT_TIMEOUT" in vars(obj):
+                classes.append(obj)
+    return classes
 
 
 def apply_timeout_scale(scale: float) -> bool:
-    """Apply timeout scaling to ramses_rf constants.
+    """Apply timeout scaling to ramses_rf heartbeat timeouts.
 
-    Patches ramses_rf.const module constants and all consumer device modules
-    that import them by value, to scale timeouts.
+    Patches the ``HEARTBEAT_TIMEOUT_*`` constants in ``ramses_rf.const`` and,
+    more importantly, the ``_HEARTBEAT_TIMEOUT`` class attributes on device
+    classes — the constants are copied onto the classes at class-definition
+    time, so scaling the module constants alone would be a no-op.
 
     :param scale: Scale factor (0.01 = 100x faster, 1.0 = normal)
     :return: True if applied successfully
     """
-    global _original_timeout_values
+    global _original_class_timeouts, _original_timeout_values
 
     try:
-        import importlib
-        import importlib.util
-        import sys
-
         import ramses_rf.const as const_module
+    except ImportError:
+        LOGGER.warning("SystemConfig: could not import ramses_rf.const for patching")
+        return False
 
+    try:
         # Store originals once
         if _original_timeout_values is None:
             _original_timeout_values = {
                 name: getattr(const_module, name)
-                for name in _HEARTBEAT_CONST_NAMES
-                if hasattr(const_module, name)
+                for name in dir(const_module)
+                if name.startswith("HEARTBEAT_TIMEOUT_")
+            }
+        if _original_class_timeouts is None:
+            _original_class_timeouts = {
+                f"{cls.__module__}.{cls.__qualname__}": (
+                    cls,
+                    cls._HEARTBEAT_TIMEOUT,
+                )
+                for cls in _heartbeat_device_classes()
             }
 
-        if not _original_timeout_values:
+        if not _original_timeout_values and not _original_class_timeouts:
             LOGGER.warning(
-                "SystemConfig: no known heartbeat constants found in ramses_rf.const"
+                "SystemConfig: no heartbeat timeouts found to scale in ramses_rf"
             )
             return False
 
@@ -810,32 +842,19 @@ def apply_timeout_scale(scale: float) -> bool:
         for name, orig in _original_timeout_values.items():
             setattr(const_module, name, orig * scale)
 
-        # Patch ramses_rf consumer modules (imported values by reference at load time)
-        for mod_name in _HEARTBEAT_CONSUMER_MODULES:
-            mod = sys.modules.get(mod_name) or (
-                importlib.import_module(mod_name)
-                if importlib.util.find_spec(mod_name)
-                else None
-            )
-            if mod is None:
-                continue
-            for name, orig in _original_timeout_values.items():
-                if hasattr(mod, name):
-                    setattr(mod, name, orig * scale)
+        # Patch device class attributes (the effective timeouts)
+        for cls, orig in _original_class_timeouts.values():
+            cls._HEARTBEAT_TIMEOUT = orig * scale
 
         LOGGER.info(
-            "SystemConfig: applied timeout scale %.3f (%s)",
+            "SystemConfig: applied timeout scale %.3f "
+            "to %d constants and %d device classes",
             scale,
-            ", ".join(
-                f"{n}={getattr(const_module, n)}"
-                for n in list(_original_timeout_values)[:2]
-            ),
+            len(_original_timeout_values),
+            len(_original_class_timeouts),
         )
         return True
 
-    except ImportError:
-        LOGGER.warning("SystemConfig: could not import ramses_rf.const for patching")
-        return False
     except Exception:
         LOGGER.exception("SystemConfig: failed to apply timeout scale")
         return False
@@ -846,25 +865,18 @@ def restore_default_timeouts() -> bool:
 
     :return: True if restored successfully
     """
-    if not _original_timeout_values:
+    if not _original_timeout_values and not _original_class_timeouts:
         LOGGER.debug("SystemConfig: no original values to restore")
         return False
 
     try:
-        import sys
-
         import ramses_rf.const as const_module
 
-        for name, orig in _original_timeout_values.items():
+        for name, orig in (_original_timeout_values or {}).items():
             setattr(const_module, name, orig)
 
-        for mod_name in _HEARTBEAT_CONSUMER_MODULES:
-            mod = sys.modules.get(mod_name)
-            if mod is None:
-                continue
-            for name, orig in _original_timeout_values.items():
-                if hasattr(mod, name):
-                    setattr(mod, name, orig)
+        for cls, orig in (_original_class_timeouts or {}).values():
+            cls._HEARTBEAT_TIMEOUT = orig
 
         LOGGER.info("SystemConfig: restored default timeouts")
         return True

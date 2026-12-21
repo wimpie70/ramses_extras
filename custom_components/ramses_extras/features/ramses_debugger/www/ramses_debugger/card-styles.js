@@ -40,8 +40,6 @@ function getBaseCardStyles() {
 }
 
 export function logExplorerCardStyle({ wrapCss }) {
-  const gridCols = '1fr';
-
   return `
     ${getBaseCardStyles()}
     :host { height: 700px; }
@@ -62,8 +60,6 @@ export function logExplorerCardStyle({ wrapCss }) {
     .r-xtrs-log-xp-muted { font-size: var(--ha-font-size-xs); opacity: 0.8; }
     .r-xtrs-log-xp-error { color: var(--error-color); margin-top: 8px; white-space: pre-wrap; }
 
-    .r-xtrs-log-xp-grid { display: grid; grid-template-columns: ${gridCols}; gap: 12px; margin-top: 12px; }
-    .r-xtrs-log-xp-grid > div { min-width: 0; }
 
     .r-xtrs-log-xp-scrollable-section {
       flex: 1;
@@ -212,9 +208,6 @@ export function trafficAnalyserCardStyle({ compact }) {
     }
 
     .r-xtrs-traf-nlysr-meta { display: flex; gap: 12px; font-size: var(--ha-font-size-xs); opacity: 0.8; flex-wrap: ${metaWrap}; }
-    .r-xtrs-traf-nlysr-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .r-xtrs-traf-nlysr-controls input { width: 110px; }
-    .r-xtrs-traf-nlysr-controls input.small { width: 80px; }
 
     .r-xtrs-traf-nlysr-table-wrap {
       flex: 1;
@@ -227,20 +220,13 @@ export function trafficAnalyserCardStyle({ compact }) {
     table { width: 100%; border-collapse: collapse; margin-top: 12px; }
     th, td { padding: 6px 8px; border-bottom: 1px solid var(--divider-color); }
     th { text-align: left; font-weight: 600; }
-    th.r-xtrs-msg-viewer-sortable { cursor: pointer; user-select: none; }
-    th.r-xtrs-msg-viewer-sortable:hover { text-decoration: underline; }
     tr.r-xtrs-traf-nlysr-flow-row:hover { background: rgba(0,0,0,0.06); }
 
     td.r-xtrs-traf-nlysr-device-cell { background: var(--dev-bg, transparent); }
     .r-xtrs-traf-nlysr-dev { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-    .r-xtrs-traf-nlysr-dev .r-xtrs-traf-nlysr-id { font-family: var(--code-font-family, monospace); font-size: var(--ha-font-size-xs); }
-    .r-xtrs-traf-nlysr-alias { font-size: var(--ha-font-size-xs); opacity: 0.9; }
-    .r-xtrs-traf-nlysr-slug { font-size: 11px; opacity: 0.75; }
     .r-xtrs-traf-nlysr-select-cell { text-align: center; width: 40px; }
     .r-xtrs-traf-nlysr-select-cell input[type="checkbox"] { cursor: pointer; }
-    .r-xtrs-traf-nlysr-codes { font-family: var(--code-font-family, monospace); font-size: var(--ha-font-size-xs); white-space: normal; word-break: break-word; }
-    .r-xtrs-traf-nlysr-actions { white-space: nowrap; }
-    .r-xtrs-traf-nlysr-actions button { cursor: pointer; margin-right: 6px; }
+    td.r-xtrs-traf-nlysr-codes-cell { font-family: var(--code-font-family, monospace); font-size: var(--ha-font-size-xs); white-space: normal; word-break: break-word; }
 
     .r-xtrs-traf-nlysr-error { color: var(--error-color); margin-top: 8px; white-space: pre-wrap; }
 
@@ -261,14 +247,14 @@ export function trafficAnalyserCardStyle({ compact }) {
       position: relative;
       z-index: 1;
     }
-    #logContainer {
+    #r-xtrs-traf-nlysr-logContainer {
       width: 100%;
       flex: 1;
       min-height: 0;
       position: relative;
       z-index: 1;
     }
-    #messagesContainer {
+    #r-xtrs-traf-nlysr-messagesContainer {
       width: 100%;
       flex: 1;
       min-height: 0;
@@ -281,40 +267,6 @@ export function trafficAnalyserCardStyle({ compact }) {
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
     }
-    .r-xtrs-traf-nlysr-messages-list {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      position: relative;
-      z-index: 1;
-    }
-    .r-xtrs-traf-nlysr-messages-header {
-      padding: 8px 0;
-      border-bottom: 1px solid var(--divider-color);
-      margin-bottom: 8px;
-    }
-    .r-xtrs-traf-nlysr-messages-table-wrapper {
-      overflow: auto;
-      overflow-y: auto;
-      overflow-x: auto;
-      flex: 1;
-      max-height: 100%;
-      position: relative;
-      z-index: 1;
-      -webkit-overflow-scrolling: touch;
-      overscroll-behavior: contain;
-    }
-    .r-xtrs-traf-nlysr-messages-table { width: 100%; border-collapse: collapse; font-family: monospace; font-size: var(--ha-font-size-xs); }
-    .r-xtrs-traf-nlysr-messages-table th, .r-xtrs-traf-nlysr-messages-table td { padding: 4px 6px; border: 1px solid var(--divider-color); vertical-align: top; white-space: nowrap; }
-    .r-xtrs-traf-nlysr-messages-table th { background: var(--secondary-background-color); position: sticky; top: 0; z-index: 1; }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-time { width: 140px; font-size: 11px; }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-verb { width: 40px; text-align: center; }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-code { width: 50px; text-align: center; }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-src { width: 110px; background: var(--dev-bg); color: var(--dev-fg); }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-dst { width: 110px; background: var(--dev-bg); color: var(--dev-fg); }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-bcast { width: 60px; text-align: center; }
-    .r-xtrs-traf-nlysr-messages-table .r-xtrs-traf-nlysr-col-payload { width: auto; min-width: 300px; white-space: pre; overflow-x: auto; user-select: text; -webkit-user-select: text; }
-    .r-xtrs-traf-nlysr-messages-table td { user-select: text; -webkit-user-select: text; }
     dialog pre { user-select: text; -webkit-user-select: text; }
   `;
 }
