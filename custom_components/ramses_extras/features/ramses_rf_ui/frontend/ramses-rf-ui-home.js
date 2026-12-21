@@ -197,6 +197,23 @@ const EDIT_PATH =
   "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
 const DELETE_PATH =
   "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+// mdi:cog, for the zone's devices.
+const DEVICE_PATH =
+  "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 " +
+  "15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 " +
+  "19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 " +
+  "21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05" +
+  "L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 " +
+  "14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 " +
+  "7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27" +
+  "L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 " +
+  "4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63" +
+  "C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 " +
+  "4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58" +
+  "C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58" +
+  "L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95" +
+  "C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 " +
+  "21.73,14.78 21.54,14.63L19.43,12.97Z";
 const toolIcon = (path) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 
@@ -330,9 +347,10 @@ const deviceRow = (hass, dev, editMode = null) => {
   if (r.temperature !== null) bits.push(fmtTemp(r.temperature));
   if (r.heatDemand !== null) bits.push(`${r.heatDemand.toFixed(0)}%`);
   const hint = dev.suggested_zone;
+  // A device in a zone is edited from the zone's "Edit device" button.
   const assign =
     edit === "zoned"
-      ? `<button class="icon-btn" data-assign="${esc(dev.id)}" title="Move to another zone or take out">✎</button>`
+      ? ""
       : assignable
         ? `${
             hint
@@ -354,8 +372,13 @@ const deviceRow = (hass, dev, editMode = null) => {
       <span class="dtype ${dev.weak_signal ? "weak" : ""}" ${
         dev.weak_signal ? `title="Weak signal: ${esc(dev.weak_signal)}"` : ""
       }>${esc(dev.type || "?")}</span>
-      ${haName ? `<span class="dname" title="${esc(haName)}">${esc(haName)}</span>` : ""}${nameMark(dev.schema_name, haOnly)}
-      <span class="mono ${haName ? "dev-id" : ""}">${esc(dev.id)}</span>
+      <span class="dev-names">${
+        haName
+          ? `<span class="dev-name-line"><span class="dname" title="${esc(haName)} (${esc(
+              dev.id,
+            )})"><bdi>${esc(haName)}</bdi></span>${nameMark(dev.schema_name, haOnly)}</span>`
+          : nameMark(dev.schema_name, haOnly)
+      }<span class="mono ${haName ? "dev-id" : ""}">${esc(dev.id)}</span></span>
       ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
       ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
       <span class="spacer"></span>
@@ -441,21 +464,29 @@ const zoneBox = (hass, zone, opts = {}) => {
           title="Later" ${opts.last ? "disabled" : ""}>▶</button>
       </div>`
     : "";
-  // Only in edit mode, on one row: rename (also an empty zone, its
-  // name is the schema `_name`) and delete (its devices become orphans).
+  // Only in edit mode, on one row: edit a device of the zone (pick it in
+  // the dialog), rename (also an empty zone, its name is the schema
+  // `_name`) and delete (its devices become orphans).
   const key = `${esc(opts.controller)}|${esc(zone.index)}`;
-  const tools =
-    opts.edit && !zone.learned
-      ? `<div class="zone-tools">
-        <button class="tool-btn edit" data-rename-zone="${key}"
+  const editDevice = zone.devices.length
+    ? `<button class="tool-btn edit" data-edit-devices="${key}"
+          title="Edit a device of this zone" aria-label="Edit device">${toolIcon(
+            DEVICE_PATH,
+          )}<span class="tool-label">Edit device</span></button>`
+    : "";
+  const zoneTools = zone.learned
+    ? ""
+    : `<button class="tool-btn edit" data-rename-zone="${key}"
           title="Rename this zone" aria-label="Rename">${toolIcon(
             EDIT_PATH,
           )}<span class="tool-label">Rename</span></button>
         <button class="tool-btn delete" data-delete-zone="${key}"
           title="Delete this zone" aria-label="Delete">${toolIcon(
             DELETE_PATH,
-          )}<span class="tool-label">Delete</span></button>
-      </div>`
+          )}<span class="tool-label">Delete</span></button>`;
+  const tools =
+    opts.edit && (editDevice || zoneTools)
+      ? `<div class="zone-tools">${editDevice}${zoneTools}</div>`
       : "";
   return `<div class="zone ${zone.learned ? "learned-zone" : ""} ${heating ? "heating" : ""} ${
     unavailable ? "unavailable" : ""
@@ -812,6 +843,14 @@ export const findZoneDevice = (tree, id) => {
   return dev ? { dev, from: null } : null;
 };
 
+/** The ids of the devices of a zone, by its "<controller>|<index>". */
+export const zoneDeviceIds = (tree, key) => {
+  const [ctl, index] = String(key ?? "").split("|");
+  const sys = (tree?.systems ?? []).find((s) => s.id === ctl);
+  const zone = sys?.zones.find((z) => z.index === index);
+  return (zone?.devices ?? []).map((d) => d.id);
+};
+
 /** The type to offer first for a device: its own, else by its id. */
 export const defaultZoneType = (tree, dev) => {
   const types = (tree?.zone_device_types ?? []).map((t) => t.type);
@@ -878,11 +917,40 @@ export const assignDialog = (hass, tree, a) => {
       )
       .join("")}</optgroup>`;
   const role = types.find((t) => t.type === a.type)?.role;
+  // Opened from a zone's "Edit device": pick the device; every field
+  // below follows the device picked.
+  const pick = (a.pick ?? [])
+    .map((id) => findZoneDevice(tree, id)?.dev)
+    .filter(Boolean);
+  const picker = pick.length
+    ? `<label>Device
+          <select id="assign-device" ${a.busy ? "disabled" : ""}>${pick
+            .map((d) => {
+              const name = d.schema_name || deviceHaName(hass, d);
+              return `<option value="${esc(d.id)}" ${
+                d.id === dev.id ? "selected" : ""
+              }>${esc(d.type || "?")} · ${name ? `${esc(name)} · ` : ""}${esc(
+                d.id,
+              )}${d.role === "sensor" ? " · sensor" : ""}</option>`;
+            })
+            .join("")}</select>
+        </label>`
+    : "";
+  const title = pick.length
+    ? "Edit device"
+    : a.from
+      ? "Move or take out"
+      : "Add to zone";
   return `<div class="overlay" data-assign-cancel>
-      <div class="dialog" role="dialog" aria-label="${a.from ? "Move or take out" : "Add to zone"}">
-        <h2>${a.from ? "Move" : "Add"} <span class="mono">${esc(dev.id)}</span>${
-          a.from ? "" : " to a zone"
+      <div class="dialog" role="dialog" aria-label="${title}">
+        <h2>${
+          pick.length
+            ? "Edit device"
+            : `${a.from ? "Move" : "Add"} <span class="mono">${esc(dev.id)}</span>${
+                a.from ? "" : " to a zone"
+              }`
         }</h2>
+        ${picker}
         <label>Name
           <span class="name-row">
             <input id="assign-name" type="text" maxlength="40" value="${esc(a.name ?? "")}"
@@ -1250,14 +1318,16 @@ export const HOME_STYLE = `
 
   .zone {
     display: flex; flex-direction: column; gap: 8px; padding: 12px;
-    min-width: 0;
+    min-width: 0; container: zone / inline-size;
     border-radius: 10px; border: 1px solid var(--divider-color);
     background: var(--primary-background-color);
     border-top: 4px solid var(--disabled-text-color, #bdbdbd);
   }
   .zone.heating { border-top-color: var(--state-climate-heat-color, #ff8100); }
   .zone.dhw { border-top-color: var(--info-color, #039be5); }
-  .zone-tools { display: flex; justify-content: flex-end; gap: 6px; }
+  .zone-tools {
+    display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
+  }
   .tool-btn {
     display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
     font: inherit; font-size: 12px; line-height: 1; padding: 4px 10px;
@@ -1298,13 +1368,14 @@ export const HOME_STYLE = `
     list-style: none; margin: 4px 0 0; padding: 0;
     border-top: 1px solid var(--divider-color);
   }
-  /* A row that does not fit wraps: the readings, battery and buttons go
-     to a second line, right-aligned, instead of out of the zone box. */
   .devs li {
     display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px;
     padding: 5px 0;
     font-size: 13px; border-bottom: 1px dashed var(--divider-color);
   }
+  /* A device row stays on one line: the name is cut short with "…" so
+     the id, reading and battery always fit in the box. */
+  .devs li:has(> .dev-tail) { flex-wrap: nowrap; }
   .devs li:last-child { border-bottom: none; }
   .devs li.click:hover { background: var(--secondary-background-color); }
   .devs .role { font-size: 11px; color: var(--secondary-text-color); }
@@ -1312,21 +1383,30 @@ export const HOME_STYLE = `
     color: var(--primary-text-color); white-space: nowrap; flex: none;
     margin-left: auto;
   }
-  /* Reading, battery and buttons stay together when the row wraps. */
   .devs .dev-tail {
-    display: flex; align-items: center; justify-content: flex-end;
-    flex-wrap: wrap; gap: 2px 6px; margin-left: auto; max-width: 100%;
+    display: flex; align-items: center; gap: 6px; flex: none;
+    margin-left: auto;
   }
-  .devs li > .mono {
+  .devs li > .mono, .devs .dev-names > .mono {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .devs .dtype, .devs .role { flex: none; }
   .devs .dname {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .devs li > .mono.dev-id {
+  .devs li > .mono.dev-id, .devs .dev-names > .mono.dev-id {
     flex: none; color: var(--secondary-text-color); font-size: 12px;
   }
+  /* Name and id of a device: both shown, the name cut short first. */
+  .devs .dev-names {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+    flex: 0 1 auto;
+  }
+  .devs .dev-name-line {
+    display: flex; align-items: center; gap: 4px; min-width: 0;
+  }
+  /* A name too long keeps its end: the "…" goes in front. */
+  .devs .dev-names .dname { direction: rtl; text-align: left; }
   .battery {
     flex: none; display: inline-flex; align-items: center; gap: 1px;
     font-size: 12px;
@@ -1418,9 +1498,29 @@ export const HOME_STYLE = `
     .zone-head .muted { font-size: 11px; }
     .zone-temps { flex-wrap: wrap; gap: 2px 8px; }
     .zone-temps .big { font-size: 24px; }
+    .devs li { font-size: 12px; }
+  }
+  /* Edit device, Rename and Delete as icons only when the box is too
+     narrow for their names (title and aria-label keep them). */
+  @container zone (max-width: 340px) {
     .tool-btn { padding: 5px 8px; }
     .tool-btn .tool-label { display: none; }
-    .devs li { font-size: 12px; }
+  }
+  /* A narrow zone box (phone, either way up): the name goes above the
+     id, so both show in full width; no "sensor" label, and in the
+     narrowest boxes no type badge either. */
+  @container zone (max-width: 300px) {
+    .devs li { gap: 4px; }
+    .devs .dev-names { flex-direction: column; align-items: stretch; gap: 0; }
+    .devs .dev-names .dev-id { font-size: 11px; }
+    .devs .role { display: none; }
+    .devs .dtype { padding: 1px 3px; font-size: 10px; }
+    .devs .dev-tail { gap: 4px; }
+    .devs .icon-btn { padding: 2px 4px; }
+  }
+  @container zone (max-width: 200px) {
+    .devs li:has(> .dev-tail) > .dtype:not(.weak) { display: none; }
+    .devs .vals { font-size: 11px; }
   }
   /* Small tablet, or a half-width dashboard column: two zones per row. */
   @container home (min-width: 561px) and (max-width: 900px) {
