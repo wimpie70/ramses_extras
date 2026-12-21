@@ -557,6 +557,19 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             ctx.check("TRV restored to zone 03", False, str(e)[:120])
         ctx.wait_for_ramses_cc_reload(timeout=30)
 
+        # Back in the zone discovery inferred, the `manual` mark clears
+        # itself: the scan engine's zone evidence (or, on an older
+        # ramses_cc, the origin captured at the first move) agrees with
+        # the schema again.
+        tree = await self._tree(ctx)
+        zone03_devs = _zone(tree, CTL, "03").get("devices", [])
+        trv_node = next((d for d in zone03_devs if d.get("id") == TRV), {})
+        ctx.check(
+            "manual mark auto-clears once back in its origin zone",
+            trv_node.get("manual") is not True,
+            f"node={trv_node}",
+        )
+
         # zones/remove orphans the device; assigning puts it back.
         try:
             result = await self._ws(

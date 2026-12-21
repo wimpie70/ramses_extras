@@ -136,6 +136,91 @@ def _scan_entry(device_id: str) -> MagicMock:
     return entry
 
 
+def test_systems_tree_autoclears_on_scan_evidence() -> None:
+    # Arrange: the device sits in zone 00.  Its comment names zone 02
+    # (rewritten by an earlier move) and no origin was captured — without
+    # scan evidence the mark would stay — but the scan engine's metadata
+    # carries the pure RF evidence "00".
+    coordinator = MagicMock(zones=[], devices=[], entities={})
+    coordinator.entry.options = {
+        "schema": {
+            "01:145038": {
+                "zones": {
+                    "00": {
+                        "sensor": "04:000009",
+                        "actuators": ["04:000009"],
+                    }
+                }
+            },
+            "device_comments": {
+                "04:000009": "Likely TRV. bound to 01:145038. zone 02."
+            },
+        }
+    }
+    entry = MagicMock()
+    entry.to_dict.return_value = {
+        "device_id": "04:000009",
+        "status": "accepted",
+        "scan_zone_index": "00",
+    }
+    coordinator.discovery_manager.get_devices.return_value = [entry]
+    coordinator.discovery_manager.metadata = {}
+    hass = _hass(coordinator)
+    hass.async_create_task = lambda coro: coro.close()  # schedule + no warning
+    layout = hass.data[LAYOUT_DATA_KEY]
+    layout.manual_devices = {"04:000009"}
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 9})
+
+    # Assert: the scan evidence decides over the rewritten comment
+    assert not conn.errors
+    assert layout.manual_devices == set()
+
+
+def test_systems_tree_scan_evidence_never_erases_a_real_deviation() -> None:
+    # Arrange: the device sits in zone 03, but the scan evidence says
+    # discovery inferred zone 00 — a genuine manual deviation
+    coordinator = MagicMock(zones=[], devices=[], entities={})
+    coordinator.entry.options = {
+        "schema": {
+            "01:145038": {
+                "zones": {
+                    "03": {
+                        "sensor": "04:000009",
+                        "actuators": ["04:000009"],
+                    }
+                }
+            },
+            "device_comments": {
+                "04:000009": "Likely TRV. bound to 01:145038. zone 03."
+            },
+        }
+    }
+    entry = MagicMock()
+    entry.to_dict.return_value = {
+        "device_id": "04:000009",
+        "status": "accepted",
+        "scan_zone_index": "00",
+    }
+    coordinator.discovery_manager.get_devices.return_value = [entry]
+    coordinator.discovery_manager.metadata = {}
+    hass = _hass(coordinator)
+    hass.async_create_task = lambda coro: coro.close()  # schedule + no warning
+    layout = hass.data[LAYOUT_DATA_KEY]
+    layout.manual_devices = {"04:000009"}
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 9})
+
+    # Assert: the comment would agree (03), but the scan evidence rules —
+    # the device deviates from discovery, so the mark stays
+    assert not conn.errors
+    assert layout.manual_devices == {"04:000009"}
+
+
 def test_discovery_devices_sorted() -> None:
     # Arrange
     coordinator = _coordinator()
