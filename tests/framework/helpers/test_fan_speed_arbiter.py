@@ -758,3 +758,105 @@ def test_was_recently_applied_expires_after_window(arbiter):
     arbiter._last_applied["32:123456"] = ("fan_high", time.monotonic() - 300)
 
     assert arbiter.was_recently_applied("32:123456", "fan_high") is False
+
+
+def _unavailable_transport_monitor():
+    """Mock transport monitor reporting an unavailable device."""
+    monitor = MagicMock()
+    monitor.is_monitoring = True
+    monitor.is_device_available = MagicMock(return_value=False)
+    return monitor
+
+
+@pytest.mark.asyncio
+async def test_async_apply_blocks_escalation_when_transport_unavailable(arbiter):
+    """Escalating commands are gated while the device is unavailable."""
+    monitor = _unavailable_transport_monitor()
+    with patch(
+        "custom_components.ramses_extras.framework.helpers.transport_monitor.get_transport_monitor",
+        return_value=monitor,
+    ):
+        success = await arbiter.async_set_demand(
+            "32_123456",
+            feature_id="humidity_control",
+            source_id="humidity_control",
+            requested_speed="fan_high",
+            priority=30,
+        )
+
+    assert success is False
+    arbiter.ramses_commands.send_command.assert_not_called()
+    # Nothing was sent, so nothing may be recorded as applied — otherwise
+    # every retry within the dedup window would be suppressed as well.
+    assert "32:123456" not in arbiter._last_applied
+
+
+@pytest.mark.asyncio
+async def test_async_apply_never_gates_fan_auto_when_unavailable(arbiter):
+    """fan_auto is the safe direction and must always go through."""
+    monitor = _unavailable_transport_monitor()
+    with patch(
+        "custom_components.ramses_extras.framework.helpers.transport_monitor.get_transport_monitor",
+        return_value=monitor,
+    ):
+        await arbiter.async_set_demand(
+            "32_123456",
+            feature_id="humidity_control",
+            source_id="humidity_overrun:bathroom",
+            requested_speed="fan_low",
+            priority=10,
+        )
+        await arbiter.async_clear_demand(
+            "32_123456",
+            feature_id="humidity_control",
+            source_id="humidity_overrun:bathroom",
+        )
+
+    # The final clear resolves to fan_auto, which is never gated
+    arbiter.ramses_commands.send_command.assert_called_with("32:123456", "fan_auto")
+
+
+@pytest.mark.asyncio
+async def test_async_apply_allows_deescalation_when_unavailable(arbiter):
+    """A step-down from the last sent speed must go through even when gated."""
+    arbiter.ramses_commands.send_command = AsyncMock(
+        return_value=MagicMock(success=True)
+    )
+
+    # Simulate a previously applied fan_medium while transport was fine.
+    arbiter._last_applied["32:123456"] = ("fan_medium", time.monotonic() - 120)
+
+    monitor = _unavailable_transport_monitor()
+    with patch(
+        "custom_components.ramses_extras.framework.helpers.transport_monitor.get_transport_monitor",
+        return_value=monitor,
+    ):
+        success = await arbiter.async_set_demand(
+            "32_123456",
+            feature_id="humidity_control",
+            source_id="humidity_overrun:bathroom",
+            requested_speed="fan_low",
+            priority=10,
+        )
+
+    assert success is True
+    arbiter.ramses_commands.send_command.assert_called_with("32:123456", "fan_low")
+
+
+@pytest.mark.asyncio
+async def test_async_apply_failed_send_not_recorded_as_applied(arbiter):
+    """A command that never went out must not suppress retries via dedup."""
+    monitor = _unavailable_transport_monitor()
+    arbiter.ramses_commands.send_command = AsyncMock(
+        return_value=MagicMock(success=False)
+    )
+
+    with patch(
+        "custom_components.ramses_extras.framework.helpers.transport_monitor.get_transport_monitor",
+        return_value=monitor,
+    ):
+        # fan_auto bypasses the gate but the send itself fails
+        success = await arbiter.async_apply("32_123456")
+
+    assert success is False
+    assert "32:123456" not in arbiter._last_applied
