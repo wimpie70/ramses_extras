@@ -20,6 +20,8 @@ from typing import Any, Final
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from .const import SZ_DEVICE_COMMENTS
+
 STORE_KEY: Final = "ramses_extras_ramses_rf_ui"
 STORE_VERSION: Final = 1
 DATA_KEY: Final = "ramses_extras_ramses_rf_ui_layout"
@@ -29,7 +31,6 @@ SZ_DEVICE_ORIGIN: Final = "device_origin"
 
 # Schema keys used to find where a device sits, and the auto-generated
 # comment that holds the zone ramses_cc's discovery inferred.
-SZ_DEVICE_COMMENTS: Final = "device_comments"
 SZ_ZONES: Final = "zones"
 SZ_SENSOR: Final = "sensor"
 SZ_ACTUATORS: Final = "actuators"

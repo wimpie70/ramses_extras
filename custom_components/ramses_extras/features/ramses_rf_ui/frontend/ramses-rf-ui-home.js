@@ -17,6 +17,21 @@ export const esc = (value) =>
       ],
   );
 
+/**
+ * HA may set properties on the element before this module has defined
+ * it (the module awaits an import). Those land as plain own properties
+ * that hide the setters: take them over so the setters run.
+ */
+export const adoptEarlyProps = (el, names) => {
+  for (const name of names) {
+    if (Object.prototype.hasOwnProperty.call(el, name)) {
+      const value = el[name];
+      delete el[name];
+      el[name] = value;
+    }
+  }
+};
+
 // ---- Home: controller -> zones -> devices, with live values ---------
 
 /** The state objects of a node's entities, by entity id. */
@@ -896,7 +911,7 @@ export const assignDialog = (hass, tree, a) => {
             : ""
         } This changes the system schema, as Settings → System schema does,
           and RAMSES RF reloads to apply it.${" Only the schema changes: nothing is sent to the controller or the device."}</p>
-        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
+        ${dialogError(a)}
         <div class="dialog-actions">
           ${
             a.from
@@ -920,6 +935,37 @@ export const freeZoneIndexes = (sys) => {
     n.toString(16).toUpperCase().padStart(2, "0"),
   ).filter((idx) => !used.has(idx));
 };
+
+/** The error line of a dialog, when there is one. */
+const dialogError = (a) =>
+  a.error ? `<div class="error">${esc(a.error)}</div>` : "";
+
+/**
+ * The Cancel and save buttons of a dialog.
+ *
+ * @param {string} key The `data-` prefix: "addzone" or "renamezone".
+ * @param {object} a The dialog state; `busy` disables the buttons.
+ * @param {string} label The text of the save button.
+ */
+const dialogActions = (key, a, label) => {
+  const dis = a.busy ? "disabled" : "";
+  return `<div class="dialog-actions">
+          <span class="spacer"></span>
+          <button data-${key}-cancel ${dis}>Cancel</button>
+          <button class="primary" data-${key}-save ${dis}>${
+            a.busy ? "Saving…" : label
+          }</button>
+        </div>`;
+};
+
+/** The name box of the rename dialogs, with the warning under it. */
+const renameBox = (title, a) => `<label>${title}
+          <input id="renamezone-name" type="text" maxlength="40" value="${esc(a.name)}"
+            placeholder="${esc(a.haName ?? "")}" ${a.busy ? "disabled" : ""}>
+        </label>
+        <p class="warn-note">This overwrites the Home Assistant entity name,
+          through <span class="mono">_name</span> in the schema. It is better
+          to rename it in Home Assistant, and regenerate the entity ids there.</p>`;
 
 /**
  * The dialog to add an empty zone to a controller, for a zone that was
@@ -964,14 +1010,8 @@ export const addZoneDialog = (hass, tree, a) => {
           The zone starts empty; put its sensor and valves in it
           afterwards. This changes the system schema, as Settings →
           System schema does, and RAMSES RF reloads to apply it.${" Only the schema changes: nothing is sent to the controller or the device. The controller does not get this zone."}</p>
-        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
-        <div class="dialog-actions">
-          <span class="spacer"></span>
-          <button data-addzone-cancel ${dis}>Cancel</button>
-          <button class="primary" data-addzone-save ${dis}>${
-            a.busy ? "Saving…" : "Add zone"
-          }</button>
-        </div>
+        ${dialogError(a)}
+        ${dialogActions("addzone", a, "Add zone")}
       </div>
     </div>`;
 };
@@ -982,30 +1022,17 @@ export const addZoneDialog = (hass, tree, a) => {
  * @param {object} a {device, name, busy, error}
  */
 const renameDeviceDialog = (a) => {
-  const dis = a.busy ? "disabled" : "";
   return `<div class="overlay" data-renamezone-cancel>
       <div class="dialog" role="dialog" aria-label="Rename device">
         <h2>Name of <span class="mono">${esc(a.device)}</span></h2>
-        <label>Name
-          <input id="renamezone-name" type="text" maxlength="40" value="${esc(a.name)}"
-            placeholder="${esc(a.haName ?? "")}" ${dis}>
-        </label>
-        <p class="warn-note">This overwrites the Home Assistant entity name,
-          through <span class="mono">_name</span> in the schema. It is better
-          to rename it in Home Assistant, and regenerate the entity ids there.</p>
+        ${renameBox("Name", a)}
         <p class="muted">RAMSES RF uses <span class="mono">_name</span> as the
           name, and this panel shows it instead of the Home Assistant name. The
           greyed name is the Home Assistant one, used when the schema has none;
           clear the box to remove the schema name and go back to it. RAMSES RF
           reloads to apply it.</p>
-        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
-        <div class="dialog-actions">
-          <span class="spacer"></span>
-          <button data-renamezone-cancel ${dis}>Cancel</button>
-          <button class="primary" data-renamezone-save ${dis}>${
-            a.busy ? "Saving…" : "Save name"
-          }</button>
-        </div>
+        ${dialogError(a)}
+        ${dialogActions("renamezone", a, "Save name")}
       </div>
     </div>`;
 };
@@ -1020,30 +1047,17 @@ export const renameZoneDialog = (tree, a) => {
   if (a?.device) return renameDeviceDialog(a);
   const sys = tree.systems.find((s) => s.id === a?.controller);
   if (!sys) return "";
-  const dis = a.busy ? "disabled" : "";
   return `<div class="overlay" data-renamezone-cancel>
       <div class="dialog" role="dialog" aria-label="Rename zone">
         <h2>Zone ${esc(a.index)} of <span class="mono">${esc(sys.id)}</span></h2>
-        <label>Zone name
-          <input id="renamezone-name" type="text" maxlength="40" value="${esc(a.name)}"
-            placeholder="${esc(a.haName ?? "")}" ${dis}>
-        </label>
-        <p class="warn-note">This overwrites the Home Assistant entity name,
-          through <span class="mono">_name</span> in the schema. It is better
-          to rename it in Home Assistant, and regenerate the entity ids there.</p>
+        ${renameBox("Zone name", a)}
         <p class="muted">The greyed name is the Home Assistant one, used when
           the schema has none. Clear the box to remove the schema name and go
           back to it. Also for a zone without devices. RAMSES RF reloads to
           apply it. Only the schema changes: nothing is sent to the
           controller.</p>
-        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}
-        <div class="dialog-actions">
-          <span class="spacer"></span>
-          <button data-renamezone-cancel ${dis}>Cancel</button>
-          <button class="primary" data-renamezone-save ${dis}>${
-            a.busy ? "Saving…" : "Save name"
-          }</button>
-        </div>
+        ${dialogError(a)}
+        ${dialogActions("renamezone", a, "Save name")}
       </div>
     </div>`;
 };

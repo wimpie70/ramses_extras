@@ -7,7 +7,7 @@ a controller, then the heating devices of that controller.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Final
 
 SZ_OWNER: Final = "_owner"
@@ -72,6 +72,23 @@ def accepted_roles(
     }
 
 
+def _active_gateways(
+    schema: Mapping[str, Any],
+) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Yield each gateway (HGI) entry of the schema that is in use.
+
+    A gateway that is disabled or skipped is left out.
+    """
+    for dev_id, entry in schema.items():
+        if not (isinstance(dev_id, str) and dev_id.startswith(HGI_PREFIX)):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get(SZ_DISABLED) is True or entry.get(SZ_SKIPPED) is True:
+            continue
+        yield dev_id, entry
+
+
 def owner_choices(schema: Mapping[str, Any]) -> list[str]:
     """Return the owner names a device can be accepted with.
 
@@ -85,13 +102,7 @@ def owner_choices(schema: Mapping[str, Any]) -> list[str]:
     :rtype: list[str]
     """
     names: list[str] = []
-    for dev_id, entry in schema.items():
-        if not (isinstance(dev_id, str) and dev_id.startswith(HGI_PREFIX)):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        if entry.get(SZ_DISABLED) is True or entry.get(SZ_SKIPPED) is True:
-            continue
+    for _, entry in _active_gateways(schema):
         owner = entry.get(SZ_OWNER)
         if isinstance(owner, str) and owner and owner not in names:
             names.append(owner)
@@ -117,13 +128,7 @@ def foreign_gateways(schema: Mapping[str, Any]) -> list[dict[str, str]]:
     if not (isinstance(root, str) and root):
         return []
     found: list[dict[str, str]] = []
-    for dev_id, entry in schema.items():
-        if not (isinstance(dev_id, str) and dev_id.startswith(HGI_PREFIX)):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        if entry.get(SZ_DISABLED) is True or entry.get(SZ_SKIPPED) is True:
-            continue
+    for dev_id, entry in _active_gateways(schema):
         owner = entry.get(SZ_OWNER)
         if isinstance(owner, str) and owner and owner != root:
             found.append({"id": dev_id, "owner": owner})

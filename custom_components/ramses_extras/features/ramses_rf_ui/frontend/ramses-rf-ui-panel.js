@@ -18,6 +18,8 @@
 const {
   renderHome,
   HOME_STYLE,
+  adoptEarlyProps,
+  esc,
   openItem,
   bindHomeControls,
   homeBusy,
@@ -74,15 +76,6 @@ const ACTIONS = {
     confirm: "Remove %s from the schema and its entities?",
   },
 };
-
-const esc = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ],
-  );
 
 const ago = (iso) => {
   if (!iso) return "–";
@@ -622,21 +615,6 @@ class SettingsView {
     this.el.replaceChildren(this._renderNav(), this._renderMain());
   }
 }
-
-/**
- * HA may set properties on the element before this module has defined
- * it (the module awaits an import). Those land as plain own properties
- * that hide the setters: take them over so the setters run.
- */
-const adoptEarlyProps = (el, names) => {
-  for (const name of names) {
-    if (Object.prototype.hasOwnProperty.call(el, name)) {
-      const value = el[name];
-      delete el[name];
-      el[name] = value;
-    }
-  }
-};
 
 const TREE_KEY = `${DOMAIN}.tree`;
 

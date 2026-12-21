@@ -20,15 +20,13 @@ from typing import Any, Final
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
 from .accept_gate import owner_choices
+from .const import SZ_CLASS_TRAIT, SZ_DEVICE_COMMENTS, SZ_MAIN_TCS
 
-SZ_CLASS_TRAIT: Final = "_class"
 SZ_OWNER_TRAIT: Final = "_owner"
-SZ_DEVICE_COMMENTS: Final = "device_comments"
 _COMMENT_ZONE: Final = re.compile(r"\bzone [0-9A-Fa-f]{2}\b")
 _DEVICE_ID: Final = re.compile(r"^\d\d:\d{6}$")
 SZ_ZONE_CLASS: Final = "class"
 SZ_ZONE_NAME: Final = "_name"
-SZ_MAIN_TCS: Final = "main_tcs"
 ZONE_CLASS_RADIATOR: Final = "radiator_valve"
 SZ_ORPHANS: Final = "orphans"
 SZ_ORPHANS_HEAT: Final = "orphans_heat"
@@ -140,6 +138,30 @@ def _remove_device(schema: dict[str, Any], device_id: str) -> None:
                 zone[SZ_ACTUATORS] = _without(zone[SZ_ACTUATORS], device_id)
 
 
+def _zones_to_edit(new: dict[str, Any], controller_id: str) -> dict[str, Any]:
+    """Return the zones of a controller in a schema copy, to edit.
+
+    The ``zones`` mapping is created when the controller has none.
+
+    :param new: The schema copy being edited.
+    :type new: dict[str, Any]
+    :param controller_id: The controller.
+    :type controller_id: str
+    :returns: The controller's ``zones`` mapping.
+    :rtype: dict[str, Any]
+    :raises ZoneAssignError: ``unknown_controller`` when it is not there.
+    """
+    system = new.get(controller_id)
+    if not isinstance(system, dict):
+        raise ZoneAssignError(
+            "unknown_controller", f"Unknown controller {controller_id}."
+        )
+    zones = system.get(SZ_ZONES)
+    if not isinstance(zones, dict):
+        zones = system[SZ_ZONES] = {}
+    return zones
+
+
 def assign_to_zone(
     schema: Mapping[str, Any],
     device_id: str,
@@ -185,14 +207,7 @@ def assign_to_zone(
         )
 
     new = copy.deepcopy(dict(schema))
-    system = new.get(controller_id)
-    if not isinstance(system, dict):
-        raise ZoneAssignError(
-            "unknown_controller", f"Unknown controller {controller_id}."
-        )
-    zones = system.get(SZ_ZONES)
-    if not isinstance(zones, dict):
-        zones = system[SZ_ZONES] = {}
+    zones = _zones_to_edit(new, controller_id)
     zone = zones.get(idx)
     if not isinstance(zone, dict):
         zone = zones[idx] = {}
@@ -272,14 +287,7 @@ def add_zone(
         msg = f"{zone_class} is not a zone class."
         raise ZoneAssignError("invalid_class", msg)
     new = copy.deepcopy(dict(schema))
-    system = new.get(controller_id)
-    if not isinstance(system, dict):
-        raise ZoneAssignError(
-            "unknown_controller", f"Unknown controller {controller_id}."
-        )
-    zones = system.get(SZ_ZONES)
-    if not isinstance(zones, dict):
-        zones = system[SZ_ZONES] = {}
+    zones = _zones_to_edit(new, controller_id)
     if idx in zones:
         raise ZoneAssignError(
             "zone_exists", f"Zone {idx} already exists on {controller_id}."

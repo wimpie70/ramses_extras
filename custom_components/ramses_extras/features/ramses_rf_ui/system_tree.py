@@ -26,6 +26,7 @@ from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
+from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
 from .zone_assign import zone_index
 
 SZ_SYSTEM: Final = "system"
@@ -33,8 +34,6 @@ SZ_APPLIANCE_CONTROL: Final = "appliance_control"
 SZ_DHW_SYSTEM: Final = "stored_hotwater"
 SZ_DHW_VALVE: Final = "hotwater_valve"
 SZ_HTG_VALVE: Final = "heating_valve"
-SZ_CLASS_TRAIT: Final = "_class"
-SZ_MAIN_TCS: Final = "main_tcs"
 # Device type of a controller: one is a system, even with no zones yet.
 CONTROLLER_TYPE: Final = "CTL"
 GATEWAY_TYPE: Final = "HGI"

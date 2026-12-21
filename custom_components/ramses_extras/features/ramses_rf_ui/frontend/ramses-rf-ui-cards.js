@@ -14,28 +14,21 @@ const CARD = "ramses-rf-ui-home-card";
 const STRATEGY = "ramses-rf-ui";
 const TREE_REFRESH_MS = 60000;
 
-const { renderHome, HOME_STYLE, esc, openItem, bindHomeControls, homeBusy } =
+const {
+  renderHome,
+  HOME_STYLE,
+  adoptEarlyProps,
+  esc,
+  openItem,
+  bindHomeControls,
+  homeBusy,
+} =
   await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
     import.meta.url,
   ).href
 );
-
-/**
- * HA may set properties on the element before this module has defined
- * it (the module awaits an import). Those land as plain own properties
- * that hide the setters: take them over so the setters run.
- */
-const adoptEarlyProps = (el, names) => {
-  for (const name of names) {
-    if (Object.prototype.hasOwnProperty.call(el, name)) {
-      const value = el[name];
-      delete el[name];
-      el[name] = value;
-    }
-  }
-};
 
 /** The controller/zone/device tree, shared by all cards on a page. */
 let treeCache = null;

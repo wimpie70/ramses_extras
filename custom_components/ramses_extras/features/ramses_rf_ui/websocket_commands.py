@@ -54,6 +54,7 @@ from .cc import (
     CcCoordinator,
     CcDiscoveryManager,
 )
+from .const import SZ_DEVICE_COMMENTS
 from .health import (
     CONF_SCHEMA,
     WEAK_SIGNAL_ACTIONS,
@@ -102,8 +103,20 @@ ERR_NOT_FOUND: Final = "not_found"
 ERR_INVALID_SCHEMA: Final = "invalid_schema"
 ERR_CC_TOO_OLD: Final = "ramses_cc_too_old"
 
-# ramses_cc keys of the schema that ramses_rf does not know.
-SZ_DEVICE_COMMENTS: Final = "device_comments"
+
+def _send_edit_error(
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    err: ZoneAssignError,
+    missing: str = "unknown_controller",
+) -> None:
+    """Send the error of a schema edit that was refused.
+
+    The ``missing`` code (an unknown controller or device) goes out as
+    ``not_found``; any other code is passed on as it is.
+    """
+    code = ERR_NOT_FOUND if err.code == missing else err.code
+    connection.send_error(msg["id"], code, str(err))
 
 
 def _coordinator_for(
@@ -524,8 +537,7 @@ async def ws_zone_add(
             msg.get("zone_name"),
         )
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err)
         return
     _LOGGER.info(
         "RAMSES RF UI: zone %s added to %s",
@@ -568,8 +580,7 @@ async def ws_zone_delete(
         ctl, idx = msg["controller_id"], msg["zone_idx"]
         new_schema = delete_zone(old_schema, ctl, idx)
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err)
         return
     # The devices of the zone, now orphans, are marked as moved by hand.
     gone = old_schema[ctl][SZ_ZONES][zone_index(idx)]
@@ -662,8 +673,7 @@ async def ws_device_owner(
             bool(msg.get("set_root")),
         )
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_device" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err, "unknown_device")
         return
     if new_schema == old_schema:
         # Already so: no write, so no reload.
@@ -713,8 +723,7 @@ async def ws_set_main_tcs(
     try:
         new_schema = set_main_tcs(entry.options.get(CONF_SCHEMA) or {}, ctl)
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err)
         return
     _LOGGER.info("RAMSES RF UI: main controller is now %s", ctl)
     await _save_schema(hass, connection, msg, entry, new_schema)
@@ -765,8 +774,7 @@ async def ws_zone_use_name(
             mismatch["controller"],
         )
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err)
         return
     _LOGGER.info(
         "RAMSES RF UI: zone %s of %s named %r as the controller has it",
@@ -814,8 +822,7 @@ async def ws_device_name(
             msg["name"],
         )
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_device" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err, "unknown_device")
         return
     old_schema = entry.options.get(CONF_SCHEMA) or {}
     if new_schema == old_schema:
@@ -863,8 +870,7 @@ async def ws_zone_rename(
             entry.options.get(CONF_SCHEMA) or {}, ctl, idx, msg["name"]
         )
     except ZoneAssignError as err:
-        code = ERR_NOT_FOUND if err.code == "unknown_controller" else err.code
-        connection.send_error(msg["id"], code, str(err))
+        _send_edit_error(connection, msg, err)
         return
     old_schema = entry.options.get(CONF_SCHEMA) or {}
     if new_schema == old_schema:
