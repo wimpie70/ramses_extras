@@ -119,6 +119,12 @@ describe('device row stylesheet', () => {
     expect(HOME_STYLE).toMatch(/\.devs \.dname \{[^}]*text-overflow: ellipsis/);
   });
 
+  test('on a phone, a device in no zone has its reading and button on a second line', () => {
+    const phone = HOME_STYLE.split('@container home (max-width: 560px)')[1].split('@container')[0];
+    expect(phone).toMatch(/li:has\(\.assign-btn\) \{[^}]*flex-wrap: wrap/);
+    expect(phone).toMatch(/li:has\(\.assign-btn\) > \.dev-tail \{[^}]*flex: 1 1 100%/);
+  });
+
   test('the device type badge is never hidden', () => {
     expect(HOME_STYLE).not.toMatch(/\.dtype[^{]*\{[^}]*display:\s*none/);
   });

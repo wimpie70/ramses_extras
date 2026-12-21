@@ -1526,6 +1526,15 @@ export const HOME_STYLE = `
     .zone-temps { flex-wrap: wrap; gap: 2px 8px; }
     .zone-temps .big { font-size: 24px; }
     .devs li { font-size: 12px; }
+    /* A device in no zone also has the "seen in zone" chip and Add to
+       zone: these go on a second line with the reading, so the name
+       and id keep the first one. */
+    .devs li:has(.assign-btn) { flex-wrap: wrap; row-gap: 6px; }
+    .devs li:has(.assign-btn) > .dev-names { flex: 1 1 0; }
+    .devs li:has(.assign-btn) > .spacer { display: none; }
+    .devs li:has(.assign-btn) > .dev-tail {
+      flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end;
+    }
   }
   /* Edit device, Rename and Delete as icons only when the box is too
      narrow for their names (title and aria-label keep them). */
