@@ -171,7 +171,7 @@ describe('device name resolution', () => {
 
     const html = renderHome(hass, tree, null);
 
-    expect(html).toContain('class="dname" title="Kitchen TRV">Kitchen TRV');
+    expect(html).toContain('class="dname" title="Kitchen TRV (04:157419)"><bdi>Kitchen TRV</bdi>');
     expect(html).toContain('name-mark');
     expect(html).toContain('Living Room TRV');
   });

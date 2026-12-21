@@ -254,7 +254,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     one of its actuators.
   - **Move or take out**: drag a zone's device onto another zone, or onto
     _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
-    the ✎ button next to it does the same, also on a phone.
+    the zone's **Edit device** button does the same, also on a phone: pick
+    the device in its dialog, and the name, zone and type follow it.
   - These are saved in the `ramses_cc` system schema, as _Settings → System
     schema_ does (validated, the device's `_class` set, out of every other
     zone and orphan list), and `ramses_cc` reloads to apply them.
@@ -268,7 +269,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     removes the `_name`, so the zone goes back to the name read from the
     controller, as for a device.
   - **Name a device**: a controller (**Rename**), a gateway (✎) or any
-    other device (✎, then the Name box in its dialog and **Save name**) gets
+    other device (its zone's **Edit device**, or **Add to zone** for one in
+    no zone, then the Name box in the dialog and **Save name**) gets
     its name as `_name` on its entry in the schema, which `ramses_cc` uses
     as the device's name (`devices/name`). The panel then shows it instead of
     the Home Assistant name. It is better to rename the entity in Home

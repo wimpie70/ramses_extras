@@ -28,6 +28,7 @@ const {
   deviceHaName,
   findDeviceNode,
   findZoneDevice,
+  zoneDeviceIds,
   freeZoneIndexes,
   zoneHaName,
 } = await import(
@@ -826,7 +827,7 @@ class RamsesRfUiPanel extends HTMLElement {
    * Open the zone dialog for a device: to put it in a zone, or to move
    * it or take it out when it is in one. `zone`: the zone dropped on.
    */
-  _openAssign(deviceId, zone = null) {
+  _openAssign(deviceId, zone = null, pick = null) {
     const found = findZoneDevice(this._tree, deviceId);
     if (!found) return;
     const { dev, from } = found;
@@ -834,6 +835,8 @@ class RamsesRfUiPanel extends HTMLElement {
     if (zone && zone === from) return;
     this._assign = {
       device: deviceId,
+      // From a zone's "Edit device": the devices to pick from.
+      pick,
       from,
       zone: zone ?? defaultZone(this._tree, dev, from),
       type: defaultZoneType(this._tree, dev),
@@ -1106,6 +1109,13 @@ class RamsesRfUiPanel extends HTMLElement {
         this._openAssign(b.dataset.assign);
       }),
     );
+    root.querySelectorAll("[data-edit-devices]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const ids = zoneDeviceIds(this._tree, b.dataset.editDevices);
+        if (ids.length) this._openAssign(ids[0], null, ids);
+      }),
+    );
     root.querySelectorAll("[data-add-zone]").forEach((b) =>
       b.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1286,6 +1296,10 @@ class RamsesRfUiPanel extends HTMLElement {
       .querySelector("[data-addzone-save]")
       ?.addEventListener("click", () => this._saveAddZone());
     if (!this._assign) return;
+    // Another device picked: the dialog starts over for that device.
+    root.getElementById("assign-device")?.addEventListener("change", (e) => {
+      this._openAssign(e.target.value, null, this._assign.pick);
+    });
     root.getElementById("assign-name")?.addEventListener("input", (e) => {
       this._assign.name = e.target.value;
     });
