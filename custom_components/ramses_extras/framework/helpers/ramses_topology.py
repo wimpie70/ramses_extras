@@ -115,7 +115,8 @@ def build_owner_map(coordinator: Any) -> dict[str, str]:
     if not isinstance(schema, dict) or not schema:
         return {}
 
-    root_owner = schema.get("_owner")
+    # ramses_cc treats a missing root owner as "me" throughout; mirror that.
+    root_owner = schema.get("_owner") or "me"
     all_ids: set[str] = set()
     collect_device_ids(schema, all_ids)
 
