@@ -408,12 +408,18 @@ def set_device_owner(
     """Return a copy of a schema with the ``_owner`` of a device set.
 
     A gateway can be given any owner; as when ramses_cc adopts a
-    gateway, the schema's own owner is set too if it has none.  When a
-    gateway that had an owner is given another, every device (and the
-    schema's own owner) that had the previous owner follows, as when
-    ramses_cc renames its owner.  Any other device can only take the
-    owner of a gateway: another name marks it as another owner's, and
-    ramses_cc then blocks it.
+    gateway, the schema's own owner is set too if it has none.  Any
+    other device can only take the owner of a gateway — or keep the
+    owner it already has, so a deliberate foreign owner stays
+    representable (multi-dwelling setups, mirroring ramses_cc's
+    ``device_owner_choices``): another name marks it as another
+    owner's, and ramses_cc then blocks it.
+
+    Devices never follow a gateway's new owner of themselves: ramses_cc
+    mass-renames only when the schema's own owner is renamed, and here
+    that is the ``set_root`` path.  Tagging a gateway as another
+    owner's must not re-own the devices behind every other gateway
+    that happens to share the old owner's name.
 
     :param schema: The ramses_cc system schema.
     :type schema: Mapping[str, Any]
@@ -437,17 +443,16 @@ def set_device_owner(
         msg = f"{device_id} is not in the schema."
         raise ZoneAssignError("unknown_device", msg)
     is_gateway = device_id.startswith("18:")
-    if not is_gateway and name not in owner_choices(schema):
+    entry = schema[device_id]
+    existing = entry.get(SZ_OWNER_TRAIT) if isinstance(entry, dict) else None
+    if not is_gateway and name not in owner_choices(schema) and name != existing:
         msg = f"{name!r} is not the owner of a gateway."
         raise ZoneAssignError("owner_not_allowed", msg)
     new = copy.deepcopy(dict(schema))
-    old = new[device_id].get(SZ_OWNER_TRAIT)
     new[device_id][SZ_OWNER_TRAIT] = name
     root = new.get(SZ_OWNER_TRAIT)
     if is_gateway and not (isinstance(root, str) and root):
         new[SZ_OWNER_TRAIT] = name
-    if is_gateway and isinstance(old, str) and old and old != name:
-        _follow_owner(new, old, name)
     own = new.get(SZ_OWNER_TRAIT)
     if is_gateway and set_root and isinstance(own, str) and own != name:
         _follow_owner(new, own, name)

@@ -470,24 +470,36 @@ def _owned_schema() -> dict:
     }
 
 
-def test_a_new_gateway_owner_is_followed_by_the_old_owners_devices() -> None:
+def test_a_new_gateway_owner_is_not_followed_without_set_root() -> None:
     # Arrange
     schema = _owned_schema()
 
     # Act
     new = set_device_owner(schema, "18:000001", "jan")
 
-    # Assert: the schema's own owner and every "henk" device follow
-    assert new["_owner"] == "jan"
+    # Assert: only the gateway changes — ramses_cc mass-renames devices
+    # when the schema's own owner is renamed, not when one gateway is
+    # tagged with another owner (that way tagging a foreign gateway
+    # cannot re-own the devices of every gateway sharing the old name)
+    assert new["_owner"] == "henk"
     assert new["18:000001"]["_owner"] == "jan"
-    assert new["01:000001"]["_owner"] == "jan"
-    assert new["04:000001"]["_owner"] == "jan"
-    # another owner's and ownerless devices are left alone
-    assert new["18:000002"]["_owner"] == "piet"
+    assert new["01:000001"]["_owner"] == "henk"
+    assert new["04:000001"]["_owner"] == "henk"
     assert new["04:000002"]["_owner"] == "piet"
-    assert "_owner" not in new["04:000003"]
     # the given schema is unchanged
     assert schema["04:000001"]["_owner"] == "henk"
+
+
+def test_a_device_can_keep_an_existing_foreign_owner() -> None:
+    # Arrange: a multi-dwelling device carries an owner no gateway has
+    schema = _owned_schema()
+    schema["04:000001"]["_owner"] = "neighbour"
+
+    # Act: the same owner is written again (e.g. an untouched form)
+    new = set_device_owner(schema, "04:000001", "neighbour")
+
+    # Assert: accepted, as ramses_cc keeps such owners representable
+    assert new["04:000001"]["_owner"] == "neighbour"
 
 
 def test_a_gateway_with_no_owner_yet_changes_nothing_else() -> None:

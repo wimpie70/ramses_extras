@@ -89,27 +89,40 @@ def _active_gateways(
         yield dev_id, entry
 
 
+def root_owner(schema: Mapping[str, Any]) -> str:
+    """Return the schema's own owner, ``me`` when it has none.
+
+    ramses_cc treats a missing root ``_owner`` as ``me`` throughout;
+    the panel mirrors that.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :returns: The effective root owner name.
+    :rtype: str
+    """
+    root = schema.get(SZ_OWNER)
+    return root if isinstance(root, str) and root else "me"
+
+
 def owner_choices(schema: Mapping[str, Any]) -> list[str]:
     """Return the owner names a device can be accepted with.
 
-    The owners of the gateways in the schema, the first gateway's first:
-    that one is the default.  Without a gateway owner, the schema's own
-    owner, else ``me`` (ramses_cc's default).
+    The schema's own owner first — it is the default, as ramses_cc
+    stamps it on accepts — then the distinct owners of the active
+    gateways that differ from it
+    (https://github.com/ramses-rf/ramses_cc/issues/1482).
 
     :param schema: The ramses_cc system schema.
     :type schema: Mapping[str, Any]
     :returns: The distinct names, the default first.
     :rtype: list[str]
     """
-    names: list[str] = []
+    names = [root_owner(schema)]
     for _, entry in _active_gateways(schema):
         owner = entry.get(SZ_OWNER)
         if isinstance(owner, str) and owner and owner not in names:
             names.append(owner)
-    if names:
-        return names
-    root = schema.get(SZ_OWNER)
-    return [root] if isinstance(root, str) and root else ["me"]
+    return names
 
 
 def foreign_gateways(schema: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -124,9 +137,7 @@ def foreign_gateways(schema: Mapping[str, Any]) -> list[dict[str, str]]:
     :returns: ``{"id", "owner"}`` for each, in schema order.
     :rtype: list[dict[str, str]]
     """
-    root = schema.get(SZ_OWNER)
-    if not (isinstance(root, str) and root):
-        return []
+    root = root_owner(schema)
     found: list[dict[str, str]] = []
     for dev_id, entry in _active_gateways(schema):
         owner = entry.get(SZ_OWNER)

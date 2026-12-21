@@ -1409,9 +1409,6 @@ class RamsesRfUiPanel extends HTMLElement {
     const root = this._data?.root_owner;
     if (!deviceId.startsWith("18:") || !root || name === root) return stay;
     const devices = this._data?.devices ?? [];
-    const dev = devices.find((d) => d.device_id === deviceId);
-    // The schema's own owner follows when the gateway has it.
-    if (dev?.schema_owner === root) return stay;
     if (
       confirm(
         `The owner "${name}" is not the schema's own owner ("${root}"), ` +

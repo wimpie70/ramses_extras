@@ -282,7 +282,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     Its devices are not lost: they go to `orphans_heat`, as when taken out
     of a zone, and can be put in another zone again.
   - **M mark**: a device changed by hand in the panel (put in a zone,
-    moved, taken out, or orphaned by a deleted zone) shows an orange **M**.
+    moved, taken out, orphaned by a deleted zone, or its owner edited)
+    shows an orange **M**. Devices that only follow a gateway's new owner
+    are not marked.
     A zone has no M: a zone name set with `_name` is marked by the tag icon
     after the name. The marks are kept by Ramses Extras, not in the
     schema: ramses_cc's `_skipped` trait would put the device on its block

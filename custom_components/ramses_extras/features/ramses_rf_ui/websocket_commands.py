@@ -45,6 +45,7 @@ from .accept_gate import (
     accepted_roles,
     foreign_gateways,
     owner_choices,
+    root_owner,
 )
 from .cc import (
     CC_DOMAIN,
@@ -200,7 +201,7 @@ def ws_discovery_devices(
             "accepted": accepted_roles(schema, devices),
             "owner": owner_choices(schema)[0],
             "owners": owner_choices(schema),
-            "root_owner": _root_owner(schema),
+            "root_owner": root_owner(schema),
             "foreign_gateways": foreign_gateways(schema),
         },
     )
@@ -601,12 +602,6 @@ async def ws_zone_delete(
     )
 
 
-def _root_owner(schema: Any) -> str | None:
-    """Return the schema's own ``_owner``, or None if it has none."""
-    root = schema.get("_owner") if isinstance(schema, dict) else None
-    return root if isinstance(root, str) and root else None
-
-
 _Entry = dict[str, Any]
 
 
@@ -680,15 +675,9 @@ async def ws_device_owner(
         connection.send_result(msg["id"], {"schema": new_schema})
         return
     _LOGGER.info("RAMSES RF UI: owner of %s is %r", dev, msg["owner"])
-    # The devices that followed a changed gateway owner are marked too.
-    changed = [
-        k
-        for k, v in new_schema.items()
-        if isinstance(v, dict) and v != old_schema.get(k)
-    ]
-    await _save_schema(
-        hass, connection, msg, entry, new_schema, devices=changed or [dev]
-    )
+    # Only the device edited is marked: devices that followed a gateway's
+    # new owner were not changed by hand, and no other schema key is.
+    await _save_schema(hass, connection, msg, entry, new_schema, devices=[dev])
 
 
 @websocket_api.require_admin
