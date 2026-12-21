@@ -256,9 +256,9 @@ def test_discovery_devices_without_a_schema_owner() -> None:
     # Act
     ws_discovery_devices(_hass(coordinator), conn, {"id": 32})
 
-    # Assert: reported as none, so the panel does not warn
+    # Assert: reported as "me", the owner ramses_cc then applies
     (_, result) = conn.results[0]
-    assert result["root_owner"] is None
+    assert result["root_owner"] == "me"
 
 
 def test_discovery_devices_scan_off() -> None:
@@ -830,7 +830,7 @@ async def test_device_owner_writes_the_trait() -> None:
     assert written["03:000001"]["_owner"] == "piet"
 
 
-async def test_gateway_owner_change_marks_the_followers() -> None:
+async def test_gateway_owner_change_marks_only_the_gateway() -> None:
     # Arrange: a gateway and a device with the same owner
     coordinator = _coordinator()
     schema = coordinator.entry.options["schema"]
@@ -843,15 +843,14 @@ async def test_gateway_owner_change_marks_the_followers() -> None:
     # Act
     await inspect.unwrap(ws_device_owner)(hass, conn, msg)
 
-    # Assert: the device followed, and is marked M like the gateway
+    # Assert: without set_root nothing follows (ramses_cc mass-renames
+    # only on a rename of the schema's own owner), so only the gateway
+    # is marked M
     assert not conn.errors
     _args, kwargs = hass.config_entries.async_update_entry.call_args
     written = kwargs["options"]["schema"]
-    assert written["03:000001"]["_owner"] == "jan"
-    assert hass.data[LAYOUT_DATA_KEY].manual_devices == {
-        "18:000009",
-        "03:000001",
-    }
+    assert written["03:000001"]["_owner"] == "henk"
+    assert hass.data[LAYOUT_DATA_KEY].manual_devices == {"18:000009"}
 
 
 async def test_gateway_owner_with_set_root_changes_the_schema_owner() -> None:

@@ -184,7 +184,7 @@ class PanelLayout:
         :rtype: set[str]
         """
         if not isinstance(schema, Mapping):
-            return set()
+            return set()  # type: ignore[unreachable]
         placed = _schema_device_zones(schema)
         comments = schema.get(SZ_DEVICE_COMMENTS)
         comments = comments if isinstance(comments, Mapping) else {}

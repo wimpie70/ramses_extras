@@ -31,6 +31,7 @@ calls the ramses_cc services, so the same validation applies.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Final
 
@@ -45,6 +46,7 @@ from .accept_gate import (
     accepted_roles,
     foreign_gateways,
     owner_choices,
+    root_owner,
 )
 from .cc import (
     CC_DOMAIN,
@@ -102,6 +104,9 @@ ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
 ERR_INVALID_SCHEMA: Final = "invalid_schema"
 ERR_CC_TOO_OLD: Final = "ramses_cc_too_old"
+
+
+_DEVICE_ID_RE: Final = re.compile(r"^\d\d:\d{6}$")
 
 
 def _send_edit_error(
@@ -200,7 +205,7 @@ def ws_discovery_devices(
             "accepted": accepted_roles(schema, devices),
             "owner": owner_choices(schema)[0],
             "owners": owner_choices(schema),
-            "root_owner": _root_owner(schema),
+            "root_owner": root_owner(schema),
             "foreign_gateways": foreign_gateways(schema),
         },
     )
@@ -601,12 +606,6 @@ async def ws_zone_delete(
     )
 
 
-def _root_owner(schema: Any) -> str | None:
-    """Return the schema's own ``_owner``, or None if it has none."""
-    root = schema.get("_owner") if isinstance(schema, dict) else None
-    return root if isinstance(root, str) and root else None
-
-
 _Entry = dict[str, Any]
 
 
@@ -684,7 +683,9 @@ async def ws_device_owner(
     changed = [
         k
         for k, v in new_schema.items()
-        if isinstance(v, dict) and v != old_schema.get(k)
+        if _DEVICE_ID_RE.match(str(k))
+        and isinstance(v, dict)
+        and v != old_schema.get(k)
     ]
     await _save_schema(
         hass, connection, msg, entry, new_schema, devices=changed or [dev]

@@ -99,7 +99,7 @@ def test_owner_choices_default_to_me() -> None:
     assert owner_choices({}) == ["me"]
 
 
-def test_owner_choices_are_the_gateway_owners_first_one_first() -> None:
+def test_owner_choices_put_the_schema_owner_first() -> None:
     # Arrange: two gateways with different owners; the root is another
     schema = {
         "_owner": "root",
@@ -109,8 +109,9 @@ def test_owner_choices_are_the_gateway_owners_first_one_first() -> None:
         "04:000001": {"_class": "TRV", "_owner": "other"},
     }
 
-    # Act / Assert: distinct, the first gateway's owner is the default
-    assert owner_choices(schema) == ["henk", "piet"]
+    # Act / Assert: the root owner is the default, then the distinct
+    # gateway owners that differ from it (as ramses_cc orders them)
+    assert owner_choices(schema) == ["root", "henk", "piet"]
 
 
 def test_owner_choices_skip_a_disabled_gateway() -> None:
@@ -120,8 +121,9 @@ def test_owner_choices_skip_a_disabled_gateway() -> None:
         "18:000002": {"_class": "HGI", "_owner": "piet"},
     }
 
-    # Act / Assert
-    assert owner_choices(schema) == ["piet"]
+    # Act / Assert: the root owner defaults to "me" when the schema
+    # has none, as ramses_cc treats it
+    assert owner_choices(schema) == ["me", "piet"]
 
 
 def test_owner_choices_without_a_gateway_owner_use_the_root() -> None:
@@ -147,13 +149,20 @@ def test_a_gateway_with_another_owner_than_the_schema_is_foreign() -> None:
 def test_foreign_gateways_none_when_owners_match_or_unset() -> None:
     # Arrange / Act / Assert
     same = {"_owner": "me", "18:000001": {"_owner": "me"}}
-    no_root = {"18:000001": {"_owner": "HomeG"}}
     no_owner = {"_owner": "me", "18:000001": {"_class": "HGI"}}
     disabled = {
         "_owner": "me",
         "18:000001": {"_owner": "x", "_disabled": True},
     }
     assert foreign_gateways(same) == []
-    assert foreign_gateways(no_root) == []
     assert foreign_gateways(no_owner) == []
     assert foreign_gateways(disabled) == []
+
+
+def test_foreign_gateways_default_the_root_owner_to_me() -> None:
+    # Arrange: the schema has no own owner; ramses_cc treats that as
+    # "me", so a gateway with another owner is foreign all the same
+    schema = {"18:000001": {"_owner": "HomeG"}}
+
+    # Act / Assert
+    assert foreign_gateways(schema) == [{"id": "18:000001", "owner": "HomeG"}]
