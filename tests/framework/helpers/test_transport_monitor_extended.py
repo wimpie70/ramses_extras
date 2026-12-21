@@ -319,7 +319,13 @@ class TestDeviceStatusEntities:
         }
 
     def test_is_device_available_prefers_status_entity(self):
-        """The status entity wins over the internal _device_states map."""
+        """Passive silence never hard-blocks; active inbound always clears.
+
+        The status entity reporting ``off`` only means the device has been
+        passively quiet — it must not deadlock the send path, so the
+        internal command-probe state decides in that case.  An ``on``
+        entity means inbound traffic is flowing, which always wins.
+        """
         monitor = TransportMonitor()
         monitor._hass = MagicMock()
         monitor._pool_status_entity_id = "binary_sensor.pool_status"
@@ -336,13 +342,17 @@ class TestDeviceStatusEntities:
 
         monitor._hass.states.get.side_effect = _state
 
-        # Internal tracking thinks the device is online, but cc says
-        # it is not communicating.
+        # Passive silence (entity off) but no failed probe — the device is
+        # still considered reachable so commands can elicit proof of life.
         monitor._device_states["32:153289"] = True
+        assert monitor.is_device_available("32:153289") is True
+
+        # Passive silence AND a failed command probe — genuinely offline.
+        monitor._device_states["32:153289"] = False
         assert monitor.is_device_available("32:153289") is False
 
-        # And the reverse: cc says online despite a stale internal
-        # offline mark.
+        # Active inbound traffic (entity on) always wins, even over a
+        # stale internal offline mark.
         def _state_flip(entity_id: str) -> MagicMock:
             states = {
                 "binary_sensor.pool_status": "on",
@@ -376,16 +386,21 @@ class TestDeviceStatusEntities:
         monitor._device_states["32:153289"] = False
         assert monitor.is_device_available("32:153289") is False
 
-    def test_notify_command_sent_skips_timer_when_entity_tracked(self):
-        """No 61s timer when ramses_cc tracks the device's liveness."""
+    def test_notify_command_sent_starts_timer_when_entity_tracked(self):
+        """The probe timer runs even when ramses_cc tracks the device.
+
+        The status entity only reports passive inbound recency; without
+        the active probe a quiet device could never disprove the entity's
+        silence verdict.
+        """
         monitor = TransportMonitor()
         monitor._hass = MagicMock()
         monitor._device_status_entity_ids = {
             "32:153289": "binary_sensor.fan_32_153289_status"
         }
         monitor.notify_command_sent("32:153289")
-        monitor._hass.async_create_task.assert_not_called()
-        assert "32:153289" not in monitor._device_timeout_tasks
+        monitor._hass.async_create_task.assert_called_once()
+        assert "32:153289" in monitor._device_timeout_tasks
 
     def test_status_entity_change_fires_device_callback(self):
         """A status entity state change notifies registered callbacks."""

@@ -2596,6 +2596,73 @@ class TestHumidityOverrun:
         assert device_id not in self.manager._overrun_states
         mock_off.assert_called_once()
 
+    async def test_overrun_completion_not_gated_by_transport(self):
+        """The last overrun must finish logically even when transport is down.
+
+        The post-overrun evaluation is gated on device transport — without
+        an unconditional completion path the indicator would stay on
+        forever (R148 regression).
+        """
+        device_id = "32_123456"
+        self._seed_overrun(device_id)
+        self.manager._dehumidify_active = True
+        self.fan_speed_arbiter.get_active_demands.return_value = [
+            self._overrun_demand()
+        ]
+
+        with (
+            patch.object(
+                self.manager,
+                "is_device_transport_available",
+                return_value=False,
+            ),
+            patch.object(
+                self.manager, "_set_indicator_off", new=AsyncMock()
+            ) as mock_off,
+            patch.object(
+                self.manager, "_process_automation_logic", new=AsyncMock()
+            ) as mock_logic,
+            patch.object(
+                self.manager,
+                "_get_device_entity_states",
+                new=AsyncMock(return_value=self._entity_states()),
+            ),
+        ):
+            await self.manager._async_overrun_finished(device_id, "indoor")
+
+        # The gated evaluation must not run, but the state machine finishes
+        mock_logic.assert_not_called()
+        mock_off.assert_called_once_with(device_id)
+        assert self.manager._dehumidify_active is False
+        assert device_id not in self.manager._overrun_states
+
+    async def test_overrun_completion_evaluates_when_transport_available(self):
+        """With transport up, the normal post-overrun re-evaluation runs."""
+        device_id = "32_123456"
+        self._seed_overrun(device_id)
+        self.fan_speed_arbiter.get_active_demands.return_value = [
+            self._overrun_demand()
+        ]
+
+        with (
+            patch.object(
+                self.manager,
+                "is_device_transport_available",
+                return_value=True,
+            ),
+            patch.object(
+                self.manager, "_process_automation_logic", new=AsyncMock()
+            ) as mock_logic,
+            patch.object(
+                self.manager,
+                "_get_device_entity_states",
+                new=AsyncMock(return_value=self._entity_states()),
+            ),
+        ):
+            await self.manager._async_overrun_finished(device_id, "indoor")
+
+        mock_logic.assert_called_once()
+
     async def test_overrun_finished_with_remaining_refreshes_indicator(self):
         """When one of several overruns expires, the indicator is refreshed
         immediately so the stepped-down overrun_speed becomes visible —

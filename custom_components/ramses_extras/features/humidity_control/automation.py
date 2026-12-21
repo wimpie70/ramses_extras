@@ -1820,6 +1820,24 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
         if not self._automation_active or not self._is_feature_enabled():
             await self._set_indicator_off(device_id)
             return
+        if not self.is_device_transport_available(device_id):
+            # The overrun was a timed commitment: its completion must not
+            # be gated on transport state.  The demands are already cleared
+            # above (the arbiter still applies the resulting fan_auto —
+            # safe-direction commands are never blocked) — but the gated
+            # evaluation below would return early and leave the indicator
+            # on forever.  Finish the logical state machine now; normal
+            # control resumes once the device proves liveness again.
+            _LOGGER.info(
+                "Completing humidity overrun for %s while transport is "
+                "unavailable - fan command is best-effort",
+                device_id,
+            )
+            self._dehumidify_active = False
+            self._clear_active_area_spike(device_id)
+            self._clear_active_indoor_spike(device_id)
+            await self._set_indicator_off(device_id)
+            return
         try:
             entity_states = await self._get_device_entity_states(device_id)
         except ValueError as err:
