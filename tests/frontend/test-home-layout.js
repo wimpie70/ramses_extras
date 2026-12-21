@@ -3,7 +3,7 @@
  *
  * Covers the zones per row setting on a phone-width view (the panel's
  * switch and the card's `phone_columns`), and device names the row
- * truncates at the front (a name ending in a digit stays intact in the
+ * cuts short at the end (a name ending in a digit stays intact in the
  * markup).
  *
  * Runs under Jest's ESM support (node --experimental-vm-modules), so it
@@ -12,7 +12,10 @@
 
 import { describe, expect, jest, test } from '@jest/globals';
 
-import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
+import {
+  HOME_STYLE,
+  renderHome,
+} from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
 globalThis.console = {
   log: jest.fn(),
@@ -92,7 +95,7 @@ describe('zones per row on a phone', () => {
   });
 });
 
-describe('device names cut at the front', () => {
+describe('device names cut short at the end', () => {
   test('a name ending in a digit is isolated whole, digit last', () => {
     const html = renderHome(hass, treeWith([trv('Bedroom 2')]), null);
     expect(html).toContain('<bdi>Bedroom 2</bdi>');
@@ -107,5 +110,16 @@ describe('device names cut at the front', () => {
   test('the device id is shown beside the name', () => {
     const html = renderHome(hass, treeWith([trv('Bedroom 2')]), null);
     expect(html).toContain('<span class="mono dev-id">04:157419</span>');
+  });
+});
+
+describe('device row stylesheet', () => {
+  test('a long name is cut at the end, not the front', () => {
+    expect(HOME_STYLE).not.toMatch(/direction:\s*rtl/);
+    expect(HOME_STYLE).toMatch(/\.devs \.dname \{[^}]*text-overflow: ellipsis/);
+  });
+
+  test('the device type badge is never hidden', () => {
+    expect(HOME_STYLE).not.toMatch(/\.dtype[^{]*\{[^}]*display:\s*none/);
   });
 });

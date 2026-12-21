@@ -1431,8 +1431,6 @@ export const HOME_STYLE = `
   .devs .dev-name-line {
     display: flex; align-items: center; gap: 4px; min-width: 0;
   }
-  /* A name too long keeps its end: the "…" goes in front. */
-  .devs .dev-names .dname { direction: rtl; text-align: left; }
   .battery {
     flex: none; display: inline-flex; align-items: center; gap: 1px;
     font-size: 12px;
@@ -1536,8 +1534,8 @@ export const HOME_STYLE = `
     .tool-btn .tool-label { display: none; }
   }
   /* A narrow zone box (phone, either way up): the name goes above the
-     id, so both show in full width; no "sensor" label, and in the
-     narrowest boxes no type badge either. */
+     id, so both show in full width, and no "sensor" label. The type
+     badge always shows, smaller. */
   @container zone (max-width: 300px) {
     .devs li { gap: 4px; }
     .devs .dev-names { flex-direction: column; align-items: stretch; gap: 0; }
@@ -1548,7 +1546,6 @@ export const HOME_STYLE = `
     .devs .icon-btn { padding: 2px 4px; }
   }
   @container zone (max-width: 200px) {
-    .devs li:has(> .dev-tail) > .dtype:not(.weak) { display: none; }
     .devs .vals { font-size: 11px; }
   }
   /* Small tablet, or a half-width dashboard column: two zones per row. */
