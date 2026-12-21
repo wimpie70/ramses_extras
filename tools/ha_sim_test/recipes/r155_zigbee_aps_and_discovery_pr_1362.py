@@ -327,6 +327,10 @@ async def test_ramses_cc_pr_1362():
             return [dev_entry] if entry_id == "zha_cfg_entry_1" else []
 
     fake_reg.devices = _FakeDevices({"dev_zha_esp32c6": dev_entry})
+    # HA's device-registry helpers (async_entries_for_config_entry) read the
+    # private `_devices` store rather than the public `devices` mapping —
+    # the mock must populate both or the lookup silently yields nothing.
+    fake_reg._devices = fake_reg.devices
     fake_reg.async_get.side_effect = lambda d_id: fake_reg.devices.get(d_id)
     fake_reg.async_get_device.side_effect = lambda identifiers=None: (
         dev_entry if identifiers == {("zha", IEEE)} else None

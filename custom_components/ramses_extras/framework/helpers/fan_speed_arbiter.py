@@ -429,11 +429,13 @@ class FanSpeedArbiter:
         # with identical commands on every state change (~5x/sec).
         # After the window expires, the command is re-sent to correct
         # any external speed changes (manual remote, other sources).
+        # ``_last_applied`` records only commands that were actually sent:
+        # recording skipped/failed sends would suppress every retry within
+        # the dedup window even though nothing ever reached the fan.
         now = time.monotonic()
         last = self._last_applied.get(normalized_device_id)
         if last and last[0] == command_name and (now - last[1]) < self._dedup_seconds:
             return True
-        self._last_applied[normalized_device_id] = (command_name, now)
 
         # Check transport state before sending command
         from .transport_monitor import get_transport_monitor
@@ -443,12 +445,33 @@ class FanSpeedArbiter:
         is_available = transport_monitor.is_device_available(normalized_device_id)
 
         if is_monitoring and not is_available:
+            # Passive liveness detection cannot prove a quiet device alive
+            # again on its own — only inbound traffic can, and that traffic
+            # is often a reply to a command.  Blocking every command
+            # therefore deadlocks such a device permanently.  Worse, blocking
+            # de-escalations can pin the fan at a higher speed forever (e.g.
+            # the step-down/shutoff at the end of a humidity overrun), which
+            # is a worse failure than a few hopeless commands to a truly
+            # dead device.  Safe-direction commands always go through:
+            # ``fan_auto`` unconditionally, and any speed lower than the
+            # last command actually sent.  Escalations remain gated.
+            last_rank = self.speed_rank(last[0]) if last else -1
+            is_safe_direction = command_name == "fan_auto" or (
+                self.speed_rank(command_name) < last_rank
+            )
+            if not is_safe_direction:
+                _LOGGER.debug(
+                    "Skipping fan command %s for %s - transport unavailable",
+                    command_name,
+                    normalized_device_id,
+                )
+                return False
             _LOGGER.debug(
-                "Skipping fan command %s for %s - transport unavailable",
+                "Sending fan command %s for %s despite unavailable transport "
+                "- safe-direction commands are never gated",
                 command_name,
                 normalized_device_id,
             )
-            return False
 
         result = await self.ramses_commands.send_command(
             normalized_device_id,
@@ -462,6 +485,7 @@ class FanSpeedArbiter:
             )
             return False
 
+        self._last_applied[normalized_device_id] = (command_name, now)
         return True
 
     def was_recently_applied(

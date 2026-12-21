@@ -120,11 +120,11 @@ class TransportMonitor:
         normalized_device_id = device_id.replace("_", ":")
         self._last_command_sent_times[normalized_device_id] = time.time()
 
-        # When ramses_cc exposes a per-device status entity, liveness is
-        # tracked there (heartbeat + missed polls); the internal 61s
-        # command timer is only a fallback for devices without one.
-        if normalized_device_id in self._device_status_entity_ids:
-            return
+        # The probe timer runs even for devices with a ramses_cc status
+        # entity: the entity only tracks *passive* inbound recency, so
+        # without active probing a quiet device could never disprove the
+        # entity's silence verdict — any inbound traffic (broadcasts, poll
+        # replies) cancels the timer long before it expires.
 
         # Only start a timer if one isn't already running
         existing_task = self._device_timeout_tasks.get(normalized_device_id)
@@ -710,7 +710,16 @@ class TransportMonitor:
             # tracking in that case.
             status = self._get_device_status_from_entity(normalized_device_id)
             if status is not None:
-                return status
+                if status:
+                    # Inbound traffic is flowing — the device is alive.
+                    return True
+                # The status entity only reports *passive* silence: no
+                # inbound traffic within the heartbeat window.  A quiet
+                # device can still be reachable, but can only prove it
+                # through traffic that a command would elicit — so passive
+                # silence must not hard-block the send path on its own or
+                # the device can never recover (circular deadlock).  Fall
+                # through to the internal command-probe state instead.
             return self._device_states.get(normalized_device_id, True)
 
         # Fallback: when the pool entity is not available, use the
