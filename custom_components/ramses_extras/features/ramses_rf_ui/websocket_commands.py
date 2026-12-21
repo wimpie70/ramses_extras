@@ -259,7 +259,9 @@ def ws_systems_tree(
     if (layout := get_layout(hass)) is not None:
         # Drop any stale M mark the schema and the controller now agree
         # on, then persist (the handler is synchronous).
-        cleared = layout.autoclear_manual_devices(schema)
+        cleared = layout.autoclear_manual_devices(
+            schema, scan_zones=_scan_zone_evidence(coordinator)
+        )
         if cleared:
             hass.async_create_task(layout.async_persist())
         for system in tree["systems"]:
@@ -332,6 +334,27 @@ def _scan_devices(coordinator: CcCoordinator) -> list[dict[str, Any]]:
         for entry in _all_scan_entries(coordinator)
         if not _is_child_id(entry.get("device_id"))
     ]
+
+
+def _scan_zone_evidence(coordinator: CcCoordinator) -> dict[str, str]:
+    """Return the scan engine's zone evidence by device id.
+
+    The ``scan_zone_index`` of the scan-entry metadata is pure RF
+    evidence — never rewritten by schema placement, sticky across
+    restarts (ramses_cc issue 1496).  Older ramses_cc serializes no such
+    key; the entry is then simply absent here and the caller's fallbacks
+    decide.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: CcCoordinator
+    :returns: The normalized zone index by device id.
+    :rtype: dict[str, str]
+    """
+    return {
+        str(entry["device_id"]): idx
+        for entry in _scan_devices(coordinator)
+        if entry.get("device_id") and (idx := zone_index(entry.get("scan_zone_index")))
+    }
 
 
 def zone_name_mismatches(
