@@ -297,6 +297,31 @@ const climateName = (hass, node) =>
     "",
   );
 
+/**
+ * The devices of a zone that can be ordered: the actuators in the schema.
+ * The sensor is always first.
+ */
+export const sortableDevices = (zone) =>
+  zone.devices.filter((d) => d.role === "actuator" && !d.learned);
+
+/**
+ * The device right below one in its zone, when the two can be swapped:
+ * only devices of the same type, so valves stay with valves.
+ */
+const swapsWith = (zone, dev) => {
+  const sortable = sortableDevices(zone);
+  const at = sortable.indexOf(dev);
+  const below = at < 0 ? null : sortable[at + 1];
+  return below && dev.type && below.type === dev.type ? below : null;
+};
+
+/** The arrows on the line between two devices of a zone: swaps them. */
+const swapButton = (dev, below) =>
+  `<button class="swap" data-swap="${esc(dev.id)}|${esc(below.id)}"
+      title="Swap these two devices" aria-label="Swap ${esc(dev.id)} and ${esc(
+        below.id,
+      )}">⇅</button>`;
+
 /** A zone's name to start an edit from: the schema's, else HA's. */
 export const zoneNameNow = (hass, zone) =>
   zone.name || climateName(hass, zone);
@@ -334,7 +359,7 @@ export const findDeviceNode = (tree, id) => {
   );
 };
 
-const deviceRow = (hass, dev, editMode = null) => {
+const deviceRow = (hass, dev, editMode = null, below = null) => {
   // A name in the schema (`_name`) wins over the one from Home Assistant.
   const haOnly = haNameOf(hass, dev);
   const haName = dev.schema_name || haOnly;
@@ -387,6 +412,7 @@ const deviceRow = (hass, dev, editMode = null) => {
         ${batteryIcon(r)}
         ${assign}
       </span>
+      ${below ? swapButton(dev, below) : ""}
     </li>`;
 };
 
@@ -529,7 +555,14 @@ const zoneBox = (hass, zone, opts = {}) => {
       <ul class="devs">${
         zone.devices.length
           ? zone.devices
-              .map((d) => deviceRow(hass, d, opts.edit ? "zoned" : null))
+              .map((d) =>
+                deviceRow(
+                  hass,
+                  d,
+                  opts.edit ? "zoned" : null,
+                  opts.edit && !opts.arrange ? swapsWith(zone, d) : null,
+                ),
+              )
               .join("")
           : '<li class="muted">No devices</li>'
       }</ul>
@@ -1404,6 +1437,18 @@ export const HOME_STYLE = `
   .devs li:has(> .dev-tail) { flex-wrap: nowrap; }
   .devs li:last-child { border-bottom: none; }
   .devs li.click:hover { background: var(--secondary-background-color); }
+  /* The swap arrows sit on the thin line between two rows; the area to
+     click or tap is larger than the arrows. */
+  .devs li:has(> .swap) { position: relative; padding-bottom: 7px; }
+  .devs li:has(> .swap) + li { padding-top: 7px; }
+  .swap {
+    position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
+    z-index: 1; padding: 0 5px; border: none; font: inherit; font-size: 12px;
+    line-height: 13px; cursor: pointer; color: var(--secondary-text-color);
+    background: var(--primary-background-color);
+  }
+  .swap::after { content: ""; position: absolute; inset: -5px -16px; }
+  .swap:hover { color: var(--primary-color); }
   .devs .role { font-size: 11px; color: var(--secondary-text-color); }
   .devs .vals {
     color: var(--primary-text-color); white-space: nowrap; flex: none;

@@ -13,6 +13,9 @@ from custom_components.ramses_extras.features.ramses_rf_ui import (
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     websocket_commands,
 )
+from custom_components.ramses_extras.features.ramses_rf_ui.const import (
+    RAMSES_RF_UI_WEBSOCKET_COMMANDS,
+)
 
 LAYOUT_DATA_KEY = layout_mod.DATA_KEY
 PanelLayout = layout_mod.PanelLayout
@@ -1134,3 +1137,44 @@ async def test_commands_refuse_when_the_feature_is_off() -> None:
     # Assert: refused, and the schema was not written
     assert [e[1] for e in conn.errors] == [ERR_NOT_LOADED, ERR_NOT_LOADED]
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_order_writes_schema_without_marking() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.entry.options = {
+        "schema": {
+            "01:145038": {"zones": {"00": {"actuators": ["04:000001", "04:000002"]}}}
+        }
+    }
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
+    msg = {"id": 5, "controller_id": "01:145038", "zone_idx": "00"}
+
+    # Act
+    await ws_device_order(hass, conn, {**msg, "order": ["04:000002", "04:000001"]})
+
+    # Assert
+    assert not conn.errors
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    zone = kwargs["options"]["schema"]["01:145038"]["zones"]["00"]
+    assert zone["actuators"] == ["04:000002", "04:000001"]
+    assert hass.data[LAYOUT_DATA_KEY].manual_devices == set()
+
+    # Act: an order that does not have the zone's devices
+    hass.config_entries.async_update_entry.reset_mock()
+    await ws_device_order(hass, conn, {**msg, "order": ["04:000001"]})
+
+    # Assert: refused, nothing written
+    assert len(conn.errors) == 1
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_every_command_is_registered() -> None:
+    names = {
+        value
+        for key, value in vars(websocket_commands).items()
+        if key.startswith("WS_")
+    }
+    assert names == set(RAMSES_RF_UI_WEBSOCKET_COMMANDS.values())

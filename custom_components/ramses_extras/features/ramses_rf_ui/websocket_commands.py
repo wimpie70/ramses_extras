@@ -17,6 +17,8 @@
   zone.
 - ``ramses_extras/ramses_rf_ui/zones/add``: add an empty zone to a
   controller, for a zone that was not detected.
+- ``ramses_extras/ramses_rf_ui/zones/device_order``: the order of the
+  actuators of a zone, in the schema.
 - ``ramses_extras/ramses_rf_ui/zones/order``: the display order of the
   zones of a controller (see ``layout.py``); the schema is not changed.
 
@@ -72,6 +74,7 @@ from .zone_assign import (
     add_zone,
     assign_to_zone,
     delete_zone,
+    order_devices,
     remove_from_zone,
     rename_zone,
     set_device_name,
@@ -97,6 +100,7 @@ WS_DEVICE_NAME: Final = "ramses_extras/ramses_rf_ui/devices/name"
 WS_SET_MAIN_TCS: Final = "ramses_extras/ramses_rf_ui/systems/main"
 WS_DEVICE_OWNER: Final = "ramses_extras/ramses_rf_ui/devices/owner"
 WS_ZONE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/order"
+WS_DEVICE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/device_order"
 WS_ZONE_ADD: Final = "ramses_extras/ramses_rf_ui/zones/add"
 
 ERR_NOT_LOADED: Final = "not_loaded"
@@ -964,6 +968,49 @@ async def ws_zone_order(
         return
     await layout.async_set_zone_order(msg["controller_id"], msg["order"])
     connection.send_result(msg["id"], {"order": msg["order"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_DEVICE_ORDER,
+        vol.Required("controller_id"): str,
+        vol.Required("zone_idx"): str,
+        vol.Required("order"): [str],
+    }
+)
+@websocket_api.async_response
+async def ws_device_order(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save the order of the actuators of a zone.
+
+    Writes the ramses_cc system schema; ramses_cc then reloads.  The
+    devices are not marked as changed by hand: only their order is.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    try:
+        new_schema = order_devices(
+            entry.options.get(CONF_SCHEMA) or {},
+            msg["controller_id"],
+            msg["zone_idx"],
+            msg["order"],
+        )
+    except ZoneAssignError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    await _save_schema(hass, connection, msg, entry, new_schema)
 
 
 def _schema_problem(schema: dict[str, Any]) -> str | None:
