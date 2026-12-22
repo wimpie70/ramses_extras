@@ -817,6 +817,55 @@ const gatewayRow = (hass, gw, edit = false) => {
     </li>`;
 };
 
+/**
+ * The ramses_cc actions Home Assistant has as buttons on every gateway.
+ * They act on the whole system, so the panel shows them once.
+ */
+export const GATEWAY_ACTIONS = [
+  {
+    service: "discover_known_devices",
+    label: "Discover known devices",
+    title:
+      "Ask the devices in the schema that have not been heard yet to answer. This sends radio messages.",
+    done: "Asked. Devices appear as they answer.",
+  },
+  {
+    service: "force_update",
+    label: "Force update",
+    title:
+      "Update the entities now with what RAMSES RF knows, instead of at the next scheduled update.",
+    done: "Updated.",
+  },
+  {
+    service: "sync_topology",
+    label: "Sync topology",
+    title:
+      "Save the zones, hot water and devices RAMSES RF has learned to the ramses_cc settings now, instead of at the next automatic sync.",
+    done: "Synced.",
+  },
+];
+
+/**
+ * The buttons of the Gateways card, and how the last one went.
+ *
+ * @param {object} a {services (the ones ramses_cc has), busy (the one
+ *   running, or null), note, error}
+ */
+const gatewayActions = (a) => {
+  const buttons = GATEWAY_ACTIONS.filter((x) => a?.services.includes(x.service))
+    .map(
+      (x) => `<button class="assign-btn" data-gateway-action="${x.service}"
+          title="${esc(x.title)}" ${a.busy ? "disabled" : ""}>${
+            a.busy === x.service ? "Working…" : x.label
+          }</button>`,
+    )
+    .join("");
+  if (!buttons) return "";
+  return `<div class="arrange-row">${buttons}</div>
+        ${a.note ? `<p class="ok-note" role="status">${esc(a.note)}</p>` : ""}
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}`;
+};
+
 // The device type a device id prefix usually is, for the type picker.
 const TYPE_BY_PREFIX = {
   "00": "TR0",
@@ -1247,6 +1296,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (gateways.length && pick === "all") {
     parts.push(`<section class="system">
         <div class="system-head"><div class="system-name">Gateways</div></div>
+        ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
         <ul class="devs system-devs">${gateways.map((g) => gatewayRow(hass, g, Boolean(opts.editable))).join("")}</ul>
       </section>`);
   }

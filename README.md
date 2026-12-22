@@ -271,6 +271,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     `ramses_cc` detected it or you added it (`zones/rename`). A blank name
     removes the `_name`, so the zone goes back to the name read from the
     controller, as for a device.
+  - **Gateway actions**: **Discover known devices**, **Force update** and
+    **Sync topology** on the Gateways card run the `ramses_cc` actions of the
+    same name, which Home Assistant has as buttons on each gateway. They act
+    on the whole system, so they are shown once.
   - **Name a device**: a controller (**Rename**), a gateway (✎) or any
     other device (its zone's **Edit device**, or **Add to zone** for one in
     no zone, then the Name box in the dialog and **Save name**) gets

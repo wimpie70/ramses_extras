@@ -32,6 +32,7 @@ const {
   zoneDeviceIds,
   freeZoneIndexes,
   zoneHaName,
+  GATEWAY_ACTIONS,
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
@@ -685,6 +686,8 @@ class RamsesRfUiPanel extends HTMLElement {
     // The controller whose zones are being ordered, and a note to show.
     this._arrange = null;
     this._treeNote = null;
+    // The buttons of the Gateways card: the one running, and its result.
+    this._gatewayAction = { busy: null, note: null, error: null };
     this._timer = null;
     this._loading = false;
     this._settings = new SettingsView();
@@ -1034,6 +1037,24 @@ class RamsesRfUiPanel extends HTMLElement {
     });
   }
 
+  /** A button of the Gateways card: a ramses_cc action. */
+  async _runGatewayAction(service) {
+    const action = GATEWAY_ACTIONS.find((x) => x.service === service);
+    if (!action || this._gatewayAction.busy) return;
+    this._gatewayAction = { busy: service, note: null, error: null };
+    this._render();
+    const result = { busy: null, note: null, error: null };
+    try {
+      await this._hass.callService(DOMAIN, service, {});
+      result.note = `${action.label}: ${action.done}`;
+    } catch (err) {
+      result.error = `${action.label}: ${err?.message || err}`;
+    }
+    this._gatewayAction = result;
+    this._render();
+    this._load();
+  }
+
   /** Whether the name typed in the device dialog is not saved yet. */
   _nameDirty() {
     const a = this._assign;
@@ -1188,6 +1209,11 @@ class RamsesRfUiPanel extends HTMLElement {
         e.stopPropagation();
         this._deleteZone(b.dataset.deleteZone);
       }),
+    );
+    root.querySelectorAll("[data-gateway-action]").forEach((b) =>
+      b.addEventListener("click", () =>
+        this._runGatewayAction(b.dataset.gatewayAction),
+      ),
     );
     root.querySelectorAll("[data-main-tcs]").forEach((b) =>
       b.addEventListener("click", (e) => {
@@ -1870,6 +1896,12 @@ class RamsesRfUiPanel extends HTMLElement {
                     learned: this._learned,
                     phoneColumns: this._phoneColumns,
                     phoneColumnsToggle: true,
+                    gatewayActions: {
+                      ...this._gatewayAction,
+                      services: Object.keys(
+                        this._hass?.services?.[DOMAIN] ?? {},
+                      ),
+                    },
                   },
                 )
               : `${this._foreignNotice()}${
