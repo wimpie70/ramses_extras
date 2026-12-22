@@ -1584,7 +1584,8 @@ class RamsesRfUiPanel extends HTMLElement {
   /**
    * Owner of a device. A gateway (18:) takes any name: a field when
    * new, an edit button once in the schema. Any other device only takes
-   * the owner of a gateway: fixed with one owner, a list with several.
+   * the owner of a gateway: a list with several, or when its owner is
+   * missing or not one of them, else fixed.
    */
   _ownerCell(d, block) {
     const root = this._data?.owner ?? "me";
@@ -1598,9 +1599,13 @@ class RamsesRfUiPanel extends HTMLElement {
     const hgiAccepted = !!this._data?.accepted?.hgi;
     if (!gateway && !hgiAccepted)
       return `<span class="muted" title="Accept the gateway (HGI) first.">–</span>`;
+    // The owner it has is always in the list, also when it is not a
+    // gateway's; with none, a "–" is shown that cannot be picked.
     const choose = (attr, picked) =>
       `<select class="owner-in" ${attr}="${id}" ${busy}
-        title="Owner of a gateway. Another owner marks the device as another owner's, and ramses_cc blocks it.">${owners
+        title="Owner of a gateway. Another owner marks the device as another owner's, and ramses_cc blocks it.">${
+          picked ? "" : '<option value="" selected disabled>–</option>'
+        }${[...new Set([...owners, ...(picked ? [picked] : [])])]
           .map(
             (o) =>
               `<option value="${esc(o)}" ${o === picked ? "selected" : ""}>${esc(o)}</option>`,
@@ -1627,7 +1632,9 @@ class RamsesRfUiPanel extends HTMLElement {
             ? ' <span class="chip off" title="Another owner: ramses_cc blocks it">other</span>'
             : ""
         }`;
-    if (owners.length > 1) return choose("data-set-owner", own ?? root);
+    // A missing owner is not offered on a new device: Accept sets it.
+    const wrong = own ? !owners.includes(own) : d.status !== "new";
+    if (owners.length > 1 || wrong) return choose("data-set-owner", own);
     return own ? esc(own) : '<span class="muted">–</span>';
   }
 
@@ -2053,6 +2060,7 @@ ${HOME_STYLE}
     border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: var(--primary-text-color);
   }
+  select.owner-in { width: auto; max-width: 140px; }
   .act {
     padding: 4px 10px; margin-left: 4px;
     border: 1px solid var(--divider-color);

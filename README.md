@@ -332,7 +332,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   owner of a gateway that had one gives the new name to every device (and the
   schema's own owner) that had the previous owner. Any other
   device takes the owner of an accepted gateway, by default the first one's;
-  with gateways of different owners there is a dropdown to choose from. An
+  with gateways of different owners there is a dropdown to choose from. The
+  dropdown also shows for a device in the schema, a controller too, whose owner is
+  missing or is not one of these; the owner it has stays in the list. An
   owner that is not the schema's own marks the device as another owner's, and
   `ramses_cc` then blocks it.
   The panel asks first when a gateway would get an owner other than the
