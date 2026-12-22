@@ -271,11 +271,13 @@ The cog button on a zone opens **Edit device** for the devices of that zone:
   the device you pick: its name, its zone (**· its zone now**), its type.
 - **Name** + **Save name**: saves only the name. The dialog stays open and says
   **Name saved.**, so you can change the zone or type next.
-- **Zone**: pick another zone (also of another controller) to move it.
+- **Zone**: pick another zone (also of another controller) to move it, or
+  **Other devices (no zone)** to take it out of its zone. It then keeps the type
+  it has, so **Device type** is greyed out.
 - **Device type**: change its type, and with it whether it is the zone's
   sensor or an actuator.
 - **Take out of zone**: moves it to _Other devices_ (`orphans_heat`), out of
-  every zone.
+  every zone, as picking **Other devices (no zone)** and **Save** does.
 - **Save** applies the zone and type and closes; **Cancel** closes. With a name
   typed but not saved, the dialog asks you to save the name first.
 
