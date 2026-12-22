@@ -533,8 +533,17 @@ Pick a name and it is saved at once.
 
 **The device has another owner**, here the Annex controller. `ramses_cc` takes it
 for a neighbour's: it is blocked, and its status is **removed**. If it is yours,
-pick your own owner; `ramses_cc` then takes it back, and may ask you to accept it
-again. If it is a neighbour's, leave it as it is.
+pick your own owner. If it is a neighbour's, leave it as it is.
+
+> [!IMPORTANT]
+> **After you pick your own owner, the device still shows as removed.** The owner
+> is saved, but `ramses_cc` updates the status later, in two steps: first **new**,
+> then **accepted**. To do it now, press **Sync topology** under
+> [Gateways](#gateways) on Home **twice**, and wait for "Synced." each time. Or
+> wait: it takes about 10 minutes, or longer if the device has not been heard yet.
+>
+> **Do not press Accept or Discard** while it shows as new. Accept can move the
+> device to another zone, and Discard removes it from the schema.
 
 <a href="ramses-rf-ui/devices-owner-list.png"><img src="ramses-rf-ui/devices-owner-list.png" width="900" alt="The Owner list of a controller with the owner neighbour: home, neighbour"/></a>
 
