@@ -250,9 +250,12 @@ Either way the zone dialog opens:
 
 - **Name**: optional, saved with **Save name**, see
   [Name a device](#name-a-controller-gateway-or-device).
-- **Zone**: grouped per controller. It starts on the zone the device was
+- **Controller**: the accepted controllers. It starts on the one the device was
+  dropped on, or where the scan saw it, else on the main one (`main_tcs`).
+- **Zone**: the zones of that controller. It starts on the zone the device was
   dropped on, or the zone the scan saw it in. A zone that already has a
-  sensor says **· has a sensor**.
+  sensor says **· has a sensor**. For a controller with no zones, use
+  **Add zone** on it first.
 - **Device type**: what the device is. Sensors (thermostat, DTS92, DTS92E,
   round thermostat TR87RF, analog thermostat) become the zone's **sensor**.
   Actuators (radiator valve, radiator valve 00:, relay BDR91) become one of
@@ -268,16 +271,17 @@ The cog button on a zone opens **Edit device** for the devices of that zone:
 <a href="ramses-rf-ui/dialog-edit-device-picker.png"><img src="ramses-rf-ui/dialog-edit-device-picker.png" width="460"/></a>
 
 - **Device**: pick which device of the zone to edit. The other fields follow
-  the device you pick: its name, its zone (**· its zone now**), its type.
+  the device you pick: its name, its controller, its zone (**· its zone now**),
+  its type.
 - **Name** + **Save name**: saves only the name. The dialog stays open and says
   **Name saved.**, so you can change the zone or type next.
-- **Zone**: pick another zone (also of another controller) to move it, or
-  **Other devices (no zone)** to take it out of its zone. It then keeps the type
-  it has, so **Device type** is greyed out.
+- **Controller**: starts on the one the device is in. Pick another accepted
+  controller to move the device there; **Zone** then lists its zones.
+- **Zone**: pick another zone to move it.
 - **Device type**: change its type, and with it whether it is the zone's
   sensor or an actuator.
 - **Take out of zone**: moves it to _Other devices_ (`orphans_heat`), out of
-  every zone, as picking **Other devices (no zone)** and **Save** does.
+  every zone.
 - **Save** applies the zone and type and closes; **Cancel** closes. With a name
   typed but not saved, the dialog asks you to save the name first.
 
