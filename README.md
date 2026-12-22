@@ -282,8 +282,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     as the device's name (`devices/name`). The panel then shows it instead of
     the Home Assistant name. It is better to rename the entity in Home
     Assistant than to set the name here; a blank name removes it. The name
-    box starts from the schema name, else the Home Assistant entity name, and
-    a note under it says that saving overwrites the entity name (rename it in
+    box starts from the schema name (the Home Assistant name is shown greyed),
+    and a note under it says that saving overwrites the entity name (rename it in
     Home Assistant and regenerate the entity ids instead). Zones work the same
     way. **Save name** saves only the name and leaves the dialog open, so the
     zone or type can be changed next with **Save**.
