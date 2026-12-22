@@ -7,6 +7,10 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import {
+  assignDialog,
+  OTHER_DEVICES,
+} from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
 const CTL = '01:145038';
 const TRV = '04:056053';
@@ -119,5 +123,56 @@ describe('device dialog: Save name', () => {
     expect(panel._treeError).toBeNull();
     expect(panel._render).not.toHaveBeenCalled();
     expect(panel._assign).not.toBeNull();
+  });
+});
+
+describe('device dialog: Other devices as the zone', () => {
+  const html = (panel) => {
+    const box = document.createElement('div');
+    box.innerHTML = assignDialog(panel._hass, panel._tree, panel._assign);
+    return box;
+  };
+
+  test('is offered for a device in a zone only', () => {
+    const option = `#assign-zone option[value="${OTHER_DEVICES}"]`;
+
+    expect(html(open(TRV, jest.fn())).querySelector(option)).not.toBeNull();
+    expect(html(open(FREE, jest.fn())).querySelector(option)).toBeNull();
+  });
+
+  test('picked, it is selected and the type cannot be changed', () => {
+    const panel = open(TRV, jest.fn());
+    expect(html(panel).querySelector('#assign-type').disabled).toBe(false);
+
+    panel._assign.zone = OTHER_DEVICES;
+
+    expect(html(panel).querySelector('#assign-zone').value).toBe(OTHER_DEVICES);
+    expect(html(panel).querySelector('#assign-type').disabled).toBe(true);
+  });
+
+  test('Save takes the device out of its zone', async () => {
+    const callWS = jest.fn().mockResolvedValue({});
+    const panel = open(TRV, callWS);
+    panel._assign.zone = OTHER_DEVICES;
+
+    panel._saveAssign();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(callWS.mock.calls).toEqual([
+      [{ type: 'ramses_extras/ramses_rf_ui/zones/remove', device_id: TRV }],
+    ]);
+    expect(panel._assign).toBeNull();
+  });
+
+  test('an unsaved name is still asked for first', () => {
+    const callWS = jest.fn();
+    const panel = open(TRV, callWS);
+    panel._assign.zone = OTHER_DEVICES;
+    panel._assign.name = 'Radiator';
+
+    panel._saveAssign();
+
+    expect(callWS).not.toHaveBeenCalled();
+    expect(panel._assign.error).toMatch('Save the name first');
   });
 });

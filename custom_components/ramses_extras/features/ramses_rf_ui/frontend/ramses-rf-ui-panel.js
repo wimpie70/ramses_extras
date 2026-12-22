@@ -31,6 +31,7 @@ const {
   zoneDeviceIds,
   freeZoneIndexes,
   zoneHaName,
+  OTHER_DEVICES,
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
@@ -929,7 +930,12 @@ class RamsesRfUiPanel extends HTMLElement {
 
   _saveAssign() {
     const a = this._assign;
-    if (!a || a.busy || this._nameFirst()) return;
+    if (!a || a.busy) return;
+    if (a.from && a.zone === OTHER_DEVICES) {
+      this._removeAssign();
+      return;
+    }
+    if (this._nameFirst()) return;
     const [controller, index] = a.zone.split("|");
     this._sendZoneChange({
       type: "ramses_extras/ramses_rf_ui/zones/assign",
@@ -1365,6 +1371,8 @@ class RamsesRfUiPanel extends HTMLElement {
       ?.addEventListener("click", () => this._saveName());
     root.getElementById("assign-zone")?.addEventListener("change", (e) => {
       this._assign.zone = e.target.value;
+      // The type and the text under it follow the choice.
+      this._render();
     });
     root.getElementById("assign-type")?.addEventListener("change", (e) => {
       this._assign.type = e.target.value;

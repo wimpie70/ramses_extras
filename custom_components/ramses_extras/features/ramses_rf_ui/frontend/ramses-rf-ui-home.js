@@ -859,6 +859,9 @@ export const defaultZoneType = (tree, dev) => {
   return types.includes(byPrefix) ? byPrefix : types[0];
 };
 
+/** The Zone choice of the device dialog for no zone: Other devices. */
+export const OTHER_DEVICES = "other";
+
 /** The zone to offer first: the dropped one, else where the scan saw it. */
 export const defaultZone = (tree, dev, from = null) => {
   if (from) return from;
@@ -875,7 +878,8 @@ export const defaultZone = (tree, dev, from = null) => {
  * @param {object} hass The Home Assistant object.
  * @param {object} tree The systems tree.
  * @param {object} a {device, zone ("<controller>|<index>"), type, from
- *   (its zone, or null), name, nameNow, busy, error}
+ *   (its zone, or null), name, nameNow, busy, error}; `zone` is
+ *   OTHER_DEVICES to take it out of its zone
  */
 export const assignDialog = (hass, tree, a) => {
   const dev = findZoneDevice(tree, a?.device)?.dev;
@@ -905,6 +909,13 @@ export const assignDialog = (hass, tree, a) => {
         : "";
     })
     .join("");
+  // Only for a device in a zone: the others are there already.
+  const otherOption = a.from
+    ? `<option value="${OTHER_DEVICES}" ${
+        a.zone === OTHER_DEVICES ? "selected" : ""
+      }>Other devices (no zone)</option>`
+    : "";
+  const toOther = Boolean(a.from) && a.zone === OTHER_DEVICES;
   const types = tree.zone_device_types ?? [];
   const group = (role, label) =>
     `<optgroup label="${label}">${types
@@ -968,20 +979,24 @@ export const assignDialog = (hass, tree, a) => {
           clear the box to remove the schema name and go back to it. Saving the
           name reloads RAMSES RF.</p>
         <label>Zone
-          <select id="assign-zone" ${a.busy ? "disabled" : ""}>${zoneOptions}</select>
+          <select id="assign-zone" ${a.busy ? "disabled" : ""}>${zoneOptions}${otherOption}</select>
         </label>
         <label>Device type
-          <select id="assign-type" ${a.busy ? "disabled" : ""}>
+          <select id="assign-type" ${a.busy || toOther ? "disabled" : ""}>
             ${group("sensor", "Zone sensor (measures the room)")}
             ${group("actuator", "Actuator (heats the zone)")}
           </select>
         </label>
         <p class="muted">${
-          role === "sensor"
-            ? "It becomes the zone's sensor. "
-            : "It is added to the zone's actuators. "
-        }The type is saved as its <span class="mono">_class</span>.${
-          a.from
+          toOther
+            ? "It leaves its zone and goes to Other devices (orphans_heat), with the type it has now."
+            : `${
+                role === "sensor"
+                  ? "It becomes the zone's sensor. "
+                  : "It is added to the zone's actuators. "
+              }The type is saved as its <span class="mono">_class</span>.`
+        }${
+          a.from && !toOther
             ? " <b>Take out of zone</b> moves it to the orphans (orphans_heat), out of every zone."
             : ""
         } This changes the system schema, as Settings → System schema does,
