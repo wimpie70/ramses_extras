@@ -177,7 +177,7 @@ Every device of the zone is one line:
 | Name       | The schema `_name` if set (with the tag icon), else the Home Assistant name. A long name ends in `…`; hover for the full name and id. |
 | Id         | The RAMSES id, such as `04:056057`.                                                                                                   |
 | **sensor** | The zone's temperature sensor (on wider boxes).                                                                                       |
-| **M**      | Changed by hand in the panel: see [the M mark](#the-m-mark-and-the-tag-icon).                                                         |
+| **M**      | Changed by hand in the panel; hover to see what: see [the M mark](#the-m-mark-and-the-tag-icon).                                      |
 | Reading    | The temperature, and for a valve or relay its heat demand: `20.9° · 48%`.                                                             |
 | Battery    | Green: normal, red: low, grey: not reported, with the level when the device sends it.                                                 |
 
@@ -384,10 +384,36 @@ The zone numbers and the schema stay as they are.
   owner edited. The mark goes away by itself when it says nothing any more,
   for example when the device is back in the zone `ramses_rf` detected for
   it. Devices that only follow a gateway's new owner are not marked.
+  **Hover over the M** to see [what was changed](#what-the-m-mark-tells).
 - **Tag icon** after a name: the name comes from the schema `_name`. Zones
   have no M: a zone's own name is shown by the tag icon.
 
 The marks are kept by Ramses Extras, not in the schema.
+
+#### What the M mark tells
+
+Hover over the **M** with the mouse. The hint has one line for each thing that
+was changed, as it was before → as it is now:
+
+```text
+This device was changed by hand in this panel:
+Zone: Hall (zone 02) → Bathroom (zone 03)
+Type: TRV → BDR
+```
+
+| Line      | Shown when                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------ |
+| **Zone**  | The device was put in a zone, moved or taken out (`no zone`). A move to another controller names both. |
+| **Type**  | Another device type was chosen.                                                                        |
+| **Name**  | The schema `_name` was set, changed or removed (`not set`).                                            |
+| **Owner** | The owner was edited.                                                                                  |
+
+- _Before_ is the value from before the first change, also after several
+  changes. A change that was undone is not listed.
+- A deleted zone is shown by its number only.
+- For a device changed before this was added, only the zone it came from can be
+  shown, when it is known. Otherwise the hint only says that the device was
+  changed by hand.
 
 ### What an edit does (schema only)
 
