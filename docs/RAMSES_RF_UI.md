@@ -213,6 +213,20 @@ Every gateway (HGI) with:
   received and the time of the last one;
 - **OK** or **problem**: its status sensor.
 
+Three buttons act on the whole system. Home Assistant has the same ones on each
+gateway's device page; here they are shown once:
+
+- **Discover known devices**: asks the devices in the schema that have not been
+  heard yet to answer. This sends radio messages.
+- **Force update**: updates the entities now, instead of at the next scheduled
+  update.
+- **Sync topology**: saves the zones, hot water and devices RAMSES RF has
+  learned to the `ramses_cc` settings now, instead of at the next automatic
+  sync.
+
+A button says **Working…** until it is done, then a line under the buttons says
+how it went.
+
 ### Show learned (not in schema)
 
 Home shows the system schema. Tick **Show learned (not in schema)** to also
