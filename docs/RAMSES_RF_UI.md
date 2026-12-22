@@ -41,6 +41,7 @@ It comes as:
   - [Use the controller's zone name](#use-the-controllers-zone-name)
   - [Make main controller](#make-main-controller)
   - [Arrange zones](#arrange-zones)
+  - [Order the devices of a zone](#order-the-devices-of-a-zone)
   - [The M mark and the tag icon](#the-m-mark-and-the-tag-icon)
   - [What an edit does (schema only)](#what-an-edit-does-schema-only)
 - [Device management](#device-management)
@@ -377,6 +378,24 @@ use ◀ ▶. Click **Done** when finished.
 Only the display order changes, for every browser and the dashboard card.
 The zone numbers and the schema stay as they are.
 
+### Order the devices of a zone
+
+When a zone has several valves, or several other devices of the same type, there
+is a small **⇅** on the line between two of them. Click it to swap the two:
+
+<a href="ramses-rf-ui/devices-order.png"><img src="ramses-rf-ui/devices-order.png" width="632" alt="The living room zone before and after a click on the arrows between its two valves: they changed places"/></a>
+
+- The zone's **sensor always comes first**, so it has no arrows.
+- There are arrows only between two devices of the **same type** that are next to
+  each other, not between a valve and a relay.
+- The new order shows at once, and is saved in the system schema (the zone's
+  `actuators`) a moment after the last click. `ramses_cc` then reloads once.
+- The dashboard card shows the same order. The devices get no M mark.
+- When `ramses_cc` adds a device to the zone by itself, it sorts the list by id
+  again.
+
+To move a device to **another zone**, drag it there as before.
+
 ### The M mark and the tag icon
 
 - **M** (orange) on a device: it was changed by hand in the panel: put in a
@@ -674,7 +693,7 @@ demand and modes update live.
 ### What it does not do
 
 The card has none of the editing tools: no Edit device, Add zone, Rename,
-Delete, Arrange zones, Show learned, drag and drop, Device management, Health
+Delete, Arrange zones, ⇅, Show learned, drag and drop, Device management, Health
 or Settings. Those change the system schema, and stay in the panel. The zone
 order you set with **Arrange zones** in the panel is used by the card too.
 
