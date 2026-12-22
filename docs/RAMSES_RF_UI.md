@@ -547,6 +547,11 @@ pick your own owner. If it is a neighbour's, leave it as it is.
 
 <a href="ramses-rf-ui/devices-owner-list.png"><img src="ramses-rf-ui/devices-owner-list.png" width="900" alt="The Owner list of a controller with the owner neighbour: home, neighbour"/></a>
 
+Device management shows the same heads-up above the devices, with the ids, until
+the status is right:
+
+<a href="ramses-rf-ui/devices-owner-saved.png"><img src="ramses-rf-ui/devices-owner-saved.png" width="900" alt="The heads-up: Owner saved, status not updated yet, for the Annex controller"/></a>
+
 **The device has no owner**, here the Living room thermostat. The list shows `–`
 until you pick one. A device that is still new has no list: **Accept** gives it
 its owner.
