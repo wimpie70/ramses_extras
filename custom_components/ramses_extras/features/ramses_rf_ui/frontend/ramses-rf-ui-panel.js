@@ -42,6 +42,9 @@ const {
 // file's URL (default ramses_cc).
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 const REFRESH_MS = 30000;
+// How long a save waits for RAMSES RF to finish reloading.
+const WRITE_WAIT_MS = 30000;
+const WRITE_RETRY_MS = 1500;
 
 const ACCEPT_NOTE = `<div class="note"><strong>Before you accept a device:</strong>
   check that it is detected as bound to the right controller (the Bound
@@ -800,9 +803,19 @@ class RamsesRfUiPanel extends HTMLElement {
         this._treeNote = null;
         // Only the schema view is cached: it is what draws first.
         if (changed && !learned) writeCachedTree(t);
-        if (this._tab === "home" && (changed || hadError)) this._render();
+        // An open dialog is not redrawn: it would close a list being
+        // used. Closing the dialog draws the new tree.
+        if (
+          this._tab === "home" &&
+          (changed || hadError) &&
+          !this._openDialog()
+        )
+          this._render();
       })
       .catch((err) => {
+        // RAMSES RF reloads after a name is saved: keep the open dialog
+        // and the last tree; the next load tries again.
+        if (this._tree && this._openDialog()) return;
         this._treeError = err?.message || String(err);
         if (this._tab === "home") this._render();
       });
@@ -821,7 +834,8 @@ class RamsesRfUiPanel extends HTMLElement {
       const field = this.shadowRoot?.activeElement;
       const typing =
         field?.classList?.contains("owner-in") ||
-        Boolean(field?.closest?.(".dialog"));
+        Boolean(field?.closest?.(".dialog")) ||
+        Boolean(this._openDialog());
       if (this._tab !== "settings" && !typing) this._render();
     }
   }
@@ -855,18 +869,46 @@ class RamsesRfUiPanel extends HTMLElement {
     this._render();
   }
 
-  /** Send a schema change; RAMSES RF reloads, so fetch the tree after. */
-  async _sendZoneChange(msg) {
-    // The open dialog, if any (add-to-zone or add-zone).
-    const a = this._assign || this._addZone || this._renameZone;
+  /** The open dialog, if any (a device, add-zone or rename). */
+  _openDialog() {
+    return this._assign || this._addZone || this._renameZone;
+  }
+
+  /**
+   * Send a schema write. RAMSES RF reloads after each one and refuses a
+   * write meanwhile (`not_loaded`): wait for it, up to WRITE_WAIT_MS.
+   */
+  async _write(msg) {
+    const until = Date.now() + WRITE_WAIT_MS;
+    for (;;) {
+      try {
+        return await this._hass.callWS(msg);
+      } catch (err) {
+        if (err?.code !== "not_loaded" || Date.now() >= until) throw err;
+        await new Promise((resolve) => setTimeout(resolve, WRITE_RETRY_MS));
+      }
+    }
+  }
+
+  /**
+   * Send a schema change; RAMSES RF reloads, so fetch the tree after.
+   * The open dialog closes, unless `onSaved` is given: it then stays
+   * open, and `onSaved` brings it up to date.
+   */
+  async _sendZoneChange(msg, onSaved = null) {
+    const a = this._openDialog();
     if (a) {
       a.busy = true;
       a.error = null;
+      a.note = null;
       this._render();
     }
     try {
-      await this._hass.callWS(msg);
-      this._assign = null;
+      await this._write(msg);
+      if (a && onSaved) {
+        a.busy = false;
+        onSaved(a);
+      } else this._assign = null;
       this._addZone = null;
       this._renameZone = null;
       this._error = null;
@@ -876,7 +918,7 @@ class RamsesRfUiPanel extends HTMLElement {
       }
     } catch (err) {
       const text = err?.message || String(err);
-      const open = this._assign || this._addZone || this._renameZone;
+      const open = this._openDialog();
       if (open) {
         open.busy = false;
         open.error = text;
@@ -1002,20 +1044,30 @@ class RamsesRfUiPanel extends HTMLElement {
     return a.name.trim() !== a.nameNow;
   }
 
-  /** The "Save name" button: the schema `_name`; RAMSES RF reloads. */
+  /**
+   * The "Save name" button: only the schema `_name`. The dialog stays
+   * open, with the zone and type as picked; RAMSES RF reloads.
+   */
   _saveName() {
     const a = this._assign;
-    if (!a || a.busy) return;
-    if (!this._nameDirty()) {
-      this._assign = null;
-      this._render();
-      return;
-    }
-    this._sendZoneChange({
-      type: "ramses_extras/ramses_rf_ui/devices/name",
-      device_id: a.device,
-      name: a.name.trim(),
-    });
+    if (!a || a.busy || !this._nameDirty()) return undefined;
+    const name = a.name.trim();
+    return this._sendZoneChange(
+      {
+        type: "ramses_extras/ramses_rf_ui/devices/name",
+        device_id: a.device,
+        name,
+      },
+      (dialog) => {
+        dialog.name = name;
+        dialog.nameNow = name;
+        dialog.schemaName = name;
+        dialog.note = name ? "Name saved." : "Name removed.";
+        // Show it at once; the next load brings the same from the schema.
+        const node = findDeviceNode(this._tree, dialog.device);
+        if (node) node.schema_name = name;
+      },
+    );
   }
 
   /** Zone changes wait for the name, which is saved on its own. */
@@ -1305,6 +1357,8 @@ class RamsesRfUiPanel extends HTMLElement {
     });
     root.getElementById("assign-name")?.addEventListener("input", (e) => {
       this._assign.name = e.target.value;
+      this._assign.note = null;
+      root.querySelector(".ok-note")?.remove();
     });
     root
       .querySelector("[data-assign-name]")

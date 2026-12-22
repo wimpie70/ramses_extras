@@ -278,7 +278,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     box starts from the schema name, else the Home Assistant entity name, and
     a note under it says that saving overwrites the entity name (rename it in
     Home Assistant and regenerate the entity ids instead). Zones work the same
-    way.
+    way. **Save name** saves only the name and leaves the dialog open, so the
+    zone or type can be changed next with **Save**.
   - **Delete a zone**: the **Delete** button on a zone (next to **Rename**),
     after a confirmation.
     Its devices are not lost: they go to `orphans_heat`, as when taken out

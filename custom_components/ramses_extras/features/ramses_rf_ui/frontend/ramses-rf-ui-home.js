@@ -958,6 +958,7 @@ export const assignDialog = (hass, tree, a) => {
             <button data-assign-name ${a.busy ? "disabled" : ""}>Save name</button>
           </span>
         </label>
+        ${a.note ? `<p class="ok-note" role="status">${esc(a.note)}</p>` : ""}
         <p class="warn-note">This overwrites the Home Assistant entity name,
           through <span class="mono">_name</span> in the schema. It is better
           to rename it in Home Assistant, and regenerate the entity ids there.</p>
@@ -1489,6 +1490,7 @@ export const HOME_STYLE = `
     background: var(--secondary-background-color); color: var(--primary-text-color);
   }
   .warn-note { margin: 0; font-size: 12px; color: var(--warning-color, #ffa600); }
+  .ok-note { margin: 0; font-size: 12px; color: var(--success-color, #43a047); }
   .name-row { display: flex; gap: 8px; }
   .name-row input { flex: 1; min-width: 0; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
