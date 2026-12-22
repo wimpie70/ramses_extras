@@ -672,6 +672,8 @@ class RamsesRfUiPanel extends HTMLElement {
     this._owners = new Map();
     // The owner save in flight (a click on another button waits for it).
     this._ownerSaving = null;
+    // Devices whose owner was picked in the list.
+    this._ownerFixed = new Set();
     // The open add-to-zone dialog, and whether a device is being dragged.
     this._assign = null;
     this._addZone = null;
@@ -1582,6 +1584,35 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
+   * Heads-up for a device that has the right owner again. ramses_cc
+   * corrects its status later, one step at each check: removed, new,
+   * accepted. Accept is not the way: it places the device anew, where
+   * the scan has it. A new device is only named when its owner was
+   * picked here: any other one does need Accept.
+   */
+  _ownerFixedNote() {
+    const root = this._data?.root_owner;
+    const ids = (this._data?.devices ?? [])
+      .filter(
+        (d) =>
+          d.in_schema &&
+          d.schema_owner === root &&
+          !d.device_id.startsWith("18:") &&
+          (d.status === "removed" ||
+            (d.status === "new" && this._ownerFixed.has(d.device_id))),
+      )
+      .map((d) => d.device_id);
+    if (!ids.length) return "";
+    return `<div class="note heads-up"><strong>Owner saved, status not updated
+      yet:</strong> <span class="mono">${ids.map(esc).join(", ")}</span>.
+      ramses_cc corrects the status in two steps: removed → new → accepted.
+      Press <b>Sync topology</b> on the gateway (HGI) <b>twice</b>, or wait
+      about 10 minutes. <b>Do not press Accept or Discard</b> meanwhile:
+      Accept can move the device to another zone, and Discard removes it
+      from the schema.</div>`;
+  }
+
+  /**
    * Owner of a device. A gateway (18:) takes any name: a field when
    * new, an edit button once in the schema. Any other device only takes
    * the owner of a gateway: a list with several, or when its owner is
@@ -1809,7 +1840,7 @@ class RamsesRfUiPanel extends HTMLElement {
                     phoneColumnsToggle: true,
                   },
                 )
-              : `${this._foreignNotice()}${
+              : `${this._foreignNotice()}${this._ownerFixedNote()}${
                   this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
                 }
         ${this._error ? `<div class="error">${esc(this._error)}</div>` : ""}
@@ -1913,6 +1944,7 @@ class RamsesRfUiPanel extends HTMLElement {
         const id = i.dataset.setOwner;
         this._busy.add(id);
         this._error = null;
+        this._ownerFixed.add(id);
         await this._saveOwner(id, i.value);
         this._busy.delete(id);
         await this._load();
@@ -2041,6 +2073,7 @@ ${HOME_STYLE}
     border-radius: 4px; background: var(--secondary-background-color);
     color: var(--primary-text-color);
   }
+  .note.heads-up { border-left-color: var(--warning-color, #ffa600); }
   .chip {
     display: inline-block; font-size: 12px; padding: 1px 8px;
     margin: 1px 2px 1px 0; border-radius: 10px;

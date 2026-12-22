@@ -104,5 +104,44 @@ describe('Owner column', () => {
     select.dispatchEvent(new Event('change'));
     await new Promise((resolve) => setTimeout(resolve));
     expect(panel._saveOwner).toHaveBeenCalledWith(CTL, 'me');
+    expect(panel._ownerFixed.has(CTL)).toBe(true);
+  });
+});
+
+describe('Heads-up after an owner is corrected', () => {
+  const noteOf = (row, picked = false) => {
+    const panel = panelWith({ schema_owner: 'me', ...row });
+    if (picked) panel._ownerFixed.add(row.device_id ?? CTL);
+    return panel._ownerFixedNote();
+  };
+
+  test('names a device with the right owner that is still removed', () => {
+    const note = noteOf({ status: 'removed' });
+    expect(note).toContain(CTL);
+    expect(note).toContain('Sync topology');
+    expect(note).toContain('Do not press Accept or Discard');
+  });
+
+  test('stays while it is new, only when its owner was picked here', () => {
+    expect(noteOf({ status: 'new' }, true)).toContain(CTL);
+    expect(noteOf({ status: 'new' })).toBe('');
+  });
+
+  test.each([
+    ['accepted again', { status: 'accepted' }],
+    ['of another owner', { status: 'removed', schema_owner: 'neighbour' }],
+    ['not in the schema', { status: 'removed', in_schema: false }],
+    ['a gateway', { status: 'removed', device_id: '18:006402' }],
+  ])('not for a device that is %s', (_, row) => {
+    expect(noteOf(row, true)).toBe('');
+  });
+
+  test('is on the page, above the devices', () => {
+    const panel = panelWith({ schema_owner: 'me', status: 'removed' });
+    const root = document.createElement('div');
+    panel.shadowRoot = root;
+    root.getElementById = (id) => root.querySelector(`#${id}`);
+    panel._render();
+    expect(root.querySelector('.heads-up').textContent).toContain(CTL);
   });
 });
