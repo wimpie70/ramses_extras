@@ -41,5 +41,5 @@
 ## 📋 Requirements
 
 - Home Assistant >=2026.1.0
-- Ramses RF (ramses_cc) v0.52.1+
+- Ramses RF (ramses_cc) v0.61.7+ (not yet released — pre-release or master build until then)
 - Python 3.13
