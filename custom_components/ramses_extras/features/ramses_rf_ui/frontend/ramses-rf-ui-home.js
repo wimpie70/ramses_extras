@@ -1439,13 +1439,23 @@ export const HOME_STYLE = `
   .devs li.click:hover { background: var(--secondary-background-color); }
   /* The swap arrows sit on the thin line between two rows; the area to
      click or tap is larger than the arrows. */
-  .devs li:has(> .swap) { position: relative; padding-bottom: 7px; }
+  .devs li:has(> .swap) {
+    position: relative; padding-bottom: 7px; border-bottom-color: transparent;
+  }
+  /* The line itself, with a gap for the arrows. */
+  .devs li:has(> .swap)::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
+    border-bottom: 1px dashed var(--divider-color); pointer-events: none;
+    mask: linear-gradient(90deg, #000 calc(50% - 11px), transparent 0 calc(50% + 11px), #000 0);
+  }
+  /* Not in the picture of the row under the mouse while it is dragged. */
+  .devs li.dragged > .swap { display: none; }
   .devs li:has(> .swap) + li { padding-top: 7px; }
   .swap {
     position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
     z-index: 1; padding: 0 5px; border: none; font: inherit; font-size: 12px;
     line-height: 13px; cursor: pointer; color: var(--secondary-text-color);
-    background: var(--primary-background-color);
+    background: none;
   }
   .swap::after { content: ""; position: absolute; inset: -5px -16px; }
   .swap:hover { color: var(--primary-color); }

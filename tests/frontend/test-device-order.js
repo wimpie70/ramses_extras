@@ -144,3 +144,27 @@ describe('Saving the order', () => {
     expect(panel._treeNote).toContain('Try again.');
   });
 });
+
+describe('Dragging a device to another zone', () => {
+  test('leaves the arrows out of the picture under the mouse', () => {
+    const Panel = customElements.get('ramses-rf-ui-panel');
+    const panel = new Panel();
+    const root = document.createElement('div');
+    root.getElementById = (id) => root.querySelector(`#${id}`);
+    root.innerHTML = renderHome(hass, treeWith(valves()), null, null, {
+      editable: true,
+    });
+    panel._hass = hass;
+    panel._tree = treeWith(valves());
+    panel._bindAssign(root);
+    const row = root.querySelector(`[data-drag-device="${A}"]`);
+    const start = new Event('dragstart');
+    start.dataTransfer = { setData: jest.fn() };
+
+    row.dispatchEvent(start);
+    expect(row.classList.contains('dragged')).toBe(true);
+
+    row.dispatchEvent(new Event('dragend'));
+    expect(row.classList.contains('dragged')).toBe(false);
+  });
+});

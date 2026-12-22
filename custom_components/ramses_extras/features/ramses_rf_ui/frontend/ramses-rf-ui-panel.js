@@ -1275,8 +1275,10 @@ class RamsesRfUiPanel extends HTMLElement {
         this._dragId = id;
         e.dataTransfer.setData("text/plain", id);
         e.dataTransfer.effectAllowed = "move";
+        el.classList.add("dragged");
       });
       el.addEventListener("dragend", () => {
+        el.classList.remove("dragged");
         this._dragging = false;
         clearTargets();
       });
