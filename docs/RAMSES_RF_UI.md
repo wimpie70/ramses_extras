@@ -248,7 +248,8 @@ Either way the zone dialog opens:
 
 <a href="ramses-rf-ui/dialog-add-to-zone.png"><img src="ramses-rf-ui/dialog-add-to-zone.png" width="460"/></a>
 
-- **Name**: optional, see [Name a device](#name-a-controller-gateway-or-device).
+- **Name**: optional, saved with **Save name**, see
+  [Name a device](#name-a-controller-gateway-or-device).
 - **Zone**: grouped per controller. It starts on the zone the device was
   dropped on, or the zone the scan saw it in. A zone that already has a
   sensor says **· has a sensor**.
@@ -268,13 +269,18 @@ The cog button on a zone opens **Edit device** for the devices of that zone:
 
 - **Device**: pick which device of the zone to edit. The other fields follow
   the device you pick: its name, its zone (**· its zone now**), its type.
-- **Name** + **Save name**: set its name (saved on its own, at once).
+- **Name** + **Save name**: saves only the name. The dialog stays open and says
+  **Name saved.**, so you can change the zone or type next.
 - **Zone**: pick another zone (also of another controller) to move it.
 - **Device type**: change its type, and with it whether it is the zone's
   sensor or an actuator.
 - **Take out of zone**: moves it to _Other devices_ (`orphans_heat`), out of
   every zone.
-- **Save** applies the zone and type; **Cancel** closes.
+- **Save** applies the zone and type and closes; **Cancel** closes. With a name
+  typed but not saved, the dialog asks you to save the name first.
+
+RAMSES RF reloads after each save. A save made while it reloads shows
+**Saving…** and goes through once it is back.
 
 On a computer you can also drag a device from one zone onto another, or onto
 _Other devices_ to take it out. On a phone, use Edit device.
@@ -541,7 +547,8 @@ which leaves room for longer names, the zone tools with their labels, and
 | <a href="ramses-rf-ui/phone-two.png"><img src="ramses-rf-ui/phone-two.png" width="240"/></a> | <a href="ramses-rf-ui/phone-one.png"><img src="ramses-rf-ui/phone-one.png" width="240"/></a> | <a href="ramses-rf-ui/phone-landscape.png"><img src="ramses-rf-ui/phone-landscape.png" width="400"/></a> |
 
 On a narrow zone box, long device names end in `…`; the type badge, id,
-reading and battery stay on the same line.
+reading and battery stay on the same line. Under _Other devices_, the reading,
+battery, **seen in zone** and **Add to zone** go on a second line on a phone.
 
 It follows the Home Assistant theme, light or dark:
 
