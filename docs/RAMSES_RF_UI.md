@@ -395,11 +395,7 @@ The marks are kept by Ramses Extras, not in the schema.
 Hover over the **M** with the mouse. The hint has one line for each thing that
 was changed, as it was before → as it is now:
 
-```text
-This device was changed by hand in this panel:
-Zone: Hall (zone 02) → Bathroom (zone 03)
-Type: TRV → BDR
-```
+<a href="ramses-rf-ui/m-mark-hint.png"><img src="ramses-rf-ui/m-mark-hint.png" width="600" alt="The hint on the M of a relay: Zone: Hall (zone 02) → Bathroom (zone 03), Type: TRV → BDR"/></a>
 
 | Line      | Shown when                                                                                             |
 | --------- | ------------------------------------------------------------------------------------------------------ |
