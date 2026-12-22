@@ -720,7 +720,8 @@ class RamsesRfUiPanel extends HTMLElement {
   set hass(hass) {
     // HA can set an empty hass before the real one: keep the last one.
     if (!hass) return;
-    const first = !this._hass;
+    const before = this._hass;
+    const first = !before;
     this._hass = hass;
     this._settings.hass = hass;
     if (first) {
@@ -731,8 +732,7 @@ class RamsesRfUiPanel extends HTMLElement {
     // A device renamed in HA: show the new name.
     else if (
       (this._tab === "devices" || this._tab === "health") &&
-      this._namesFrom !== undefined &&
-      hass.devices !== this._namesFrom
+      hass.devices !== before?.devices
     )
       this._render();
   }
@@ -1623,29 +1623,17 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * RAMSES id -> the device's name in Home Assistant (the user's own
-   * name if set). Read from HA's device registry, matched by the
-   * ramses_cc identifier; ids with no other name are left out.
+   * A device's name: the schema's, else the one Home Assistant has for
+   * it, found the same way as on Home.
    */
-  /** A device's name: the one set in the panel, else HA's. */
   _nameOf(id) {
-    return this._tree?.device_names?.[id] || this._deviceNames().get(id);
-  }
-
-  _deviceNames() {
-    const devices = this._hass?.devices;
-    if (devices === this._namesFrom) return this._names;
-    const names = new Map();
-    for (const dev of Object.values(devices || {})) {
-      for (const [domain, id] of dev.identifiers || []) {
-        if (domain !== DOMAIN) continue;
-        const name = dev.name_by_user || dev.name;
-        if (name && name !== id) names.set(id, name);
-      }
-    }
-    this._namesFrom = devices;
-    this._names = names;
-    return names;
+    return (
+      this._tree?.device_names?.[id] ||
+      deviceHaName(
+        this._hass,
+        findDeviceNode(this._tree, id) ?? { id, entities: [] },
+      )
+    );
   }
 
   _devices() {
