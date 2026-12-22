@@ -53,6 +53,9 @@ EXPECTED_WARNINGS: list[str] = [
     "aiohttp.server",
     # ramses_rf: device not in known_list (expected during fresh_start + discovery)
     "not an allowed device_id",
+    # ramses_cc: foreign-owner accept warning — R173 triggers it
+    # intentionally to verify it fires (issue 1428)
+    "accepted with owner",
     "unwanted or invalid",
     # HA: orphaned task exceptions during rapid reload cycles (transient)
     "Task exception was never retrieved",
