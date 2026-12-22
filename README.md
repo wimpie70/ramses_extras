@@ -357,12 +357,16 @@ Each tab has its own browser history entry (`#home`, `#devices`, `#health`,
 of leaving the panel.
 
 **Dashboard**: the Home view is also a card, `custom:ramses-rf-ui-home-card`
-(options `controller`, `show_other_devices`, `title`), and a dashboard,
+(options `controller`, `show_other_devices`, `title`, `phone_columns`), and
+a dashboard,
 _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 `custom:ramses-rf-ui`), with a view per controller when there are several.
 
 The layout adapts to phones (portrait and landscape), tablets and large
-monitors, and follows the Home Assistant theme (light, dark).
+monitors, and follows the Home Assistant theme (light, dark). On a phone in
+portrait the zones are shown two per row; **Zones per row** at the top of
+the Home tab (shown only at phone width, kept per browser) switches to one
+per row, as does `phone_columns: 1` on the card.
 
 **Enabling**: _Ramses Extras → Configure → Enable/Disable Features →
 RAMSES RF UI_ (off by default). Its settings, _Feature: RAMSES RF

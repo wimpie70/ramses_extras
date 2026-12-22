@@ -744,7 +744,7 @@ const systemCard = (hass, sys, opts = {}) => {
       }
       ${
         sys.zones.length || sys.dhw
-          ? `<div class="zones">
+          ? `<div class="zones ${opts.phoneColumns === 1 ? "phone-one" : ""}">
         ${sys.zones
           .map((z, n) =>
             zoneBox(hass, z, {
@@ -1146,6 +1146,19 @@ export const renameZoneDialog = (tree, a) => {
  *   dialog; addZone: the open add-zone dialog; arrange: the
  *   controller whose zones are being ordered}
  */
+/**
+ * The 1 or 2 zones per row switch. Shown only on a phone-width view
+ * (CSS), where it applies; wider views keep their own number.
+ */
+const phoneColumnsToggle = (opts) => {
+  const cols = opts.phoneColumns === 1 ? 1 : 2;
+  const btn = (n) =>
+    `<button class="filter ${cols === n ? "on" : ""}" data-phone-cols="${n}"
+      aria-pressed="${cols === n}">${n}</button>`;
+  return `<div class="phone-cols" role="group"
+      aria-label="Zones per row on a phone">Zones per row ${btn(1)}${btn(2)}</div>`;
+};
+
 export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (error) return `<div class="error">${esc(error)}</div>`;
   if (!hass || !Array.isArray(tree?.systems)) {
@@ -1159,12 +1172,16 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
   const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
   if (many) parts.unshift(systemPicker(hass, tree.systems, pick));
-  // Only where the caller offers it (the panel, not the dashboard card).
+  // Only where the caller offers them (the panel, not the dashboard card).
+  const tools = [];
   if (typeof opts.learned === "boolean")
-    parts.unshift(`<label class="learned-toggle"
+    tools.push(`<label class="learned-toggle"
       title="Also show the zones and devices ramses_rf has learned, that are not in the schema">
       <input type="checkbox" data-learned ${opts.learned ? "checked" : ""}>
       Show learned (not in schema)</label>`);
+  if (opts.phoneColumnsToggle) tools.push(phoneColumnsToggle(opts));
+  if (tools.length)
+    parts.unshift(`<div class="home-tools">${tools.join("")}</div>`);
   const canAssign =
     Boolean(opts.editable) && tree.systems.some((s) => s.zones.length);
   // Also empty when editable: a zone device dropped here is taken out.
@@ -1243,6 +1260,15 @@ export const HOME_STYLE = `
     display: flex; align-items: center; gap: 6px;
     font-size: 13px; color: var(--secondary-text-color);
   }
+  .home-tools {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    justify-content: space-between; margin-bottom: 8px;
+  }
+  .phone-cols {
+    display: none; align-items: center; gap: 6px;
+    font-size: 13px; color: var(--secondary-text-color);
+  }
+  .phone-cols .filter { padding: 2px 10px; }
   .manual {
     display: inline-block;
     margin-left: 6px;
@@ -1484,14 +1510,17 @@ export const HOME_STYLE = `
 
   /* ---- Sizes: last, so they override the rules above. ---- */
   /* Phone (portrait) or a narrow dashboard column: two compact zones
-     per row, mode/preset/count on their own row under the controller
-     name, and the zone's Rename/Delete as icons only. */
+     per row (or one, when set so), and mode/preset/count on their own
+     row under the controller name. */
   @container home (max-width: 560px) {
     .system { padding: 10px; margin-bottom: 12px; }
     .system-name { font-size: 18px; }
     .stats { width: 100%; justify-content: space-between; margin-left: 0; }
     .stats .stat:first-child { padding-left: 0; border-left: none; }
     .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    /* Set to one zone per row (panel switch, card phone_columns: 1). */
+    .zones.phone-one { grid-template-columns: minmax(0, 1fr); }
+    .phone-cols { display: flex; }
     .zone { padding: 8px; gap: 6px; }
     .zone-head > div { min-width: 0; }
     .zone-name { font-size: 14px; overflow-wrap: anywhere; }
