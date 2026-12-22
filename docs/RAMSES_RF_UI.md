@@ -508,6 +508,8 @@ The **Owner** column is the `_owner` of the device in the schema. It is how
 - Every **other device** takes the owner of an accepted gateway: `–` until a
   gateway is accepted, then the first gateway's owner, or a list to choose
   from when gateways have different owners.
+- The list also shows when the owner a device has in the schema is
+  [missing or another one](#correct-the-owner-of-a-device).
 - A device whose owner is not the schema's own is treated as someone else's,
   and `ramses_cc` blocks it.
 
@@ -522,6 +524,32 @@ Device management says so, explains why no device is detected, and offers
 **Set the schema's owner to "…"**:
 
 <a href="ramses-rf-ui/devices-foreign.png"><img src="ramses-rf-ui/devices-foreign.png" width="900"/></a>
+
+#### Correct the owner of a device
+
+With one owner in use, the owner of a controller, valve, thermostat or relay is
+plain text: there is nothing else to choose. It becomes a list in two cases.
+Pick a name and it is saved at once.
+
+**The device has another owner**, here the Annex controller. `ramses_cc` takes it
+for a neighbour's: it is blocked, and its status is **removed**. If it is yours,
+pick your own owner; `ramses_cc` then takes it back, and may ask you to accept it
+again. If it is a neighbour's, leave it as it is.
+
+<a href="ramses-rf-ui/devices-owner-list.png"><img src="ramses-rf-ui/devices-owner-list.png" width="900" alt="The Owner list of a controller with the owner neighbour: home, neighbour"/></a>
+
+**The device has no owner**, here the Living room thermostat. The list shows `–`
+until you pick one. A device that is still new has no list: **Accept** gives it
+its owner.
+
+<a href="ramses-rf-ui/devices-owner-missing.png"><img src="ramses-rf-ui/devices-owner-missing.png" width="900" alt="The Owner list of a thermostat without an owner: –, home"/></a>
+
+The list has the schema's own owner, the owners of the accepted gateways and the
+owner the device has now. Another name cannot be typed, because a typing error
+would block your own device.
+
+A **second controller** can have another owner, but only do that for a
+neighbour's: two controllers of your own need the same owner, the schema's own.
 
 ---
 
