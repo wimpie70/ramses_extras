@@ -321,7 +321,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that on its Home row; in edit mode a **Use
   controller name** button puts the controller's name in the schema. The table
-  shows the zone a device was seen in next to its controller.
+  shows the zone a device was seen in next to its controller. A controller has
+  no parent, so its own **Bound to** is always –.
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.

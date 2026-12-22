@@ -146,6 +146,15 @@ const HEAT_PREFIXES = [
   "22:", "30:", "34:",
 ];
 
+const isController = (d) =>
+  /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
+
+/**
+ * The device a scan entry is bound to. Nothing for a controller: the
+ * scan then has a device it controls there, not a parent.
+ */
+const boundTo = (d) => (isController(d) ? null : d.bound_to);
+
 /**
  * Why a new device cannot be accepted yet, or null. ramses_cc does not
  * check the order, so the panel does: the gateway (HGI), then a
@@ -157,7 +166,7 @@ const acceptBlock = (d, accepted) => {
   if (!accepted || d.status !== "new") return null;
   const id = String(d.device_id);
   if (id.startsWith("18:")) return null;
-  if (id.startsWith("01:") || id.startsWith("23:") || d.likely_type === "CTL")
+  if (isController(d))
     return accepted.hgi ? null : "Accept the gateway (HGI) first.";
   const heat =
     HEAT_TYPES.has(d.likely_type) ||
@@ -1564,7 +1573,7 @@ class RamsesRfUiPanel extends HTMLElement {
         d.device_id,
         this._nameOf(d.device_id),
         d.likely_type,
-        d.bound_to,
+        boundTo(d),
         d.owner,
       ]
         .filter(Boolean)
@@ -1689,8 +1698,8 @@ class RamsesRfUiPanel extends HTMLElement {
           }
           ${d.faked ? '<span class="chip">faked</span>' : ""}
           ${health}</td>
-        <td class="mono">${esc(d.bound_to || "–")}${
-          d.zone_index
+        <td class="mono">${esc(boundTo(d) || "–")}${
+          d.zone_index && !isController(d)
             ? ` <span class="muted" title="Zone seen in its packets">· zone ${esc(d.zone_index)}</span>`
             : ""
         }</td>
