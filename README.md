@@ -285,8 +285,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     of a zone, and can be put in another zone again.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
-    shows an orange **M**. Devices that only follow a gateway's new owner
-    are not marked.
+    shows an orange **M**. Hover over it to see what was changed: the
+    zone, type, name or owner, before → now. Devices that only follow a
+    gateway's new owner are not marked.
     A zone has no M: a zone name set with `_name` is marked by the tag icon
     after the name. The marks are kept by Ramses Extras, not in the
     schema: ramses_cc's `_skipped` trait would put the device on its block
