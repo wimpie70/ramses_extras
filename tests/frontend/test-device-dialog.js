@@ -7,10 +7,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
-import {
-  assignDialog,
-  OTHER_DEVICES,
-} from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
+import { assignDialog } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
 const CTL = '01:145038';
 const TRV = '04:056053';
@@ -126,53 +123,81 @@ describe('device dialog: Save name', () => {
   });
 });
 
-describe('device dialog: Other devices as the zone', () => {
-  const html = (panel) => {
+describe('device dialog: Controller', () => {
+  const sys = (id, indexes, extra = {}) => ({
+    id,
+    devices: [],
+    entities: [],
+    accepted: true,
+    main: false,
+    zones: indexes.map((index) => ({ index, devices: [], entities: [] })),
+    ...extra,
+  });
+  const [A, MAIN, EMPTY, NEW] = ['01:000001', '01:000002', '01:000003', '01:000004'];
+
+  /** The panel on a tree of four controllers; TRV is in zone 05 of A. */
+  const openMany = (device, zone = null, hint = null) => {
+    const panel = open(device, jest.fn().mockResolvedValue({}));
+    const systems = [
+      sys(A, ['04', '05']),
+      sys(MAIN, ['00', '01'], { main: true }),
+      sys(EMPTY, []),
+      sys(NEW, ['00'], { accepted: false }),
+    ];
+    systems[0].zones[1].devices = [{ id: TRV, type: 'TRV', entities: [] }];
+    panel._tree = { ...panel._tree, systems };
+    panel._tree.other_devices[0].suggested_zone = hint;
+    panel._assign = null;
+    panel._openAssign(device, zone);
+    return panel;
+  };
+  const selects = (panel) => {
     const box = document.createElement('div');
     box.innerHTML = assignDialog(panel._hass, panel._tree, panel._assign);
-    return box;
+    const values = (id) => [...box.querySelectorAll(`#${id} option`)].map((o) => o.value);
+    return {
+      box,
+      controllers: values('assign-controller'),
+      zones: values('assign-zone'),
+    };
   };
 
-  test('is offered for a device in a zone only', () => {
-    const option = `#assign-zone option[value="${OTHER_DEVICES}"]`;
+  test('lists the accepted controllers only, and the zones of the one picked', () => {
+    const { controllers, zones } = selects(openMany(FREE));
 
-    expect(html(open(TRV, jest.fn())).querySelector(option)).not.toBeNull();
-    expect(html(open(FREE, jest.fn())).querySelector(option)).toBeNull();
+    expect(controllers).toEqual([A, MAIN, EMPTY]);
+    expect(zones).toEqual([`${MAIN}|00`, `${MAIN}|01`]);
   });
 
-  test('picked, it is selected and the type cannot be changed', () => {
-    const panel = open(TRV, jest.fn());
-    expect(html(panel).querySelector('#assign-type').disabled).toBe(false);
-
-    panel._assign.zone = OTHER_DEVICES;
-
-    expect(html(panel).querySelector('#assign-zone').value).toBe(OTHER_DEVICES);
-    expect(html(panel).querySelector('#assign-type').disabled).toBe(true);
+  test('starts on the main controller for a device in no zone', () => {
+    expect(openMany(FREE)._assign).toMatchObject({ controller: MAIN, zone: `${MAIN}|00` });
   });
 
-  test('Save takes the device out of its zone', async () => {
-    const callWS = jest.fn().mockResolvedValue({});
-    const panel = open(TRV, callWS);
-    panel._assign.zone = OTHER_DEVICES;
+  test('starts on the controller and zone a device is in', () => {
+    expect(openMany(TRV)._assign).toMatchObject({ controller: A, zone: `${A}|05` });
+  });
 
+  test('starts where the scan saw it, or on the zone dropped on', () => {
+    const hint = { controller: A, index: '05' };
+
+    expect(openMany(FREE, null, hint)._assign.zone).toBe(`${A}|05`);
+    expect(openMany(FREE, `${MAIN}|01`, hint)._assign.zone).toBe(`${MAIN}|01`);
+  });
+
+  test('a controller that is not accepted falls back to the main one', () => {
+    const hint = { controller: NEW, index: '00' };
+
+    expect(openMany(FREE, null, hint)._assign.zone).toBe(`${MAIN}|00`);
+    expect(openMany(FREE, `${NEW}|00`)._assign.zone).toBe(`${MAIN}|00`);
+  });
+
+  test('a controller with no zones cannot be saved to', () => {
+    const panel = openMany(FREE);
+    panel._assign.controller = EMPTY;
+    panel._assign.zone = '';
+
+    expect(selects(panel).box.querySelector('[data-assign-save]').disabled).toBe(true);
     panel._saveAssign();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(callWS.mock.calls).toEqual([
-      [{ type: 'ramses_extras/ramses_rf_ui/zones/remove', device_id: TRV }],
-    ]);
-    expect(panel._assign).toBeNull();
-  });
-
-  test('an unsaved name is still asked for first', () => {
-    const callWS = jest.fn();
-    const panel = open(TRV, callWS);
-    panel._assign.zone = OTHER_DEVICES;
-    panel._assign.name = 'Radiator';
-
-    panel._saveAssign();
-
-    expect(callWS).not.toHaveBeenCalled();
-    expect(panel._assign.error).toMatch('Save the name first');
+    expect(panel._hass.callWS).not.toHaveBeenCalled();
   });
 });

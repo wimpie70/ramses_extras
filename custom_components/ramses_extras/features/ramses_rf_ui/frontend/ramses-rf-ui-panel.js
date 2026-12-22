@@ -23,6 +23,7 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  defaultController,
   defaultZone,
   defaultZoneType,
   deviceHaName,
@@ -31,7 +32,6 @@ const {
   zoneDeviceIds,
   freeZoneIndexes,
   zoneHaName,
-  OTHER_DEVICES,
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
@@ -851,12 +851,17 @@ class RamsesRfUiPanel extends HTMLElement {
     const { dev, from } = found;
     // Dropped back on its own zone: nothing to do.
     if (zone && zone === from) return;
+    const controller = defaultController(this._tree, dev, from, zone);
     this._assign = {
       device: deviceId,
       // From a zone's "Edit device": the devices to pick from.
       pick,
       from,
-      zone: zone ?? defaultZone(this._tree, dev, from),
+      controller,
+      // The zone dropped on, unless its controller is not accepted.
+      zone: zone?.startsWith(`${controller}|`)
+        ? zone
+        : defaultZone(this._tree, controller, dev, from),
       type: defaultZoneType(this._tree, dev),
       // The edit starts from the schema `_name` only; the Home Assistant
       // name is the greyed placeholder, not editable text.
@@ -930,12 +935,7 @@ class RamsesRfUiPanel extends HTMLElement {
 
   _saveAssign() {
     const a = this._assign;
-    if (!a || a.busy) return;
-    if (a.from && a.zone === OTHER_DEVICES) {
-      this._removeAssign();
-      return;
-    }
-    if (this._nameFirst()) return;
+    if (!a || a.busy || !a.zone || this._nameFirst()) return;
     const [controller, index] = a.zone.split("|");
     this._sendZoneChange({
       type: "ramses_extras/ramses_rf_ui/zones/assign",
@@ -1369,10 +1369,18 @@ class RamsesRfUiPanel extends HTMLElement {
     root
       .querySelector("[data-assign-name]")
       ?.addEventListener("click", () => this._saveName());
+    // Another controller: its zones, starting on the first one to offer.
+    root
+      .getElementById("assign-controller")
+      ?.addEventListener("change", (e) => {
+        const a = this._assign;
+        const dev = findZoneDevice(this._tree, a.device)?.dev;
+        a.controller = e.target.value;
+        a.zone = defaultZone(this._tree, a.controller, dev, a.from);
+        this._render();
+      });
     root.getElementById("assign-zone")?.addEventListener("change", (e) => {
       this._assign.zone = e.target.value;
-      // The type and the text under it follow the choice.
-      this._render();
     });
     root.getElementById("assign-type")?.addEventListener("change", (e) => {
       this._assign.type = e.target.value;

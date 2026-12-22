@@ -859,16 +859,41 @@ export const defaultZoneType = (tree, dev) => {
   return types.includes(byPrefix) ? byPrefix : types[0];
 };
 
-/** The Zone choice of the device dialog for no zone: Other devices. */
-export const OTHER_DEVICES = "other";
+/**
+ * The controllers a device can be put under: the accepted ones, and the
+ * one it is under now (`from`: "<controller>|<index>").
+ */
+export const zoneControllers = (tree, from = null) => {
+  const own = String(from ?? "").split("|")[0];
+  return (tree?.systems ?? []).filter(
+    (s) => s.accepted !== false || s.id === own,
+  );
+};
 
-/** The zone to offer first: the dropped one, else where the scan saw it. */
-export const defaultZone = (tree, dev, from = null) => {
-  if (from) return from;
+/**
+ * The controller to offer first: the one of the zone the device is in or
+ * was dropped on, else where the scan saw it, else the main one.
+ */
+export const defaultController = (tree, dev, from = null, zone = null) => {
+  const systems = zoneControllers(tree, from);
+  const has = (id) => systems.some((s) => s.id === id);
+  const picked = String(zone ?? from ?? "").split("|")[0];
+  if (has(picked)) return picked;
+  if (has(dev?.suggested_zone?.controller))
+    return dev.suggested_zone.controller;
+  return (systems.find((s) => s.main) ?? systems[0])?.id ?? "";
+};
+
+/**
+ * The zone of a controller to offer first: the one the device is in,
+ * else where the scan saw it, else the first; "" when it has none.
+ */
+export const defaultZone = (tree, controller, dev, from = null) => {
+  const zones = tree?.systems?.find((s) => s.id === controller)?.zones ?? [];
+  const keys = zones.map((z) => `${controller}|${z.index}`);
   const hint = dev?.suggested_zone;
-  if (hint) return `${hint.controller}|${hint.index}`;
-  const sys = tree?.systems?.find((s) => s.zones.length);
-  return sys ? `${sys.id}|${sys.zones[0].index}` : "";
+  const seen = hint ? `${hint.controller}|${hint.index}` : null;
+  return [from, seen].find((key) => keys.includes(key)) ?? keys[0] ?? "";
 };
 
 /**
@@ -877,18 +902,29 @@ export const defaultZone = (tree, dev, from = null) => {
  *
  * @param {object} hass The Home Assistant object.
  * @param {object} tree The systems tree.
- * @param {object} a {device, zone ("<controller>|<index>"), type, from
- *   (its zone, or null), name, nameNow, busy, error}; `zone` is
- *   OTHER_DEVICES to take it out of its zone
+ * @param {object} a {device, controller, zone ("<controller>|<index>"), type, from
+ *   (its zone, or null), name, nameNow, busy, error}
  */
 export const assignDialog = (hass, tree, a) => {
   const dev = findZoneDevice(tree, a?.device)?.dev;
   if (!dev) return "";
-  const zoneOptions = tree.systems
+  const controllers = zoneControllers(tree, a.from);
+  const controllerOptions = controllers
     .map((sys) => {
-      const opts = sys.zones
+      const name = systemName(hass, sys);
+      return `<option value="${esc(sys.id)}" ${
+        sys.id === a.controller ? "selected" : ""
+      }>${name === sys.id ? "" : `${esc(name)} · `}${esc(sys.id)}${
+        sys.main ? " · main" : ""
+      }</option>`;
+    })
+    .join("");
+  // Only the zones of the controller picked.
+  const zones = controllers.find((s) => s.id === a.controller)?.zones ?? [];
+  const zoneOptions = zones.length
+    ? zones
         .map((z) => {
-          const value = `${sys.id}|${z.index}`;
+          const value = `${a.controller}|${z.index}`;
           const c = statesOf(hass, z.entities).find(
             (x) => domainOf(x) === "climate",
           );
@@ -903,19 +939,8 @@ export const assignDialog = (hass, tree, a) => {
                 : ""
           }</option>`;
         })
-        .join("");
-      return opts
-        ? `<optgroup label="${esc(systemName(hass, sys))} · ${esc(sys.id)}">${opts}</optgroup>`
-        : "";
-    })
-    .join("");
-  // Only for a device in a zone: the others are there already.
-  const otherOption = a.from
-    ? `<option value="${OTHER_DEVICES}" ${
-        a.zone === OTHER_DEVICES ? "selected" : ""
-      }>Other devices (no zone)</option>`
-    : "";
-  const toOther = Boolean(a.from) && a.zone === OTHER_DEVICES;
+        .join("")
+    : `<option value="" ${a.zone ? "" : "selected"}>No zones: use Add zone on this controller first</option>`;
   const types = tree.zone_device_types ?? [];
   const group = (role, label) =>
     `<optgroup label="${label}">${types
@@ -978,25 +1003,24 @@ export const assignDialog = (hass, tree, a) => {
           greyed name is the Home Assistant one, used when the schema has none;
           clear the box to remove the schema name and go back to it. Saving the
           name reloads RAMSES RF.</p>
+        <label>Controller
+          <select id="assign-controller" ${a.busy ? "disabled" : ""}>${controllerOptions}</select>
+        </label>
         <label>Zone
-          <select id="assign-zone" ${a.busy ? "disabled" : ""}>${zoneOptions}${otherOption}</select>
+          <select id="assign-zone" ${a.busy ? "disabled" : ""}>${zoneOptions}</select>
         </label>
         <label>Device type
-          <select id="assign-type" ${a.busy || toOther ? "disabled" : ""}>
+          <select id="assign-type" ${a.busy ? "disabled" : ""}>
             ${group("sensor", "Zone sensor (measures the room)")}
             ${group("actuator", "Actuator (heats the zone)")}
           </select>
         </label>
         <p class="muted">${
-          toOther
-            ? "It leaves its zone and goes to Other devices (orphans_heat), with the type it has now."
-            : `${
-                role === "sensor"
-                  ? "It becomes the zone's sensor. "
-                  : "It is added to the zone's actuators. "
-              }The type is saved as its <span class="mono">_class</span>.`
-        }${
-          a.from && !toOther
+          role === "sensor"
+            ? "It becomes the zone's sensor. "
+            : "It is added to the zone's actuators. "
+        }The type is saved as its <span class="mono">_class</span>.${
+          a.from
             ? " <b>Take out of zone</b> moves it to the orphans (orphans_heat), out of every zone."
             : ""
         } This changes the system schema, as Settings → System schema does,
@@ -1010,7 +1034,7 @@ export const assignDialog = (hass, tree, a) => {
               : ""
           }
           <button data-assign-cancel ${a.busy ? "disabled" : ""}>Cancel</button>
-          <button class="primary" data-assign-save ${a.busy ? "disabled" : ""}>${
+          <button class="primary" data-assign-save ${a.busy || !a.zone ? "disabled" : ""}>${
             a.busy ? "Saving…" : "Save"
           }</button>
         </div>

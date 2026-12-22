@@ -255,8 +255,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   - **Move or take out**: drag a zone's device onto another zone, or onto
     _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
     the zone's **Edit device** button does the same, also on a phone: pick
-    the device in its dialog, and the name, zone and type follow it. Pick
-    _Other devices_ as the zone to take it out.
+    the device in its dialog, and the name, zone and type follow it.
+  - The dialog has a **Controller** list (accepted controllers only), and the
+    zones follow it. It starts on the controller the device is in, or where
+    the scan saw it, else on `main_tcs`.
   - These are saved in the `ramses_cc` system schema, as _Settings → System
     schema_ does (validated, the device's `_class` set, out of every other
     zone and orphan list), and `ramses_cc` reloads to apply them.

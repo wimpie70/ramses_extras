@@ -18,11 +18,18 @@ CONTROLLER_PREFIXES: Final = ("01:", "23:")
 ACCEPTED: Final = "accepted"
 
 
-def _accepted_in_schema(schema: Mapping[str, Any], dev_id: str) -> bool:
+def accepted_in_schema(schema: Mapping[str, Any], dev_id: str) -> bool:
     """Return whether the schema holds a device as one of ours.
 
     Only with an ``_owner`` of its own: an entry without one is not an
     accepted device (ramses_cc writes the owner when it accepts).
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param dev_id: The device to look up.
+    :type dev_id: str
+    :returns: True for an accepted device.
+    :rtype: bool
     """
     entry = schema.get(dev_id)
     if not isinstance(entry, dict):
@@ -60,7 +67,7 @@ def accepted_roles(
     def accepted(dev_id: str) -> bool:
         if dev_id in status:
             return bool(status[dev_id] == ACCEPTED)
-        return _accepted_in_schema(schema, dev_id)
+        return accepted_in_schema(schema, dev_id)
 
     ids = {k for k in schema if isinstance(k, str)} | set(status)
     return {
