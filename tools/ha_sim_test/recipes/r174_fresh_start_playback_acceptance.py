@@ -1,4 +1,4 @@
-"""Recipe R171: fresh-start playback discovery + accept ordering (peter_nash).
+"""Recipe R174: fresh-start playback discovery + accept ordering (peter_nash).
 
 End-to-end validation of the real-world onboarding flow the panel is
 built for — a fresh schema, a foreign system discovered passively from
@@ -24,7 +24,7 @@ The recipe is tagged ``slow`` — a full run takes on the order of ten
 minutes because the scan engine is deliberately patient — so it does
 not run in the default suite.  Run it explicitly::
 
-    python -m tools.ha_sim_test R171
+    python -m tools.ha_sim_test R174
 
 Note: the positive ``zones/use_name`` path is not covered here — zone
 name mismatches do not appear naturally in this flow (the topology
@@ -104,9 +104,9 @@ def _clear_schema_via_options_flow(token: str, entry_id: str) -> None:
         raise RuntimeError(f"clear_cache did not finish: {result}")
 
 
-class R171FreshStartPlaybackAcceptance(Recipe):
-    id = "R171"
-    seq = 1710
+class R174FreshStartPlaybackAcceptance(Recipe):
+    id = "R174"
+    seq = 1740
     title = "Fresh-start playback discovery + accept ordering (peter_nash)"
     tags = ("ramses_rf_ui", "playback", "discovery", "accept-gate", "slow")
 
@@ -121,7 +121,7 @@ class R171FreshStartPlaybackAcceptance(Recipe):
             return {}
 
     async def run(self, ctx: RecipeContext) -> None:
-        ctx.log_section("Recipe 171: fresh-start playback + accept ordering")
+        ctx.log_section("Recipe 174: fresh-start playback + accept ordering")
         inst = get_current_instance()
 
         # --- 1. Preconditions: feature deployed + enabled -------------------
@@ -479,7 +479,7 @@ class R171FreshStartPlaybackAcceptance(Recipe):
         )
 
         # --- 8. Teardown: stop playback, restore mixed profile ----------------
-        ctx.log_section("Recipe 171: restore mixed profile")
+        ctx.log_section("Recipe 174: restore mixed profile")
         try:
             await self._ws(
                 ctx,
