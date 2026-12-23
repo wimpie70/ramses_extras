@@ -472,7 +472,7 @@ Ramses Extras uses a **feature-centric architecture** built on a **framework fou
 ## 🔧 **Requirements**
 
 - **Home Assistant**: >=2026.12.2 or later (the floor of `ramses_cc` itself, a hard dependency)
-- **Ramses RF** (ramses_cc): v0.61.7 or later: https://github.com/ramses-rf/ramses_cc. The RAMSES RF UI panel relies on the owner model, scan evidence and accept-flow fixes that v0.61.7 brings (upstream PRs [1483](https://github.com/ramses-rf/ramses_cc/pull/1483), [1495](https://github.com/ramses-rf/ramses_cc/pull/1495), [1497](https://github.com/ramses-rf/ramses_cc/pull/1497) and [1498](https://github.com/ramses-rf/ramses_cc/pull/1498))
+- **Ramses RF** (ramses_cc): v0.61.7 or later (currently a pre-release): https://github.com/ramses-rf/ramses_cc. The RAMSES RF UI panel relies on the owner model, scan evidence and accept-flow fixes that v0.61.7 brings (upstream PRs [1483](https://github.com/ramses-rf/ramses_cc/pull/1483), [1495](https://github.com/ramses-rf/ramses_cc/pull/1495), [1497](https://github.com/ramses-rf/ramses_cc/pull/1497) and [1498](https://github.com/ramses-rf/ramses_cc/pull/1498))
 - **Python**: 3.14
 
 ## 🤝 **Contributing**
