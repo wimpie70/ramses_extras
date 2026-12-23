@@ -25,7 +25,7 @@ Keep this requirement in mind when cloning this template for new features.
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -37,20 +37,20 @@ from .const import DEFAULT_CONFIG, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 # Configuration schema for the feature
-FEATURE_CONFIG_SCHEMA = vol.Schema(
+FEATURE_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=DEFAULT_CONFIG["enabled"]): cv.boolean,
-        vol.Optional(
+        probatio.Optional("enabled", default=DEFAULT_CONFIG["enabled"]): cv.boolean,
+        probatio.Optional(
             "auto_discovery", default=DEFAULT_CONFIG["auto_discovery"]
         ): cv.boolean,
     }
 )
 
 # Options schema for the config entry
-OPTIONS_SCHEMA = vol.Schema(
+OPTIONS_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=DEFAULT_CONFIG["enabled"]): cv.boolean,
-        vol.Optional(
+        probatio.Optional("enabled", default=DEFAULT_CONFIG["enabled"]): cv.boolean,
+        probatio.Optional(
             "auto_discovery", default=DEFAULT_CONFIG["auto_discovery"]
         ): cv.boolean,
     }
@@ -106,7 +106,7 @@ class HelloWorldConfig(ExtrasConfigManager):
             # Call parent validation for basic checks
             return super().validate_config()
 
-        except vol.Invalid as err:
+        except probatio.Invalid as err:
             _LOGGER.error("Hello World configuration validation error: %s", err)
             return False
         except Exception as e:

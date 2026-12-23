@@ -32,7 +32,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-import voluptuous as vol
+import probatio
 import yaml
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
@@ -171,14 +171,14 @@ async def _load_plan(hass: HomeAssistant, editor: str | None = None) -> dict[str
     """Load the resolved editor's plan, or raise when none is stored."""
     adapter = await _adapter(hass, editor)
     if not await adapter.async_detect(hass):
-        raise vol.Invalid(
+        raise probatio.Invalid(
             f"The '{adapter.key}' plan editor is not installed — pick "
             "another editor in the actions card yaml or the floorplan "
             "helper options"
         )
     plan = await adapter.async_load(hass)
     if plan is None:
-        raise vol.Invalid(
+        raise probatio.Invalid(
             f"No stored {adapter.name} plan — pass project_json or store "
             "one first (floorplan_store_project / the actions card)"
         )
@@ -265,7 +265,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         target: str = call.data["target"]
         icon: str | None = call.data.get("icon") or None
         if icon is not None and icon not in FLOORPLAN_ICONS:
-            raise vol.Invalid(
+            raise probatio.Invalid(
                 f"Unknown icon '{icon}'. Available: {', '.join(FLOORPLAN_ICONS)}"
             )
         section = set_icon_override(hass, _config_entry(hass), target, icon)
@@ -404,7 +404,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         """Import pasted floorplan YAML into the stored mapping."""
         parsed = parse_floorplan_yaml(call.data["yaml_text"])
         if "error" in parsed:
-            raise vol.Invalid(str(parsed["error"]))
+            raise probatio.Invalid(str(parsed["error"]))
 
         entry = _config_entry(hass)
         section = get_floorplan_options(entry)
@@ -456,7 +456,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             filename += ".svg"
         svg_text = str(call.data["svg_text"])
         if "<svg" not in svg_text:
-            raise vol.Invalid("svg_text does not look like an SVG document")
+            raise probatio.Invalid("svg_text does not look like an SVG document")
 
         # Strip any stale toolbar group — the card-side toolbar was
         # removed (export/upload/studio live on the actions card), so
@@ -510,7 +510,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             raw = json.dumps(plan)
         parsed = parse_studio_project(plan)
         if "error" in parsed:
-            raise vol.Invalid(str(parsed["error"]))
+            raise probatio.Invalid(str(parsed["error"]))
         backup_path = await adapter.async_backup(hass, raw)
 
         create_areas = call.data.get("create_areas", True)
@@ -648,7 +648,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         plan = adapter.parse(raw_text)
         parsed = parse_studio_project(plan)
         if "error" in parsed:
-            raise vol.Invalid(str(parsed["error"]))
+            raise probatio.Invalid(str(parsed["error"]))
         # Stamp the effective gestures into marker.actions so studio's
         # inspector shows what the card will actually do (defaults ->
         # generated zone-toggle / device-view; user edits win).
@@ -700,7 +700,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if isinstance(plan, dict):
             backup = await adapter.async_backup(hass, json.dumps(plan))
         if not await adapter.async_clear(hass):
-            raise vol.Invalid(f"editor '{adapter.key}' cannot clear its plan")
+            raise probatio.Invalid(f"editor '{adapter.key}' cannot clear its plan")
         _LOGGER.info("Floorplan reset to empty (backup: %s)", backup or "none")
         return {"cleared": True, "backup_path": backup}
 
@@ -817,7 +817,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             except OSError:
                 missing.append(f"{name}: {ref}")
         if missing:
-            raise vol.Invalid(f"SVG file(s) not found: {', '.join(missing)}")
+            raise probatio.Invalid(f"SVG file(s) not found: {', '.join(missing)}")
 
         model = await build_floorplan_model(hass)
         marker_size: int = int(call.data.get("marker_size") or 20)
@@ -845,8 +845,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if raw_project:
             try:
                 existing = adapter.parse(raw_project)
-            except (ValueError, vol.Invalid) as err:
-                raise vol.Invalid(
+            except (ValueError, probatio.Invalid) as err:
+                raise probatio.Invalid(
                     f"project_json is not a valid {adapter.name} plan: {err}"
                 ) from err
         else:
@@ -1140,7 +1140,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             except OSError:
                 missing.append(str(ref))
         if missing:
-            raise vol.Invalid(f"SVG file(s) not found: {', '.join(missing)}")
+            raise probatio.Invalid(f"SVG file(s) not found: {', '.join(missing)}")
 
         merged_svg, offsets, warnings = combine_svgs(svg_texts, gap)
         prefix = os.path.commonprefix([Path(r).stem for r in refs]).strip("-_ ")
@@ -1172,7 +1172,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         refs = call.data.get("sources") or options.get(OPTION_CUSTOM_SVG_PATH) or []
         refs = [r for r in (refs if isinstance(refs, list) else [refs]) if r]
         if len(refs) < 2:
-            raise vol.Invalid(
+            raise probatio.Invalid(
                 "Need at least two custom SVGs configured to combine floors"
             )
         gap = float(call.data.get("gap") or 120)
@@ -1239,14 +1239,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_EXPORT,
             _async_export,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("apply", default=True): cv.boolean,
-                    vol.Optional("apply_dashboard"): cv.string,
-                    vol.Optional("apply_match"): cv.string,
-                    vol.Optional("editor"): cv.string,
+                    probatio.Optional("apply", default=True): cv.boolean,
+                    probatio.Optional("apply_dashboard"): cv.string,
+                    probatio.Optional("apply_match"): cv.string,
+                    probatio.Optional("editor"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.ONLY,
         )
@@ -1256,15 +1256,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_ELEMENT,
             _async_set_element,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("element_id"): cv.string,
-                    vol.Optional("entity_id"): cv.entity_id,
-                    vol.Optional("icon"): cv.string,
-                    vol.Optional("extra_rules"): [cv.string],
-                    vol.Optional("remove", default=False): cv.boolean,
+                    probatio.Required("element_id"): cv.string,
+                    probatio.Optional("entity_id"): cv.entity_id,
+                    probatio.Optional("icon"): cv.string,
+                    probatio.Optional("extra_rules"): [cv.string],
+                    probatio.Optional("remove", default=False): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1274,13 +1274,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_ICON,
             _async_set_icon,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("target"): cv.string,
-                    vol.Optional("icon"): cv.string,
-                    vol.Optional("editor"): cv.string,
+                    probatio.Required("target"): cv.string,
+                    probatio.Optional("icon"): cv.string,
+                    probatio.Optional("editor"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1290,12 +1290,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_ASSIGN_AREA,
             _async_assign_area,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("source"): cv.string,
-                    vol.Optional("area_id"): cv.string,
+                    probatio.Required("source"): cv.string,
+                    probatio.Optional("area_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1305,16 +1305,20 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_DEVICE_ZONE,
             _async_set_device_zone,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Optional("areas"): vol.All(cv.ensure_list, [cv.string]),
-                    vol.Optional("devices"): vol.All(cv.ensure_list, [cv.string]),
-                    vol.Optional("color"): cv.string,
-                    vol.Optional("editor"): cv.string,
-                    vol.Optional("remove", default=False): cv.boolean,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Optional("areas"): probatio.All(
+                        cv.ensure_list, [cv.string]
+                    ),
+                    probatio.Optional("devices"): probatio.All(
+                        cv.ensure_list, [cv.string]
+                    ),
+                    probatio.Optional("color"): cv.string,
+                    probatio.Optional("editor"): cv.string,
+                    probatio.Optional("remove", default=False): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1324,14 +1328,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_DEVICE_CAPTION,
             _async_set_device_caption,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Optional("entities"): vol.All(cv.ensure_list, [cv.string]),
-                    vol.Optional("editor"): cv.string,
-                    vol.Optional("remove", default=False): cv.boolean,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Optional("entities"): probatio.All(
+                        cv.ensure_list, [cv.string]
+                    ),
+                    probatio.Optional("editor"): cv.string,
+                    probatio.Optional("remove", default=False): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1341,14 +1347,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_SVG,
             _async_set_svg,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("custom_svg_path"): vol.Any(cv.string, [cv.string]),
-                    vol.Optional("editor_url"): cv.string,
-                    vol.Optional("planner_url"): cv.string,
-                    vol.Optional("toolbar_enabled"): cv.boolean,
+                    probatio.Optional("custom_svg_path"): probatio.Any(
+                        cv.string, [cv.string]
+                    ),
+                    probatio.Optional("editor_url"): cv.string,
+                    probatio.Optional("planner_url"): cv.string,
+                    probatio.Optional("toolbar_enabled"): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1358,12 +1366,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_IMPORT,
             _async_import,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("yaml_text"): cv.string,
-                    vol.Optional("replace", default=False): cv.boolean,
+                    probatio.Required("yaml_text"): cv.string,
+                    probatio.Optional("replace", default=False): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1373,13 +1381,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_UPLOAD_SVG,
             _async_upload_svg,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("filename"): cv.string,
-                    vol.Required("svg_text"): cv.string,
-                    vol.Optional("set_as_active", default=True): cv.boolean,
+                    probatio.Required("filename"): cv.string,
+                    probatio.Required("svg_text"): cv.string,
+                    probatio.Optional("set_as_active", default=True): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1389,14 +1397,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SYNC_AREAS,
             _async_sync_areas,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("project_json"): cv.string,
-                    vol.Optional("create_areas", default=True): cv.boolean,
-                    vol.Optional("dry_run", default=False): cv.boolean,
-                    vol.Optional("editor"): cv.string,
+                    probatio.Optional("project_json"): cv.string,
+                    probatio.Optional("create_areas", default=True): cv.boolean,
+                    probatio.Optional("dry_run", default=False): cv.boolean,
+                    probatio.Optional("editor"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1406,12 +1414,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_STORE_PROJECT,
             _async_store_project,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("project_json"): cv.string,
-                    vol.Optional("editor"): cv.string,
+                    probatio.Required("project_json"): cv.string,
+                    probatio.Optional("editor"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1421,16 +1429,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SEED_STUDIO,
             _async_seed_studio,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("floors"): {cv.string: cv.string},
-                    vol.Optional("project_json"): cv.string,
-                    vol.Optional("staging", default=True): cv.boolean,
-                    vol.Optional("marker_size", default=20): cv.positive_int,
-                    vol.Optional("name"): cv.string,
-                    vol.Optional("editor"): cv.string,
+                    probatio.Optional("floors"): {cv.string: cv.string},
+                    probatio.Optional("project_json"): cv.string,
+                    probatio.Optional("staging", default=True): cv.boolean,
+                    probatio.Optional("marker_size", default=20): cv.positive_int,
+                    probatio.Optional("name"): cv.string,
+                    probatio.Optional("editor"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1440,13 +1448,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_COMBINE_FLOORS,
             _async_combine_floors,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("gap", default=120): vol.Coerce(float),
-                    vol.Optional("sources"): [cv.string],
-                    vol.Optional("editor"): cv.string,
+                    probatio.Optional("gap", default=120): probatio.Coerce(float),
+                    probatio.Optional("sources"): [cv.string],
+                    probatio.Optional("editor"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1459,22 +1467,22 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             # ALLOW_EXTRA: ha-floorplan's call-service injects the
             # rule's own entity_id into service_data automatically —
             # it is ignored; toggles carry the payload.
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("toggles"): [
+                    probatio.Optional("toggles"): [
                         {
-                            vol.Required("class"): cv.string,
-                            vol.Required("elements"): [cv.string],
+                            probatio.Required("class"): cv.string,
+                            probatio.Required("elements"): [cv.string],
                         }
                     ],
                     # hfs overlay path: the caller knows only what was
                     # tapped; the zone resolves server-side
-                    vol.Optional("device_id"): cv.string,
-                    vol.Optional("entity"): cv.string,
-                    vol.Optional("entity_id"): cv.string,
-                    vol.Optional("clear", default=False): cv.boolean,
+                    probatio.Optional("device_id"): cv.string,
+                    probatio.Optional("entity"): cv.string,
+                    probatio.Optional("entity_id"): cv.string,
+                    probatio.Optional("clear", default=False): cv.boolean,
                 },
-                extra=vol.ALLOW_EXTRA,
+                extra=probatio.ALLOW_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1484,15 +1492,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_DEVICE_VIEW,
             _async_device_view,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Optional("device_id"): cv.string,
-                    vol.Optional("entity"): cv.string,
-                    vol.Optional("card"): cv.string,
+                    probatio.Optional("device_id"): cv.string,
+                    probatio.Optional("entity"): cv.string,
+                    probatio.Optional("card"): cv.string,
                     # ha-floorplan injects entity_id (see zone_toggle)
-                    vol.Optional("entity_id"): cv.string,
+                    probatio.Optional("entity_id"): cv.string,
                 },
-                extra=vol.ALLOW_EXTRA,
+                extra=probatio.ALLOW_EXTRA,
             ),
             supports_response=SupportsResponse.OPTIONAL,
         )
@@ -1502,7 +1510,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_RESET,
             _async_reset,
-            schema=vol.Schema({vol.Optional("editor"): str}, extra=vol.PREVENT_EXTRA),
+            schema=probatio.Schema(
+                {probatio.Optional("editor"): str}, extra=probatio.PREVENT_EXTRA
+            ),
             supports_response=SupportsResponse.OPTIONAL,
         )
 

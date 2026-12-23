@@ -7,7 +7,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers import selector
 
@@ -56,12 +56,12 @@ class ConfigFlowHelper:
 
     def get_feature_config_schema(
         self, feature_id: str, devices: list[Any]
-    ) -> vol.Schema:
+    ) -> probatio.Schema:
         """Generate configuration schema for a specific feature.
 
         :param feature_id: Feature identifier
         :param devices: List of available devices
-        :return: Voluptuous schema for feature configuration
+        :return: Probatio schema for feature configuration
         """
         feature_config = AVAILABLE_FEATURES.get(feature_id, {})
         feature_name = feature_config.get("name", feature_id)  # noqa: F841
@@ -85,9 +85,9 @@ class ConfigFlowHelper:
         default_for_selector = [d for d in default_enabled if d in option_values]
 
         # Add schema for device selection
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "enabled_devices", default=default_for_selector
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
@@ -213,11 +213,11 @@ class ConfigFlowHelper:
 
     def get_feature_selection_schema(
         self, current_features: dict[str, bool]
-    ) -> vol.Schema:
+    ) -> probatio.Schema:
         """Generate schema for main feature selection.
 
         :param current_features: Currently enabled features
-        :return: Voluptuous schema for feature selection
+        :return: Probatio schema for feature selection
         """
         # Get current selected features for the selector default
         valid_feature_ids = {
@@ -248,9 +248,9 @@ class ConfigFlowHelper:
                 selector.SelectOptionDict(value=feature_key, label=label)
             )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional(
+                probatio.Optional(
                     "features", default=current_selected
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(

@@ -1,7 +1,7 @@
 """Tests for CO2 device type handler in sensor_control."""
 
+import probatio
 import pytest
-import voluptuous as vol
 from homeassistant.helpers import selector
 
 from custom_components.ramses_extras.features.sensor_control.device_types.co2 import (
@@ -39,7 +39,7 @@ def test_build_group_schema():
     schema, info = build_group_schema(
         "co2", {}, {}, [], [], selector.EntitySelector({})
     )
-    assert isinstance(schema, vol.Schema)
+    assert isinstance(schema, probatio.Schema)
     assert schema.schema == {}
     assert "preview only" in info or "not yet implemented" in info
 

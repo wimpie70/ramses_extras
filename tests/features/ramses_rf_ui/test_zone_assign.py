@@ -96,6 +96,86 @@ def test_thermostat_replaces_a_valve_standing_in_as_sensor() -> None:
     assert zone["actuators"] == ["04:157419"]
 
 
+@pytest.mark.parametrize(
+    "zone",
+    [
+        {"sensor": "04:157419", "actuators": ["04:157419", "04:000008"]},
+        {"sensor": "04:157419"},
+        {"actuators": ["04:157419", "04:000008"]},
+        {"sensor": "22:014440", "actuators": ["04:157419", "04:000008"]},
+    ],
+)
+def test_same_zone_and_type_changes_nothing(zone: dict) -> None:
+    # Arrange: a valve in its zone, also as (or without) the sensor
+    schema = _schema()
+    schema["orphans_heat"] = []
+    schema["01:087800"]["zones"]["00"] = {"class": "radiator_valve", **zone}
+
+    # Act
+    new = assign_to_zone(schema, "04:157419", "TRV", "01:087800", "00")
+
+    # Assert: still the sensor when it was, in the same place in the list
+    assert new == schema
+
+
+def test_a_valve_that_was_only_the_sensor_is_added_when_not_typed_yet() -> None:
+    # Arrange: the schema does not say it is a valve
+    schema = _schema()
+    schema["01:087800"]["zones"]["00"] = {"sensor": "04:000007"}
+
+    # Act
+    new = assign_to_zone(schema, "04:000007", "TRV", "01:087800", "00")
+
+    # Assert
+    zone = new["01:087800"]["zones"]["00"]
+    assert (zone["sensor"], zone["actuators"]) == ("04:000007", ["04:000007"])
+
+
+def test_a_type_corrected_from_sensor_to_actuator_frees_the_sensor() -> None:
+    # Arrange: saved as a thermostat by mistake
+    schema = _schema()
+    schema["04:157419"]["_class"] = "THM"
+    schema["01:087800"]["zones"]["00"] = {"sensor": "04:157419"}
+
+    # Act
+    new = assign_to_zone(schema, "04:157419", "TRV", "01:087800", "00")
+
+    # Assert
+    zone = new["01:087800"]["zones"]["00"]
+    assert "sensor" not in zone
+    assert zone["actuators"] == ["04:157419"]
+
+
+def test_a_relay_does_not_stay_the_sensor() -> None:
+    # Arrange
+    schema = _schema()
+    schema["01:087800"]["zones"]["00"]["sensor"] = "04:157419"
+
+    # Act: the "valve" is a relay, which measures nothing
+    new = assign_to_zone(schema, "04:157419", "BDR", "01:087800", "00")
+
+    # Assert
+    zone = new["01:087800"]["zones"]["00"]
+    assert "sensor" not in zone
+    assert zone["actuators"] == ["04:157419"]
+
+
+def test_a_valve_that_moves_takes_nothing_of_its_old_zone_along() -> None:
+    # Arrange: sensor and actuator of zone 00
+    schema = _schema()
+    schema["01:087800"]["zones"]["00"]["sensor"] = "04:157419"
+
+    # Act
+    new = assign_to_zone(schema, "04:157419", "TRV", "01:087800", "07")
+
+    # Assert
+    zones = new["01:087800"]["zones"]
+    assert "sensor" not in zones["00"]
+    assert zones["00"]["actuators"] == []
+    assert "sensor" not in zones["07"]
+    assert zones["07"]["actuators"] == ["04:116909", "04:157419"]
+
+
 def test_zone_with_a_thermostat_refuses_another() -> None:
     # Arrange
     schema = _schema()

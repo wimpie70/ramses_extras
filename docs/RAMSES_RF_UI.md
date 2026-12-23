@@ -208,10 +208,15 @@ of a zone (`orphans_heat`).
 Every gateway (HGI) with:
 
 - type, name and id; ✎ to [name it](#name-a-controller-gateway-or-device);
-- its transport: **SERIAL** (USB) or **MQTT**;
+- a badge with how it is connected: **USB**, **MQTT**, **ZIGBEE** or
+  **NETWORK** (a serial port over the network);
 - **active**: the gateway `ramses_cc` sends through;
-- **connected** or **not connected**, its port or MQTT address, packets
-  received and the time of the last one;
+- its link: **connected** (green), **connecting** (orange, while `ramses_cc`
+  reloads) or **not connected** (red);
+- packets received and the time of the last one;
+- in the panel only, its port or MQTT address (a user name and password in it
+  show as `***`). The card and the dashboard show just the badge, and Home
+  Assistant users who are not administrators do not get the address at all;
 - **OK** or **problem**: its status sensor.
 
 Three buttons act on the whole system. Home Assistant has the same ones on each
@@ -297,10 +302,15 @@ The cog button on a zone opens **Edit device** for the devices of that zone:
   sensor or an actuator.
 - **Take out of zone**: moves it to _Other devices_ (`orphans_heat`), out of
   every zone.
-- **Save** applies the zone and type and closes; **Cancel** closes. With a name
-  typed but not saved, the dialog asks you to save the name first.
+- **Save** applies the zone and type and closes. **Cancel**, Escape or a click
+  beside the dialog closes it without saving. With a name typed but not saved,
+  Save, Take out of zone and picking another device ask you to save the name
+  first.
 
-RAMSES RF reloads after each save. A save made while it reloads shows
+A radiator valve that is also the zone's sensor stays its sensor when you save.
+
+RAMSES RF reloads after each save that changes something. Meanwhile the zones
+stay on the screen, with a note above them. A save made while it reloads shows
 **Saving…** and goes through once it is back.
 
 On a computer you can also drag a device from one zone onto another, or onto
@@ -684,13 +694,13 @@ phone_columns: 2 # optional, zones per row on a phone: 1 or 2
 | -------------------- | ------- | ------------------------------------------------------------------------------------------------ |
 | `title`              | none    | A heading above the card.                                                                        |
 | `controller`         | all     | Show only this controller (its id). The controller picker and _Other devices_ are then left out. |
-| `show_other_devices` | `true`  | `false` hides _Other devices_.                                                                   |
+| `show_other_devices` | `true`  | `false` hides _Gateways_ and _Other devices_.                                                    |
 | `phone_columns`      | `2`     | Zones per row when the card is phone-width: `1` or `2`.                                          |
 
 <a href="ramses-rf-ui/card.png"><img src="ramses-rf-ui/card.png" width="800"/></a>
 
 The card shows the controllers, zones, devices and hot water, the controller
-picker (with more than one controller), and _Other devices_. It takes the full
+picker (with more than one controller), _Gateways_ and _Other devices_. It takes the full
 width of a sections view, and refreshes its data every 60 s; temperatures,
 demand and modes update live.
 
@@ -706,7 +716,8 @@ the panel, are used by the card too.
 
 Any user who can see the dashboard:
 
-- sees the controllers, zones, devices and their readings;
+- sees the controllers, zones, devices and their readings, and the gateways
+  with a badge for how each is connected, not its address;
 - can change a controller's **Mode** and **Preset** (they call the Home
   Assistant climate services, as a thermostat card does);
 - clicking a zone opens its climate entity; clicking a device opens its Home
@@ -749,7 +760,7 @@ A ready-made dashboard, built from your system (strategy
 ### Its views
 
 - **Home** (the RAMSES RF logo tab): the card for all controllers, with the
-  controller picker and _Other devices_.
+  controller picker, _Gateways_ and _Other devices_.
 - With more than one controller, **one view per controller**, named after it:
   the card with only that controller.
 
@@ -786,6 +797,11 @@ dashboard.
 - The panel reloads its data every **30 s**, and at once with ⟳ or after an
   edit; the dashboard card every **60 s**. Temperatures, demand and modes
   update live with the entity states.
+- The view is only drawn again when something on it changes, and not while you
+  click, drag a device, have a mode list or a dialog open, or type an owner.
+- While `ramses_cc` starts or reloads, the last known system stays on the
+  screen with a note, and updates as soon as `ramses_cc` is back. An error shows
+  when that takes more than a minute.
 - Home draws at once from the last known system (kept in the browser), then
   refreshes.
 - Each tab has its own browser history entry (`#home`, `#devices`,

@@ -173,7 +173,9 @@ def assign_to_zone(
 
     The device is first taken out of every other zone and orphan list.
     A sensor type becomes the zone's sensor, replacing a radiator
-    valve that stood in as sensor; other sensors are not replaced.
+    valve that stood in as sensor; other sensors are not replaced.  A
+    device already in the zone keeps its place there, and a radiator
+    valve that stands in as the sensor stays the sensor too.
 
     :param schema: The ramses_cc system schema.
     :type schema: Mapping[str, Any]
@@ -223,16 +225,28 @@ def assign_to_zone(
             f"Zone {idx} already has a sensor, {zone[SZ_SENSOR]}.",
         )
 
-    _remove_device(new, device_id)
-    if role == ROLE_SENSOR:
-        zone[SZ_SENSOR] = device_id
-    else:
-        zone[SZ_ACTUATORS] = [*(zone.get(SZ_ACTUATORS) or []), device_id]
     dev_type = str(device_type).upper()
-    if dev_type in RADIATOR_TYPES and not zone.get(SZ_ZONE_CLASS):
-        zone[SZ_ZONE_CLASS] = ZONE_CLASS_RADIATOR
     traits = new.get(device_id)
     traits = dict(traits) if isinstance(traits, dict) else {}
+    old_type = traits.get(SZ_CLASS_TRAIT)
+    actuators = list(zone.get(SZ_ACTUATORS) or [])
+    # Not when its type is corrected from a sensor to a valve.
+    stays_sensor = (
+        current == device_id
+        and dev_type in RADIATOR_TYPES
+        and zone_role(old_type) != ROLE_SENSOR
+    )
+
+    _remove_device(new, device_id)
+    if role == ROLE_SENSOR or stays_sensor:
+        zone[SZ_SENSOR] = device_id
+    if role == ROLE_ACTUATOR:
+        if device_id in actuators:
+            zone[SZ_ACTUATORS] = actuators
+        elif not (stays_sensor and old_type == dev_type):
+            zone[SZ_ACTUATORS] = [*actuators, device_id]
+    if dev_type in RADIATOR_TYPES and not zone.get(SZ_ZONE_CLASS):
+        zone[SZ_ZONE_CLASS] = ZONE_CLASS_RADIATOR
     traits[SZ_CLASS_TRAIT] = dev_type
     # As the ramses_cc schema editor does: a device with no owner gets
     # the schema's owner.

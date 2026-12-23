@@ -565,7 +565,7 @@ class TestServiceSchemas:
 
             # All services should have schemas
             assert schema is not None
-            assert hasattr(schema, "schema")  # Voluptuous schema
+            assert hasattr(schema, "schema")  # Probatio schema
 
 
 class TestRemoteEventHandling:

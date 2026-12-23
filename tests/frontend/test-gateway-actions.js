@@ -1,6 +1,7 @@
 /**
- * Tests for the buttons of the Gateways card of the RAMSES RF UI panel:
- * the ramses_cc actions Home Assistant has as buttons on every gateway.
+ * Tests for the Gateways card of the RAMSES RF UI: how a gateway is
+ * connected, and in the panel the buttons for the ramses_cc actions Home
+ * Assistant has on every gateway.
  */
 
 import { describe, expect, jest, test } from '@jest/globals';
@@ -10,6 +11,7 @@ import {
   renderHome,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
 
 const ALL = GATEWAY_ACTIONS.map((a) => a.service);
 const gateway = (id) => ({ id, type: 'HGI', entities: [] });
@@ -33,6 +35,53 @@ const panelWith = (callService) => {
   panel._hass = { callService };
   return panel;
 };
+
+describe('Gateways card connection', () => {
+  const row = (editable, pool = {}) => {
+    const gwy = {
+      ...gateway('18:000001'),
+      transport: 'mqtt',
+      pool: { port_name: 'mqtt://***@broker:1883', connected: true, pkts_received: 7, ...pool },
+    };
+    const box = document.createElement('div');
+    const hass = { states: {}, devices: {}, entities: {} };
+    box.innerHTML = renderHome(hass, { ...tree, gateways: [gwy] }, null, 'all', { editable });
+    return box;
+  };
+
+  test.each([true, false])('is a badge (editable: %s)', (editable) => {
+    expect(row(editable).querySelector('[title="Connected through"]').textContent).toBe('MQTT');
+    expect(row(editable).textContent).toContain('7 packets');
+  });
+
+  test.each([
+    [true, 'connected', 'good'],
+    [false, 'not connected', 'bad'],
+  ])('is green when connected and red when not (%s)', (connected, text, color) => {
+    const chip = row(false, { connected }).querySelector('.chip.good, .chip.warn, .chip.bad');
+
+    expect(chip.textContent).toBe(text);
+    expect(chip.classList.contains(color)).toBe(true);
+  });
+
+  test.each([
+    [{}, true],
+    [{ show_other_devices: false }, false],
+    [{ controller: '01:145038' }, false],
+  ])('is on the card with %j: %s', (config, shown) => {
+    const card = new (customElements.get('ramses-rf-ui-home-card'))();
+    card._render = jest.fn();
+    card.setConfig(config);
+    card._tree = tree;
+
+    expect(card._visibleTree().gateways).toEqual(shown ? tree.gateways : []);
+  });
+
+  test('has the address in the panel, not on a card or dashboard', () => {
+    expect(row(true).textContent).toContain('broker');
+    expect(row(false).innerHTML).not.toContain('broker');
+  });
+});
 
 describe('Gateways card buttons', () => {
   test('are shown once, also with two gateways', () => {

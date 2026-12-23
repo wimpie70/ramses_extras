@@ -81,6 +81,25 @@ def _coordinator() -> MagicMock:
     return coordinator
 
 
+@pytest.mark.parametrize("admin", [True, False])
+def test_systems_tree_gateway_address_only_for_administrators(admin: bool) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.get_pool_child_status.return_value = [
+        {"hgi_id": "18:109940", "port_name": "mqtt://me:secret@broker"}
+    ]
+    conn = _FakeConnection(admin=admin)
+
+    # Act
+    ws_systems_tree(_hass(coordinator), conn, {"id": 1})
+
+    # Assert
+    (gwy,) = conn.results[0][1]["gateways"]
+    assert gwy["transport"] == "mqtt"
+    assert ("broker" in str(gwy)) is admin
+    assert "secret" not in str(gwy)
+
+
 def test_systems_tree() -> None:
     # Arrange
     conn = _FakeConnection()
@@ -475,6 +494,27 @@ async def test_zone_assign_refused(msg: dict[str, Any], code: str) -> None:
     # Assert: nothing saved
     assert conn.errors[0][1] == code
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_zone_assign_without_a_change_saves_nothing() -> None:
+    # Arrange: put it in the zone once
+    coordinator = _coordinator()
+    hass = _hass(coordinator)
+    await ws_zone_assign(hass, _FakeConnection(), _assign_msg())
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    coordinator.entry.options = kwargs["options"]
+    hass.config_entries.async_update_entry.reset_mock()
+    hass.data[LAYOUT_DATA_KEY].manual_devices.clear()
+    conn = _FakeConnection()
+
+    # Act: Save again
+    await ws_zone_assign(hass, conn, _assign_msg())
+
+    # Assert: answered, no write (so no reload) and no M mark
+    assert conn.results[0][1] == {"schema": schema}
+    hass.config_entries.async_update_entry.assert_not_called()
+    assert not hass.data[LAYOUT_DATA_KEY].manual_devices
 
 
 def test_systems_tree_lists_zone_device_types() -> None:

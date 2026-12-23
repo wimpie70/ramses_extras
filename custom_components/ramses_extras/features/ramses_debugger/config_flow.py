@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 
 from ...const import AVAILABLE_FEATURES
 
@@ -144,44 +144,44 @@ async def async_step_ramses_debugger_config(
         else 1000
     )
 
-    data_schema = vol.Schema(
+    data_schema = probatio.Schema(
         {
-            vol.Optional(
+            probatio.Optional(
                 "ramses_debugger_log_path",
                 default=log_path_default,
             ): str,
-            vol.Optional(
+            probatio.Optional(
                 "ramses_debugger_packet_log_path",
                 default=packet_log_path_default,
             ): str,
-            vol.Optional(
+            probatio.Optional(
                 "ramses_debugger_cache_ttl_ms",
                 default=cache_ttl_ms_default,
-            ): vol.All(int, vol.Range(min=0, max=30_000)),
-            vol.Optional(
+            ): probatio.All(int, probatio.Range(min=0, max=30_000)),
+            probatio.Optional(
                 "ramses_debugger_cache_max_entries",
                 default=cache_max_entries_default,
-            ): vol.All(int, vol.Range(min=1, max=10_000)),
-            vol.Optional(
+            ): probatio.All(int, probatio.Range(min=1, max=10_000)),
+            probatio.Optional(
                 "ramses_debugger_max_flows",
                 default=max_flows_default,
-            ): vol.All(int, vol.Range(min=1, max=50_000)),
-            vol.Optional(
+            ): probatio.All(int, probatio.Range(min=1, max=50_000)),
+            probatio.Optional(
                 "ramses_debugger_buffer_max_global",
                 default=buffer_max_global_default,
-            ): vol.All(int, vol.Range(min=1, max=200_000)),
-            vol.Optional(
+            ): probatio.All(int, probatio.Range(min=1, max=200_000)),
+            probatio.Optional(
                 "ramses_debugger_buffer_max_per_flow",
                 default=buffer_max_per_flow_default,
-            ): vol.All(int, vol.Range(min=1, max=50_000)),
-            vol.Optional(
+            ): probatio.All(int, probatio.Range(min=1, max=50_000)),
+            probatio.Optional(
                 "ramses_debugger_buffer_max_flows",
                 default=buffer_max_flows_default,
-            ): vol.All(int, vol.Range(min=1, max=50_000)),
-            vol.Optional(
+            ): probatio.All(int, probatio.Range(min=1, max=50_000)),
+            probatio.Optional(
                 "ramses_debugger_default_poll_ms",
                 default=default_poll_ms_default,
-            ): vol.All(int, vol.Range(min=250, max=60_000)),
+            ): probatio.All(int, probatio.Range(min=250, max=60_000)),
         }
     )
 

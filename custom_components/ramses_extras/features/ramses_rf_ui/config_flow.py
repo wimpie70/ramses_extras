@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import voluptuous as vol
+import probatio
 
 from ...const import AVAILABLE_FEATURES
 from .const import FEATURE_ID, OPT_CARD, OPT_SIDEBAR
@@ -41,12 +41,12 @@ async def async_step_ramses_rf_ui_config(
         return await flow.async_step_main_menu()
 
     options = entry.options
-    data_schema = vol.Schema(
+    data_schema = probatio.Schema(
         {
-            vol.Optional(
+            probatio.Optional(
                 OPT_SIDEBAR, default=bool(options.get(OPT_SIDEBAR, True))
             ): bool,
-            vol.Optional(
+            probatio.Optional(
                 OPT_CARD,
                 default=bool(options.get(OPT_CARD, True)),
             ): bool,

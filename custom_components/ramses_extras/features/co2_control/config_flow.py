@@ -14,7 +14,7 @@ import logging
 from copy import deepcopy
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import selector
@@ -25,25 +25,25 @@ from ...framework.helpers.config.migration import get_per_device_settings
 _LOGGER = logging.getLogger(__name__)
 
 
-def get_co2_control_schema(hass: HomeAssistant, device_id: str) -> vol.Schema:
+def get_co2_control_schema(hass: HomeAssistant, device_id: str) -> probatio.Schema:
     """Get CO2 control configuration schema.
 
     :param hass: Home Assistant instance
     :param device_id: Device identifier
     :return: Configuration schema
     """
-    return vol.Schema(
+    return probatio.Schema(
         {
-            vol.Optional("enabled", default=False): bool,
-            vol.Optional("automation_enabled", default=False): bool,
-            vol.Optional("default_threshold", default=800): vol.All(
-                vol.Coerce(int), vol.Range(min=400, max=2000)
+            probatio.Optional("enabled", default=False): bool,
+            probatio.Optional("automation_enabled", default=False): bool,
+            probatio.Optional("default_threshold", default=800): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=400, max=2000)
             ),
-            vol.Optional("activation_hysteresis", default=25): vol.All(
-                vol.Coerce(int), vol.Range(min=0, max=500)
+            probatio.Optional("activation_hysteresis", default=25): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=0, max=500)
             ),
-            vol.Optional("deactivation_hysteresis", default=-25): vol.All(
-                vol.Coerce(int), vol.Range(min=-500, max=0)
+            probatio.Optional("deactivation_hysteresis", default=-25): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=-500, max=0)
             ),
         }
     )
@@ -273,9 +273,9 @@ async def async_step_co2_control_config(
         fan_options.append(
             selector.SelectOptionDict(value="done", label="✔ Done — finish")
         )
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("fan", default="done"): selector.SelectSelector(
+                probatio.Required("fan", default="done"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=fan_options,
                         mode=selector.SelectSelectorMode.LIST,
@@ -343,26 +343,26 @@ async def async_step_co2_control_config(
 
     defaults = _get_device_settings_defaults(flow, device_id)
     is_enabled = device_id in _enabled_fans()
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
-            vol.Required("enabled", default=is_enabled): bool,
-            vol.Required(
+            probatio.Required("enabled", default=is_enabled): bool,
+            probatio.Required(
                 "default_threshold",
                 default=defaults["default_threshold"],
-            ): vol.All(vol.Coerce(int), vol.Range(min=400, max=2000)),
-            vol.Required(
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=400, max=2000)),
+            probatio.Required(
                 "high_threshold",
                 default=defaults["high_threshold"],
-            ): vol.All(vol.Coerce(int), vol.Range(min=400, max=2500)),
-            vol.Required(
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=400, max=2500)),
+            probatio.Required(
                 "activation_hysteresis",
                 default=defaults["activation_hysteresis"],
-            ): vol.All(vol.Coerce(int), vol.Range(min=0, max=500)),
-            vol.Required(
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=500)),
+            probatio.Required(
                 "deactivation_hysteresis",
                 default=defaults["deactivation_hysteresis"],
-            ): vol.All(vol.Coerce(int), vol.Range(min=-500, max=0)),
-            vol.Required(
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=-500, max=0)),
+            probatio.Required(
                 "priority_over_humidity",
                 default=defaults["priority_over_humidity"],
             ): bool,

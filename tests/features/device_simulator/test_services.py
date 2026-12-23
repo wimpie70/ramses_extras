@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
-import voluptuous as vol
 from homeassistant.core import ServiceCall
 
 from custom_components.ramses_extras.features.device_simulator.const import (
@@ -70,7 +70,7 @@ class TestServiceSchemas:
             "source_id": "32:168270",
             # missing code and payload
         }
-        with pytest.raises(vol.error.MultipleInvalid):
+        with pytest.raises(probatio.error.MultipleInvalid):
             SCHEMA_INJECT_MESSAGE(invalid_data)
 
     def test_schema_run_scenario_valid(self) -> None:
@@ -96,7 +96,7 @@ class TestServiceSchemas:
         invalid_data = {
             "scenario_type": "invalid_scenario",
         }
-        with pytest.raises(vol.error.MultipleInvalid):
+        with pytest.raises(probatio.error.MultipleInvalid):
             SCHEMA_RUN_SCENARIO(invalid_data)
 
     def test_schema_activate_device_valid(self) -> None:

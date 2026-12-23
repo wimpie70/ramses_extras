@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from ...framework.helpers.config.import_validation import (
     register_config_validator,
@@ -17,10 +17,10 @@ from .const import FEATURE_ID
 
 # Hello World YAML Schema
 
-HELLO_WORLD_CONFIG_SCHEMA = vol.Schema(
+HELLO_WORLD_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=False): bool,
-        vol.Optional("greeting", default="Hello World"): str,
+        probatio.Optional("enabled", default=False): bool,
+        probatio.Optional("greeting", default="Hello World"): str,
     }
 )
 

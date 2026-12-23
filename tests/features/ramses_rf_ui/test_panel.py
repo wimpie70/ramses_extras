@@ -199,9 +199,11 @@ async def test_sync_card_only() -> None:
 
         # Assert
         fe.pc.async_register_panel.assert_not_awaited()
-    assert web.as_dict()["js_urls"] == [
-        f"{STATIC_URL}/{CARDS_FILE}?v=abc123&cc=ramses_cc"
-    ]
+    # With the icon set: the dashboard has the RAMSES icon too.
+    assert web.as_dict()["js_urls"] == sorted(
+        f"{STATIC_URL}/{name}?v=abc123&cc=ramses_cc"
+        for name in (CARDS_FILE, ICONS_FILE)
+    )
 
 
 async def test_entry_change_resyncs_for_relevant_entries() -> None:
