@@ -801,9 +801,13 @@ export const bindHomeControls = (root, getHass) => {
   root.querySelectorAll("select[data-climate]").forEach((sel) => {
     // Don't open the controller's more-info dialog under the select.
     sel.addEventListener("click", (e) => e.stopPropagation());
-    sel.addEventListener("focus", () => {
-      sel.dataset.openedAt = String(Date.now());
-    });
+    // A list closed without a choice stays focused, so opening it again
+    // gives no new focus: every way to open it counts.
+    ["focus", "pointerdown", "keydown", "click"].forEach((type) =>
+      sel.addEventListener(type, () => {
+        sel.dataset.openedAt = String(Date.now());
+      }),
+    );
     sel.addEventListener("change", async () => {
       // Done choosing: let the view update again.
       sel.blur();

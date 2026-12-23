@@ -258,6 +258,30 @@ describe.each([
     expect(root.textContent).toContain('Loft');
   });
 
+  test.each(['pointerdown', 'keydown', 'click'])(
+    'not under a mode list opened again (%s) without leaving it',
+    async (type) => {
+      const { root, hass } = await start();
+      hass.callWS.mockImplementation(async (msg) => {
+        const tree = makeTree();
+        tree.systems[0].zones[1].name = 'Loft';
+        return msg.type.endsWith('tree') ? tree : scan();
+      });
+      // Opened, closed with Escape, and left focused.
+      const list = root.querySelector('select[data-climate]');
+      list.focus();
+      await jest.advanceTimersByTimeAsync((key === 'panel' ? 30000 : 60000) - 3000);
+      expect(root.activeElement).toBe(list);
+      press(list, type);
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(root.querySelector('select[data-climate]')).toBe(list);
+      expect(root.textContent).not.toContain('Loft');
+
+      await jest.advanceTimersByTimeAsync(20000);
+      expect(root.textContent).toContain('Loft');
+    }
+  );
+
   test('keeps the zones while RAMSES RF reloads, then shows the new ones', async () => {
     let state = 'loaded';
     const reply = {
