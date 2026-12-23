@@ -37,11 +37,12 @@ class _FakeConnection:
         self.user = SimpleNamespace(is_admin=admin)
         self.errors: list[tuple[int, str, str]] = []
         self.results: list[tuple[int, dict[str, Any]]] = []
+        self.subscriptions: dict[int, Any] = {}
 
     def send_error(self, msg_id: int, code: str, message: str) -> None:
         self.errors.append((msg_id, code, message))
 
-    def send_result(self, msg_id: int, payload: dict[str, Any]) -> None:
+    def send_result(self, msg_id: int, payload: Any = None) -> None:
         self.results.append((msg_id, payload))
 
     def send_message(self, message: Any) -> None:
@@ -98,6 +99,59 @@ def test_systems_tree_gateway_address_only_for_administrators(admin: bool) -> No
     assert gwy["transport"] == "mqtt"
     assert ("broker" in str(gwy)) is admin
     assert "secret" not in str(gwy)
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_gateway_packets_tells_which_gateways_received(admin: bool) -> None:
+    # Arrange: the first gateway is in the pool twice (USB and MQTT)
+    def pool(first: int, first_mqtt: int, second: int) -> list[dict[str, Any]]:
+        return [
+            {"hgi_id": "18:000001", "pkts_received": first, "port_name": "COM1"},
+            {"hgi_id": "18:000001", "pkts_received": first_mqtt},
+            {"hgi_id": "18:000002", "pkts_received": second},
+            {"hgi_id": None, "pkts_received": 9},
+        ]
+
+    coordinator = _coordinator()
+    coordinator.get_pool_child_status.return_value = pool(5, 5, 7)
+    hass = _hass(coordinator)
+    conn = _FakeConnection(admin=admin)
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    stop = MagicMock()
+
+    def received(status: Any) -> Any:
+        """Return the gateways told about at the next check, else None."""
+        coordinator.get_pool_child_status.return_value = status
+        conn.send_message.reset_mock()
+        check(None)
+        if not conn.send_message.called:
+            return None
+        message = conn.send_message.call_args.args[0]
+        assert message["id"] == 1
+        assert set(message["event"]) == {"gateways"}
+        return message["event"]["gateways"]
+
+    # Act
+    with patch.object(
+        websocket_commands, "async_track_time_interval", return_value=stop
+    ) as track:
+        websocket_commands.ws_gateway_packets(hass, conn, {"id": 1})
+    check = track.call_args.args[1]
+
+    # Assert
+    assert not conn.errors
+    assert conn.results == [(1, None)]
+    assert conn.subscriptions == {1: stop}
+    assert received(pool(5, 5, 7)) is None
+    assert received(pool(5, 6, 7)) == ["18:000001"]
+    assert received(pool(6, 6, 8)) == ["18:000001", "18:000002"]
+    # ramses_cc reloads: gone, back at 0, then a first packet
+    entries = hass.config_entries.async_loaded_entries
+    loaded, entries.return_value = entries.return_value, []
+    assert received(pool(6, 6, 8)) is None
+    entries.return_value = loaded
+    assert received(pool(0, 0, 0)) is None
+    assert received(pool(0, 0, 1)) == ["18:000002"]
 
 
 def test_systems_tree() -> None:

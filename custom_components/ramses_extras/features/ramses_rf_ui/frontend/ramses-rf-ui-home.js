@@ -89,6 +89,77 @@ export class Drawer {
   }
 }
 
+/**
+ * The "OK" of a gateway beats like a heart when it receives a packet.
+ * Asks for the packets only while such a badge shows.
+ */
+export class PacketLights {
+  constructor(root) {
+    this._root = root;
+    this._sub = null;
+    // The beats going on, by gateway: since when, and on which badge.
+    this._beats = new Map();
+  }
+
+  /** Call after each draw: start or stop, by what is shown. */
+  update(hass) {
+    if (!this._root.isConnected || !this._root.querySelector("[data-packets]")) {
+      this.stop();
+    } else if (!this._sub && hass?.connection) {
+      this._sub = hass.connection
+        .subscribeMessage(({ gateways }) => this._beat(gateways), {
+          type: "ramses_extras/ramses_rf_ui/gateways/packets",
+        })
+        // Not available: no lights. The rest works without.
+        .catch(() => null);
+    }
+    this._show();
+  }
+
+  stop() {
+    this._sub?.then((unsubscribe) => unsubscribe?.());
+    this._sub = null;
+  }
+
+  _beat(gateways) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    for (const id of gateways) this._beats.set(id, { at: Date.now() });
+    this._show();
+  }
+
+  /** Start the beats, or go on with them on the badges of a redraw. */
+  _show() {
+    for (const [id, beating] of this._beats) {
+      const badge = this._root.querySelector(`[data-packets="${id}"]`);
+      const elapsed = Date.now() - beating.at;
+      if (!badge || elapsed >= BEAT_MS) this._beats.delete(id);
+      else if (badge !== beating.badge) {
+        beating.badge = badge;
+        badge.animate(HEARTBEAT, { duration: BEAT_MS }).currentTime = elapsed;
+      }
+    }
+  }
+}
+
+// Shorter than the time between two checks, so each packet beats in full.
+const BEAT_MS = 900;
+const beat = (scale, glow, offset) => ({
+  background: "var(--success-color, #43a047)",
+  color: "#fff",
+  boxShadow: `0 0 ${glow}px var(--success-color, #43a047)`,
+  transform: `scale(${scale})`,
+  offset,
+});
+// A strong beat, a softer one, and back to how the badge is.
+const HEARTBEAT = [
+  {},
+  beat(1.25, 10, 0.12),
+  beat(1, 0, 0.3),
+  beat(1.12, 6, 0.42),
+  beat(1, 0, 0.65),
+  {},
+];
+
 // How long RAMSES RF may take to load before that is shown as an error.
 const RELOAD_MS = 60000;
 // How soon to ask again meanwhile.
@@ -486,9 +557,6 @@ export const findDeviceNode = (tree, id) => {
 };
 
 const deviceRow = (hass, dev, editMode = null, below = null) => {
-  // A name in the schema (`_name`) wins over the one from Home Assistant.
-  const haOnly = haNameOf(hass, dev);
-  const haName = dev.schema_name || haOnly;
   // A learned device is not in the schema: nothing to move or take out.
   const edit = dev.learned ? null : editMode;
   const assignable = edit !== null;
@@ -523,13 +591,7 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
       <span class="dtype ${dev.weak_signal ? "weak" : ""}" ${
         dev.weak_signal ? `title="Weak signal: ${esc(dev.weak_signal)}"` : ""
       }>${esc(dev.type || "?")}</span>
-      <span class="dev-names">${
-        haName
-          ? `<span class="dev-name-line"><span class="dname" title="${esc(haName)} (${esc(
-              dev.id,
-            )})"><bdi>${esc(haName)}</bdi></span>${nameMark(dev.schema_name, haOnly)}</span>`
-          : nameMark(dev.schema_name, haOnly)
-      }<span class="mono ${haName ? "dev-id" : ""}">${esc(dev.id)}</span></span>
+      ${nameAndId(hass, dev)}
       ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
       ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
       <span class="spacer"></span>
@@ -587,6 +649,22 @@ const nameMark = (schemaName, haName) => {
     ? ` Home Assistant: “${esc(haName)}”`
     : "";
   return `<span class="name-mark" title="Name modified: set with _name in the schema.${ha}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${LABEL_PATH}"/></svg></span>`;
+};
+
+/**
+ * The name and id of a device or gateway. A name in the schema (`_name`)
+ * wins over the one from Home Assistant.
+ */
+const nameAndId = (hass, dev) => {
+  const haName = haNameOf(hass, dev);
+  const name = dev.schema_name || haName;
+  return `<span class="dev-names">${
+    name
+      ? `<span class="dev-name-line"><span class="dname" title="${esc(name)} (${esc(
+          dev.id,
+        )})"><bdi>${esc(name)}</bdi></span>${nameMark(dev.schema_name, haName)}</span>`
+      : ""
+  }<span class="mono ${name ? "dev-id" : ""}">${esc(dev.id)}</span></span>`;
 };
 
 /**
@@ -967,8 +1045,7 @@ const gatewayRow = (hass, gw, edit = false, reloading = false) => {
   if (last) bits.push(`last ${esc(last)}`);
   return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}">
       <span class="dtype">${esc(gw.type || "HGI")}</span>
-      ${gw.schema_name ? `<span class="dname" title="${esc(gw.schema_name)}">${esc(gw.schema_name)}</span>${nameMark(gw.schema_name, haNameOf(hass, gw))}` : ""}
-      <span class="mono ${gw.schema_name ? "dev-id" : ""}">${esc(gw.id)}</span>
+      ${nameAndId(hass, gw)}
       ${
         isNone(gw.transport)
           ? ""
@@ -979,13 +1056,17 @@ const gatewayRow = (hass, gw, edit = false, reloading = false) => {
       ${gw.active ? '<span class="chip on" title="RAMSES RF sends through this gateway">active</span>' : ""}
       ${p ? linkChip(p, reloading) : ""}
       <span class="spacer"></span>
-      <span class="vals">${bits.join(" · ")}</span>
-      <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status">${statusText}</span>
-      ${
-        edit
-          ? `<button class="icon-btn" data-rename-device="${esc(gw.id)}" title="Set the name of this gateway in the schema (_name)">✎</button>`
-          : ""
-      }
+      <span class="gw-tail">
+        <span class="vals">${bits.join(" · ")}</span>
+        <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status" ${
+          statusText === "OK" ? `data-packets="${esc(gw.id)}"` : ""
+        }>${statusText}</span>
+        ${
+          edit
+            ? `<button class="icon-btn" data-rename-device="${esc(gw.id)}" title="Set the name of this gateway in the schema (_name)">✎</button>`
+            : ""
+        }
+      </span>
     </li>`;
 };
 
@@ -1701,6 +1782,11 @@ export const HOME_STYLE = `
   .devs .dev-tail {
     display: flex; align-items: center; gap: 6px; flex: none;
     margin-left: auto;
+  }
+  /* The end of a gateway row stays at the right, also on its own lines. */
+  .devs .gw-tail {
+    display: flex; align-items: center; justify-content: flex-end;
+    flex-wrap: wrap; gap: 2px 6px; margin-left: auto;
   }
   .devs li > .mono, .devs .dev-names > .mono {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

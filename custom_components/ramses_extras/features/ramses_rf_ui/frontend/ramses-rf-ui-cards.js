@@ -25,6 +25,7 @@ const {
   homeBusy,
   systemName,
   Drawer,
+  PacketLights,
   ReloadWait,
   RELOAD_NOTE,
   RELOAD_RETRY_MS,
@@ -71,6 +72,7 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._retry = null;
     this._selected = "all";
     this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+    this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
   }
 
@@ -99,6 +101,7 @@ class RamsesRfUiHomeCard extends HTMLElement {
     clearInterval(this._timer);
     clearTimeout(this._retry);
     this._timer = null;
+    this._lights.stop();
   }
 
   async _fetch() {
@@ -167,7 +170,9 @@ class RamsesRfUiHomeCard extends HTMLElement {
       : "";
     const note = this._wait.waiting ? RELOAD_NOTE : "";
     const html = `<ha-card>${title}<div class="content">${note}${body}</div></ha-card>`;
-    if (!this._drawer.draw(this.shadowRoot, html, onlyIfNew)) return;
+    const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
+    this._lights.update(this._hass);
+    if (!drawn) return;
     bindHomeControls(this.shadowRoot, () => this._hass);
     this.shadowRoot.querySelectorAll("[data-system]").forEach((b) =>
       b.addEventListener("click", () => {
