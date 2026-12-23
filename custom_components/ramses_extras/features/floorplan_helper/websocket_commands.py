@@ -19,7 +19,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
@@ -57,7 +57,7 @@ def _config_entry(hass: HomeAssistant) -> Any | None:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/floorplan_helper/get_bundle",
+        probatio.Required("type"): "ramses_extras/floorplan_helper/get_bundle",
     }
 )
 @websocket_api.async_response
@@ -82,7 +82,7 @@ async def ws_get_bundle(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/floorplan_helper/get_topology",
+        probatio.Required("type"): "ramses_extras/floorplan_helper/get_topology",
     }
 )
 @websocket_api.async_response
@@ -101,7 +101,7 @@ async def ws_get_topology(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/floorplan_helper/list_icons",
+        probatio.Required("type"): "ramses_extras/floorplan_helper/list_icons",
     }
 )
 @websocket_api.async_response
@@ -120,8 +120,8 @@ async def ws_list_icons(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/floorplan_helper/get_config",
-        vol.Optional("editor"): str,
+        probatio.Required("type"): "ramses_extras/floorplan_helper/get_config",
+        probatio.Optional("editor"): str,
     }
 )
 @websocket_api.async_response
@@ -251,8 +251,8 @@ async def ws_get_config(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/floorplan_helper/get_project",
-        vol.Optional("editor"): str,
+        probatio.Required("type"): "ramses_extras/floorplan_helper/get_project",
+        probatio.Optional("editor"): str,
     }
 )
 @websocket_api.async_response

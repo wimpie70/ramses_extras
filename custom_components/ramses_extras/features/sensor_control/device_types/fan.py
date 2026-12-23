@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.helpers import selector
 
 
@@ -240,7 +240,7 @@ def build_group_schema(
     kind_options_with_none: list[selector.SelectOptionDict],
     sensor_selector: selector.EntitySelector,
     translate: Callable[[str, str], str] | None = None,
-) -> tuple[vol.Schema, str]:
+) -> tuple[probatio.Schema, str]:
     """Return the schema and info suffix for a given group.
 
     This mirrors the "per-group schemas" section from the original config flow.
@@ -248,25 +248,27 @@ def build_group_schema(
     # Allow None for optional entity fields — the HA frontend always sends
     # the entity selector value, even when empty, which would otherwise fail
     # validation with "Entity None is neither a valid entity ID nor a valid UUID".
-    sensor_selector_or_none = vol.Any(None, sensor_selector)
+    sensor_selector_or_none = probatio.Any(None, sensor_selector)
     if group_stage == "indoor_basic":
         indoor_temp_default = _get_entity(device_sources, "indoor_temperature")
         indoor_hum_default = _get_entity(device_sources, "indoor_humidity")
 
         indoor_temp_key = (
-            vol.Optional("indoor_temperature_entity")
+            probatio.Optional("indoor_temperature_entity")
             if indoor_temp_default is None
-            else vol.Optional("indoor_temperature_entity", default=indoor_temp_default)
+            else probatio.Optional(
+                "indoor_temperature_entity", default=indoor_temp_default
+            )
         )
         indoor_hum_key = (
-            vol.Optional("indoor_humidity_entity")
+            probatio.Optional("indoor_humidity_entity")
             if indoor_hum_default is None
-            else vol.Optional("indoor_humidity_entity", default=indoor_hum_default)
+            else probatio.Optional("indoor_humidity_entity", default=indoor_hum_default)
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "indoor_temperature_kind",
                     default=_get_kind(device_sources, "indoor_temperature"),
                 ): selector.SelectSelector(
@@ -277,7 +279,7 @@ def build_group_schema(
                     )
                 ),
                 indoor_temp_key: sensor_selector_or_none,
-                vol.Required(
+                probatio.Required(
                     "indoor_humidity_kind",
                     default=_get_kind(device_sources, "indoor_humidity"),
                 ): selector.SelectSelector(
@@ -300,21 +302,23 @@ def build_group_schema(
         outdoor_hum_default = _get_entity(device_sources, "outdoor_humidity")
 
         outdoor_temp_key = (
-            vol.Optional("outdoor_temperature_entity")
+            probatio.Optional("outdoor_temperature_entity")
             if outdoor_temp_default is None
-            else vol.Optional(
+            else probatio.Optional(
                 "outdoor_temperature_entity", default=outdoor_temp_default
             )
         )
         outdoor_hum_key = (
-            vol.Optional("outdoor_humidity_entity")
+            probatio.Optional("outdoor_humidity_entity")
             if outdoor_hum_default is None
-            else vol.Optional("outdoor_humidity_entity", default=outdoor_hum_default)
+            else probatio.Optional(
+                "outdoor_humidity_entity", default=outdoor_hum_default
+            )
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "outdoor_temperature_kind",
                     default=_get_kind(device_sources, "outdoor_temperature"),
                 ): selector.SelectSelector(
@@ -325,7 +329,7 @@ def build_group_schema(
                     )
                 ),
                 outdoor_temp_key: sensor_selector_or_none,
-                vol.Required(
+                probatio.Required(
                     "outdoor_humidity_kind",
                     default=_get_kind(device_sources, "outdoor_humidity"),
                 ): selector.SelectSelector(
@@ -346,14 +350,14 @@ def build_group_schema(
     elif group_stage == "co2":
         co2_default = _get_entity(device_sources, "co2")
         co2_entity_key = (
-            vol.Optional("co2_entity")
+            probatio.Optional("co2_entity")
             if co2_default is None
-            else vol.Optional("co2_entity", default=co2_default)
+            else probatio.Optional("co2_entity", default=co2_default)
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "co2_kind",
                     default=_get_kind(device_sources, "co2"),
                 ): selector.SelectSelector(
@@ -383,17 +387,17 @@ def build_group_schema(
         )
 
         indoor_abs_temp_key = (
-            vol.Optional("indoor_abs_humidity_temperature_entity")
+            probatio.Optional("indoor_abs_humidity_temperature_entity")
             if indoor_abs_temp_default is None
-            else vol.Optional(
+            else probatio.Optional(
                 "indoor_abs_humidity_temperature_entity",
                 default=indoor_abs_temp_default,
             )
         )
         indoor_abs_hum_key = (
-            vol.Optional("indoor_abs_humidity_humidity_entity")
+            probatio.Optional("indoor_abs_humidity_humidity_entity")
             if indoor_abs_hum_default is None
-            else vol.Optional(
+            else probatio.Optional(
                 "indoor_abs_humidity_humidity_entity",
                 default=indoor_abs_hum_default,
             )
@@ -422,9 +426,9 @@ def build_group_schema(
             selector.SelectOptionDict(value="none", label="None"),
         ]
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "indoor_abs_humidity_temperature_kind",
                     default=temp_kind_default,
                 ): selector.SelectSelector(
@@ -435,7 +439,7 @@ def build_group_schema(
                     )
                 ),
                 indoor_abs_temp_key: sensor_selector_or_none,
-                vol.Required(
+                probatio.Required(
                     "indoor_abs_humidity_humidity_kind",
                     default=_get_abs_kind(
                         device_abs_inputs, "indoor_abs_humidity", "humidity"
@@ -464,17 +468,17 @@ def build_group_schema(
         )
 
         outdoor_abs_temp_key = (
-            vol.Optional("outdoor_abs_humidity_temperature_entity")
+            probatio.Optional("outdoor_abs_humidity_temperature_entity")
             if outdoor_abs_temp_default is None
-            else vol.Optional(
+            else probatio.Optional(
                 "outdoor_abs_humidity_temperature_entity",
                 default=outdoor_abs_temp_default,
             )
         )
         outdoor_abs_hum_key = (
-            vol.Optional("outdoor_abs_humidity_humidity_entity")
+            probatio.Optional("outdoor_abs_humidity_humidity_entity")
             if outdoor_abs_hum_default is None
-            else vol.Optional(
+            else probatio.Optional(
                 "outdoor_abs_humidity_humidity_entity",
                 default=outdoor_abs_hum_default,
             )
@@ -511,9 +515,9 @@ def build_group_schema(
             selector.SelectOptionDict(value="none", label="None"),
         ]
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "outdoor_abs_humidity_temperature_kind",
                     default=temp_kind_default,
                 ): selector.SelectSelector(
@@ -524,7 +528,7 @@ def build_group_schema(
                     )
                 ),
                 outdoor_abs_temp_key: sensor_selector_or_none,
-                vol.Required(
+                probatio.Required(
                     "outdoor_abs_humidity_humidity_kind",
                     default=_get_abs_kind(
                         device_abs_inputs, "outdoor_abs_humidity", "humidity"
@@ -570,7 +574,7 @@ async def handle_internal_fan_sensors(
         "handle_internal_fan_sensors called with user_input=%s", user_input is not None
     )
 
-    import voluptuous as vol
+    import probatio
     from homeassistant.helpers import selector
 
     if user_input is not None:
@@ -708,7 +712,7 @@ async def handle_internal_fan_sensors(
     # Allow None for optional entity fields — the HA frontend always sends
     # the entity selector value, even when empty, which would otherwise fail
     # validation with "Entity None is neither a valid entity ID nor a valid UUID".
-    sensor_selector_or_none = vol.Any(None, sensor_selector)
+    sensor_selector_or_none = probatio.Any(None, sensor_selector)
 
     # Get default values
     indoor_temp_cfg = device_sources.get("indoor_temperature", {})
@@ -783,10 +787,10 @@ async def handle_internal_fan_sensors(
         selector.SelectOptionDict(value="none", label="None (disabled)"),
     ]
 
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
             # Indoor sensors
-            vol.Required(
+            probatio.Required(
                 "indoor_temperature_kind",
                 default=indoor_temp_cfg.get("kind", "internal"),
             ): selector.SelectSelector(
@@ -794,23 +798,23 @@ async def handle_internal_fan_sensors(
                     options=temp_kind_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "indoor_temperature_entity",
                 default=indoor_temp_cfg.get("entity_id"),
             ): sensor_selector_or_none,
-            vol.Required(
+            probatio.Required(
                 "indoor_humidity_kind", default=indoor_hum_cfg.get("kind", "internal")
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=hum_kind_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "indoor_humidity_entity",
                 default=indoor_hum_cfg.get("entity_id"),
             ): sensor_selector_or_none,
             # Outdoor sensors
-            vol.Required(
+            probatio.Required(
                 "outdoor_temperature_kind",
                 default=outdoor_temp_cfg.get("kind", "internal"),
             ): selector.SelectSelector(
@@ -818,34 +822,34 @@ async def handle_internal_fan_sensors(
                     options=temp_kind_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "outdoor_temperature_entity",
                 default=outdoor_temp_cfg.get("entity_id"),
             ): sensor_selector_or_none,
-            vol.Required(
+            probatio.Required(
                 "outdoor_humidity_kind", default=outdoor_hum_cfg.get("kind", "internal")
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=hum_kind_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "outdoor_humidity_entity",
                 default=outdoor_hum_cfg.get("entity_id"),
             ): sensor_selector_or_none,
             # CO2
-            vol.Required(
+            probatio.Required(
                 "co2_kind", default=co2_cfg.get("kind", "internal")
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=co2_kind_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "co2_entity", default=co2_cfg.get("entity_id")
             ): sensor_selector_or_none,
             # Indoor absolute humidity
-            vol.Required(
+            probatio.Required(
                 "indoor_abs_humidity_temperature_kind",
                 default=indoor_abs_cfg.get("temperature", {}).get("kind", "internal"),
             ): selector.SelectSelector(
@@ -854,11 +858,11 @@ async def handle_internal_fan_sensors(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "indoor_abs_humidity_temperature_entity",
                 default=indoor_abs_cfg.get("temperature", {}).get("entity_id"),
             ): sensor_selector_or_none,
-            vol.Required(
+            probatio.Required(
                 "indoor_abs_humidity_humidity_kind",
                 default=indoor_abs_cfg.get("humidity", {}).get("kind", "internal"),
             ): selector.SelectSelector(
@@ -867,12 +871,12 @@ async def handle_internal_fan_sensors(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "indoor_abs_humidity_humidity_entity",
                 default=indoor_abs_cfg.get("humidity", {}).get("entity_id"),
             ): sensor_selector_or_none,
             # Outdoor absolute humidity
-            vol.Required(
+            probatio.Required(
                 "outdoor_abs_humidity_temperature_kind",
                 default=outdoor_abs_cfg.get("temperature", {}).get("kind", "internal"),
             ): selector.SelectSelector(
@@ -881,11 +885,11 @@ async def handle_internal_fan_sensors(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "outdoor_abs_humidity_temperature_entity",
                 default=outdoor_abs_cfg.get("temperature", {}).get("entity_id"),
             ): sensor_selector_or_none,
-            vol.Required(
+            probatio.Required(
                 "outdoor_abs_humidity_humidity_kind",
                 default=outdoor_abs_cfg.get("humidity", {}).get("kind", "internal"),
             ): selector.SelectSelector(
@@ -894,7 +898,7 @@ async def handle_internal_fan_sensors(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "outdoor_abs_humidity_humidity_entity",
                 default=outdoor_abs_cfg.get("humidity", {}).get("entity_id"),
             ): sensor_selector_or_none,
@@ -902,7 +906,7 @@ async def handle_internal_fan_sensors(
             # Overrides the FAN's param_75 comfort setpoint with an external
             # HA entity (e.g. input_number). Used by temp_control automation
             # and the hvac_fan_card.
-            vol.Optional(
+            probatio.Optional(
                 "comfort_temp_kind",
                 default="external" if comfort_temp_default else "none",
             ): selector.SelectSelector(
@@ -918,7 +922,7 @@ async def handle_internal_fan_sensors(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "comfort_temp_entity",
                 default=comfort_temp_default or None,
             ): sensor_selector_or_none,

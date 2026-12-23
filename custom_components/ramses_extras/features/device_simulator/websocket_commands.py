@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import Event, callback
 
@@ -81,8 +81,8 @@ if TYPE_CHECKING:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/clear_messages",
-        vol.Optional("device_ids", default=[]): [str],
+        probatio.Required("type"): "ramses_extras/device_simulator/clear_messages",
+        probatio.Optional("device_ids", default=[]): [str],
     }
 )
 @callback
@@ -317,7 +317,7 @@ def _get_db(hass: HomeAssistant) -> DeviceDatabase | None:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/status",
+        probatio.Required("type"): "device_simulator/status",
     }
 )
 @callback
@@ -352,7 +352,7 @@ def ws_get_status(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/devices",
+        probatio.Required("type"): "device_simulator/devices",
     }
 )
 @callback
@@ -385,7 +385,7 @@ def ws_get_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/active_devices",
+        probatio.Required("type"): "device_simulator/active_devices",
     }
 )
 @callback
@@ -418,10 +418,10 @@ def ws_get_active_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/activate",
-        vol.Required("device_id"): str,
-        vol.Required("slug"): str,
-        vol.Optional("variant_id"): str,
+        probatio.Required("type"): "device_simulator/activate",
+        probatio.Required("device_id"): str,
+        probatio.Required("slug"): str,
+        probatio.Optional("variant_id"): str,
     }
 )
 @callback
@@ -453,8 +453,8 @@ def ws_activate_device(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/silence",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "device_simulator/silence",
+        probatio.Required("device_id"): str,
     }
 )
 @callback
@@ -475,9 +475,9 @@ def ws_silence_device(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/resume_devices",
-        vol.Optional("device_ids"): [str],
-        vol.Optional("full_database"): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/resume_devices",
+        probatio.Optional("device_ids"): [str],
+        probatio.Optional("full_database"): bool,
     }
 )
 @callback
@@ -515,9 +515,9 @@ def ws_resume_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/silence_devices",
-        vol.Optional("device_ids", default=[]): [str],
-        vol.Optional("set_suppress", default=True): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/silence_devices",
+        probatio.Optional("device_ids", default=[]): [str],
+        probatio.Optional("set_suppress", default=True): bool,
     }
 )
 @websocket_api.async_response
@@ -569,8 +569,10 @@ async def ws_silence_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/discover_capabilities",
-        vol.Optional("device_ids", default=[]): [str],
+        probatio.Required(
+            "type"
+        ): "ramses_extras/device_simulator/discover_capabilities",
+        probatio.Optional("device_ids", default=[]): [str],
     }
 )
 @websocket_api.async_response
@@ -739,7 +741,7 @@ async def ws_discover_capabilities(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/conversations",
+        probatio.Required("type"): "device_simulator/conversations",
     }
 )
 @callback
@@ -771,8 +773,8 @@ def ws_get_conversations(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "device_simulator/messages",
-        vol.Optional("limit", default=50): int,
+        probatio.Required("type"): "device_simulator/messages",
+        probatio.Optional("limit", default=50): int,
     }
 )
 @callback
@@ -795,9 +797,9 @@ def ws_get_messages(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/get_messages",
-        vol.Optional("limit", default=100): int,
-        vol.Optional("device_id"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/get_messages",
+        probatio.Optional("limit", default=100): int,
+        probatio.Optional("device_id"): str,
     }
 )
 @callback
@@ -826,7 +828,7 @@ def ws_get_device_messages(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/get_status",
+        probatio.Required("type"): "ramses_extras/device_simulator/get_status",
     }
 )
 @callback
@@ -1003,8 +1005,8 @@ def ws_get_ui_status(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/get_profile_yaml",
-        vol.Optional("profile"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/get_profile_yaml",
+        probatio.Optional("profile"): str,
     }
 )
 @callback
@@ -1051,8 +1053,10 @@ def ws_get_profile_yaml(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/activate_profile_device",
-        vol.Required("device_id"): str,
+        probatio.Required(
+            "type"
+        ): "ramses_extras/device_simulator/activate_profile_device",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -1112,17 +1116,17 @@ async def ws_activate_profile_device(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/load_profile",
-        vol.Required("profile"): str,
-        vol.Optional("speed"): vol.Coerce(float),
-        vol.Optional("reload_ramses_cc", default=True): bool,
-        vol.Optional("preload_schema", default=True): bool,
-        vol.Optional("reset_rf_cache", default=False): bool,
-        vol.Optional("enable_eavesdrop", default=False): bool,
-        vol.Optional("remove_database", default=False): bool,
-        vol.Optional("clear_message_log", default=False): bool,
-        vol.Optional("clear_discovery_state", default=False): bool,
-        vol.Optional("enable_auto_answer", default=True): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/load_profile",
+        probatio.Required("profile"): str,
+        probatio.Optional("speed"): probatio.Coerce(float),
+        probatio.Optional("reload_ramses_cc", default=True): bool,
+        probatio.Optional("preload_schema", default=True): bool,
+        probatio.Optional("reset_rf_cache", default=False): bool,
+        probatio.Optional("enable_eavesdrop", default=False): bool,
+        probatio.Optional("remove_database", default=False): bool,
+        probatio.Optional("clear_message_log", default=False): bool,
+        probatio.Optional("clear_discovery_state", default=False): bool,
+        probatio.Optional("enable_auto_answer", default=True): bool,
     }
 )
 @websocket_api.async_response
@@ -1211,8 +1215,8 @@ async def ws_load_profile(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/delete_profile",
-        vol.Required("profile"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/delete_profile",
+        probatio.Required("profile"): str,
     }
 )
 @websocket_api.async_response
@@ -1256,11 +1260,11 @@ async def ws_delete_profile(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/import_user_log",
-        vol.Optional("path"): str,
-        vol.Required("name"): str,
-        vol.Optional("content"): str,
-        vol.Optional("save_yaml", default=True): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/import_user_log",
+        probatio.Optional("path"): str,
+        probatio.Required("name"): str,
+        probatio.Optional("content"): str,
+        probatio.Optional("save_yaml", default=True): bool,
     }
 )
 @websocket_api.async_response
@@ -1302,7 +1306,7 @@ async def ws_import_user_log(
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "ramses_extras/device_simulator/list_saved_playbacks"}
+    {probatio.Required("type"): "ramses_extras/device_simulator/list_saved_playbacks"}
 )
 @websocket_api.async_response
 async def ws_list_saved_playbacks(
@@ -1321,8 +1325,8 @@ async def ws_list_saved_playbacks(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/get_playback_text",
-        vol.Required("identifier"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/get_playback_text",
+        probatio.Required("identifier"): str,
     }
 )
 @websocket_api.async_response
@@ -1347,8 +1351,10 @@ async def ws_get_playback_text(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/delete_saved_playback",
-        vol.Required("identifier"): str,
+        probatio.Required(
+            "type"
+        ): "ramses_extras/device_simulator/delete_saved_playback",
+        probatio.Required("identifier"): str,
     }
 )
 @websocket_api.async_response
@@ -1373,8 +1379,8 @@ async def ws_delete_saved_playback(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/pause_scenario",
-        vol.Required("scenario"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/pause_scenario",
+        probatio.Required("scenario"): str,
     }
 )
 @websocket_api.async_response
@@ -1399,8 +1405,8 @@ async def ws_pause_scenario(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/resume_scenario",
-        vol.Required("scenario"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/resume_scenario",
+        probatio.Required("scenario"): str,
     }
 )
 @websocket_api.async_response
@@ -1425,10 +1431,10 @@ async def ws_resume_scenario(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/start_scenario",
-        vol.Required("scenario"): str,
-        vol.Optional("params", default={}): dict,
-        vol.Optional("clear_message_log", default=False): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/start_scenario",
+        probatio.Required("scenario"): str,
+        probatio.Optional("params", default={}): dict,
+        probatio.Optional("clear_message_log", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -1572,9 +1578,9 @@ async def ws_start_scenario(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/stop_scenario",
-        vol.Optional("scenario"): str,
-        vol.Optional("device_id"): str,
+        probatio.Required("type"): "ramses_extras/device_simulator/stop_scenario",
+        probatio.Optional("scenario"): str,
+        probatio.Optional("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -1723,9 +1729,9 @@ async def _start_load_profile_yaml(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/set_device_enabled",
-        vol.Required("device_id"): str,
-        vol.Required("enabled"): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/set_device_enabled",
+        probatio.Required("device_id"): str,
+        probatio.Required("enabled"): bool,
     }
 )
 @websocket_api.async_response
@@ -1777,9 +1783,11 @@ async def ws_set_device_enabled(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/set_autonomous_speed",
-        vol.Required("speed"): vol.All(
-            vol.Coerce(float), vol.Clamp(min=0.005, max=200.0)
+        probatio.Required(
+            "type"
+        ): "ramses_extras/device_simulator/set_autonomous_speed",
+        probatio.Required("speed"): probatio.All(
+            probatio.Coerce(float), probatio.Clamp(min=0.005, max=200.0)
         ),
     }
 )
@@ -1815,9 +1823,9 @@ def ws_set_autonomous_speed(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/clear_ramses_cache",
-        vol.Optional("clear_schema", default=True): bool,
-        vol.Optional("clear_packets", default=False): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/clear_ramses_cache",
+        probatio.Optional("clear_schema", default=True): bool,
+        probatio.Optional("clear_packets", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -1886,11 +1894,11 @@ async def ws_clear_ramses_cache(
 
 @websocket_api.websocket_command(
     {
-        vol.Required(
+        probatio.Required(
             "type"
         ): "ramses_extras/device_simulator/set_device_excluded_codes",
-        vol.Required("device_id"): str,
-        vol.Required("excluded_codes"): [str],
+        probatio.Required("device_id"): str,
+        probatio.Required("excluded_codes"): [str],
     }
 )
 @callback
@@ -1940,8 +1948,8 @@ def ws_set_device_excluded_codes(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/set_auto_answer",
-        vol.Required("enabled"): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/set_auto_answer",
+        probatio.Required("enabled"): bool,
     }
 )
 @callback
@@ -1991,8 +1999,8 @@ def ws_set_auto_answer(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/set_echo",
-        vol.Required("enabled"): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/set_echo",
+        probatio.Required("enabled"): bool,
     }
 )
 @callback
@@ -2033,10 +2041,10 @@ def ws_set_echo(
 
 @websocket_api.websocket_command(
     {
-        vol.Required(
+        probatio.Required(
             "type"
         ): "ramses_extras/device_simulator/set_answer_unknown_devices",
-        vol.Required("enabled"): bool,
+        probatio.Required("enabled"): bool,
     }
 )
 @callback
@@ -2079,8 +2087,8 @@ def ws_set_answer_unknown_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/set_preserve_state",
-        vol.Required("enabled"): bool,
+        probatio.Required("type"): "ramses_extras/device_simulator/set_preserve_state",
+        probatio.Required("enabled"): bool,
     }
 )
 @callback
@@ -2118,13 +2126,13 @@ def ws_set_preserve_state(
 
 @websocket_api.websocket_command(
     {
-        vol.Required(
+        probatio.Required(
             "type"
         ): "ramses_extras/device_simulator/set_heartbeat_timeout_scale",
-        vol.Required("scale"): vol.All(
-            vol.Coerce(float), vol.Range(min=0.001, max=10.0)
+        probatio.Required("scale"): probatio.All(
+            probatio.Coerce(float), probatio.Range(min=0.001, max=10.0)
         ),
-        vol.Optional("reload_ramses_cc", default=False): bool,
+        probatio.Optional("reload_ramses_cc", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -2187,7 +2195,7 @@ async def ws_set_heartbeat_timeout_scale(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/get_rf_config",
+        probatio.Required("type"): "ramses_extras/device_simulator/get_rf_config",
     }
 )
 @callback
@@ -2229,7 +2237,7 @@ def ws_get_rf_config(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/subscribe_devices",
+        probatio.Required("type"): "ramses_extras/device_simulator/subscribe_devices",
     }
 )
 @callback
@@ -2301,7 +2309,7 @@ def ws_subscribe_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/subscribe_scenarios",
+        probatio.Required("type"): "ramses_extras/device_simulator/subscribe_scenarios",
     }
 )
 @callback
@@ -2346,9 +2354,11 @@ def ws_subscribe_scenarios(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_simulator/subscribe_messages",
-        vol.Optional("device_ids", default=[]): [str],
-        vol.Optional("limit", default=50): vol.All(int, vol.Range(min=1, max=200)),
+        probatio.Required("type"): "ramses_extras/device_simulator/subscribe_messages",
+        probatio.Optional("device_ids", default=[]): [str],
+        probatio.Optional("limit", default=50): probatio.All(
+            int, probatio.Range(min=1, max=200)
+        ),
     }
 )
 @callback

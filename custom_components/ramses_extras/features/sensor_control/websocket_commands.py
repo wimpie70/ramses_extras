@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 
 from ...const import DOMAIN
@@ -14,9 +14,9 @@ _LOGGER = logging.getLogger(__name__)
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/sensor_control/get_device_config",
-        vol.Required("device_id"): str,
-        vol.Optional("device_type"): str,
+        probatio.Required("type"): "ramses_extras/sensor_control/get_device_config",
+        probatio.Required("device_id"): str,
+        probatio.Optional("device_type"): str,
     }
 )
 @websocket_api.async_response
@@ -105,9 +105,11 @@ async def ws_get_sensor_control_device_config(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): ("ramses_extras/sensor_control/set_comfort_temp_entity"),
-        vol.Required("device_id"): str,
-        vol.Required("comfort_temp_entity"): vol.Any(None, str),
+        probatio.Required("type"): (
+            "ramses_extras/sensor_control/set_comfort_temp_entity"
+        ),
+        probatio.Required("device_id"): str,
+        probatio.Required("comfort_temp_entity"): probatio.Any(None, str),
     }
 )
 @websocket_api.async_response
@@ -193,9 +195,11 @@ async def ws_set_comfort_temp_entity(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): ("ramses_extras/sensor_control/set_spike_ignore_outdoor"),
-        vol.Required("device_id"): str,
-        vol.Required("spike_ignore_outdoor"): bool,
+        probatio.Required("type"): (
+            "ramses_extras/sensor_control/set_spike_ignore_outdoor"
+        ),
+        probatio.Required("device_id"): str,
+        probatio.Required("spike_ignore_outdoor"): bool,
     }
 )
 @websocket_api.async_response
@@ -281,12 +285,12 @@ async def ws_set_spike_ignore_outdoor(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): (
+        probatio.Required("type"): (
             "ramses_extras/sensor_control/set_area_spike_ignore_outdoor"
         ),
-        vol.Required("device_id"): str,
-        vol.Required("area_id"): str,
-        vol.Required("spike_ignore_outdoor"): bool,
+        probatio.Required("device_id"): str,
+        probatio.Required("area_id"): str,
+        probatio.Required("spike_ignore_outdoor"): bool,
     }
 )
 @websocket_api.async_response
@@ -397,12 +401,14 @@ async def ws_set_area_spike_ignore_outdoor(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): ("ramses_extras/sensor_control/set_abs_temperature_kind"),
-        vol.Required("device_id"): str,
-        vol.Optional("metric", default="outdoor_abs_humidity"): vol.In(
+        probatio.Required("type"): (
+            "ramses_extras/sensor_control/set_abs_temperature_kind"
+        ),
+        probatio.Required("device_id"): str,
+        probatio.Optional("metric", default="outdoor_abs_humidity"): probatio.In(
             ["indoor_abs_humidity", "outdoor_abs_humidity"]
         ),
-        vol.Required("kind"): vol.In(["internal", "internal_supply"]),
+        probatio.Required("kind"): probatio.In(["internal", "internal_supply"]),
     }
 )
 @websocket_api.async_response

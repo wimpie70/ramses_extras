@@ -40,7 +40,7 @@ import logging
 from copy import deepcopy
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.helpers import selector
 
 from ...const import AVAILABLE_FEATURES
@@ -136,9 +136,9 @@ async def async_step_default_config(
     # Create schema for device selection
     # Use LIST mode so the UI renders as a list of checkboxes instead of
     # a dropdown with multi-select chips.
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
-            vol.Required(
+            probatio.Required(
                 "enabled_devices", default=current_enabled
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(

@@ -72,7 +72,7 @@ This file tracks *big picture* cleanup and refactoring work across the integrati
   - Tests cover that disabled features should not expose their WebSocket/services surface area, so drift here is a correctness risk.
 
 - Config/UI schema split — resolved:
-  - Home Assistant UI uses `vol.Schema`/selectors.
+  - Home Assistant UI uses `probatio.Schema`/selectors.
   - JSON-schema-like `get_config_schema()`/`get_config_schema_dict()` methods were removed (no HA UI, card, or websocket consumers).
 
 - Error handling policy (boundary implications):
@@ -96,7 +96,7 @@ This file tracks *big picture* cleanup and refactoring work across the integrati
   - Goal: reduce “god function” pressure and make unit testing easier.
 
 - Clarify schema responsibilities — done:
-  - `vol.Schema` (selectors) is the single representation for HA UI.
+  - `probatio.Schema` (selectors) is the single representation for HA UI.
   - `get_config_schema()` was removed — no non-HA consumers existed.
 
 - Consolidate entity metadata derivation — done:

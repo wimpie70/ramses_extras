@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.features.co2_control.co2_control_yaml import (
     CO2_CONTROL_CONFIG_SCHEMA,
@@ -633,7 +633,7 @@ class TestRamsesDebuggerYAML:
         """Test ramses debugger config schema with invalid debug level."""
         config = {"debug_level": "invalid"}
 
-        with pytest.raises(vol.Invalid):  # vol.Invalid
+        with pytest.raises(probatio.Invalid):  # probatio.Invalid
             RAMSES_DEBUGGER_CONFIG_SCHEMA(config)
 
     def test_ramses_debugger_validator_valid(self):
@@ -769,7 +769,7 @@ class TestSensorControlYAML:
         """Test source schema with invalid kind."""
         source_data = {"kind": "invalid"}
 
-        with pytest.raises(vol.Invalid):  # vol.Invalid
+        with pytest.raises(probatio.Invalid):  # probatio.Invalid
             SOURCE_SCHEMA(source_data)
 
     def test_fan_config_schema_valid(self):
@@ -944,7 +944,7 @@ class TestZonesYAML:
         """Test zone entry schema with invalid type."""
         zone_data = {"zone_id": "test", "type": "invalid_type"}
 
-        with pytest.raises(vol.Invalid):  # vol.Invalid
+        with pytest.raises(probatio.Invalid):  # probatio.Invalid
             ZONE_ENTRY_SCHEMA(zone_data)
 
     def test_zone_entry_schema_invalid_position_range(self):  # noqa: E501
@@ -959,7 +959,7 @@ class TestZonesYAML:
             "max_position": 15,
         }
 
-        with pytest.raises(vol.Invalid):  # vol.Invalid for min_position > 100
+        with pytest.raises(probatio.Invalid):  # probatio.Invalid for min_position > 100
             ZONE_ENTRY_SCHEMA(zone_data)
 
     def test_zones_config_schema_valid(self):
@@ -1219,7 +1219,7 @@ class TestRemoteBindingYAML:
             # Missing rem_id which is required
         }
 
-        with pytest.raises(vol.MultipleInvalid):
+        with pytest.raises(probatio.MultipleInvalid):
             REM_ENTRY_SCHEMA(rem_data)
 
     def test_rem_entry_schema_extra_fields(self):
@@ -1229,7 +1229,7 @@ class TestRemoteBindingYAML:
             "extra_field": "not_allowed",
         }
 
-        with pytest.raises(vol.MultipleInvalid):
+        with pytest.raises(probatio.MultipleInvalid):
             REM_ENTRY_SCHEMA(rem_data)
 
     def test_fan_rem_config_schema_valid(self):
