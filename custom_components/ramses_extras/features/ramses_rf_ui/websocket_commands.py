@@ -17,6 +17,8 @@
   zone.
 - ``ramses_extras/ramses_rf_ui/zones/add``: add an empty zone to a
   controller, for a zone that was not detected.
+- ``ramses_extras/ramses_rf_ui/zones/device_order``: the display order
+  of the devices of a zone (see ``layout.py``); the schema is not changed.
 - ``ramses_extras/ramses_rf_ui/zones/order``: the display order of the
   zones of a controller (see ``layout.py``); the schema is not changed.
 
@@ -63,7 +65,7 @@ from .health import (
     active_weak_signals,
     async_resolve_weak_signal,
 )
-from .layout import get_layout, sort_zones
+from .layout import get_layout, sort_devices, sort_zones
 from .system_tree import build_system_tree, scan_zone_hints
 from .zone_assign import (
     ZONE_CLASSES,
@@ -97,6 +99,7 @@ WS_DEVICE_NAME: Final = "ramses_extras/ramses_rf_ui/devices/name"
 WS_SET_MAIN_TCS: Final = "ramses_extras/ramses_rf_ui/systems/main"
 WS_DEVICE_OWNER: Final = "ramses_extras/ramses_rf_ui/devices/owner"
 WS_ZONE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/order"
+WS_DEVICE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/device_order"
 WS_ZONE_ADD: Final = "ramses_extras/ramses_rf_ui/zones/add"
 
 ERR_NOT_LOADED: Final = "not_loaded"
@@ -223,8 +226,9 @@ def ws_systems_tree(
 
     See ``system_tree.build_system_tree`` for the shape.  Live values
     are not included: the panel reads them from the entity states.
-    The zones are in the display order saved from the panel, and the
-    device types a zone can hold are added for the type picker.  With
+    The zones and their devices are in the display order saved from the
+    panel, and the device types a zone can hold are added for the type
+    picker.  With
     ``include_runtime`` the zones and devices ramses_rf has learned, but
     the schema lacks, are added with ``learned`` set.
 
@@ -265,6 +269,10 @@ def ws_systems_tree(
         if cleared:
             hass.async_create_task(layout.async_persist())
         for system in tree["systems"]:
+            for zone in system["zones"]:
+                zone["devices"] = sort_devices(
+                    zone["devices"], layout.device_order.get(zone["id"], [])
+                )
             system["zones"] = sort_zones(
                 system["zones"], layout.zone_order.get(system["id"], [])
             )
@@ -963,6 +971,43 @@ async def ws_zone_order(
         )
         return
     await layout.async_set_zone_order(msg["controller_id"], msg["order"])
+    connection.send_result(msg["id"], {"order": msg["order"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_DEVICE_ORDER,
+        vol.Required("zone_id"): str,
+        vol.Required("order"): [str],
+    }
+)
+@websocket_api.async_response
+async def ws_device_order(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save the display order of the devices of a zone.
+
+    Only how the panel and the card show them: the ramses_cc schema is not
+    changed, so ramses_cc does not reload.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (layout := get_layout(hass)) is None:
+        connection.send_error(
+            msg["id"],
+            ERR_NOT_LOADED,
+            "The RAMSES RF UI is off",
+        )
+        return
+    await layout.async_set_device_order(msg["zone_id"], msg["order"])
     connection.send_result(msg["id"], {"order": msg["order"]})
 
 

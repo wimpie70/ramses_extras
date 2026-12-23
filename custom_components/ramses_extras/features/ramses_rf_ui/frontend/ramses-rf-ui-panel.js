@@ -8,7 +8,7 @@
  * Data:    the Ramses Extras commands `ramses_extras/ramses_rf_ui/...`
  *          (systems/tree, discovery/devices, health/weak_signal,
  *          zones/assign, zones/remove, zones/delete,
- *          zones/order)
+ *          zones/device_order, zones/order)
  * Actions: the existing ramses_cc services (accept_discovered_device, ...)
  * Settings: the ramses_cc options flow.
  */
@@ -30,6 +30,7 @@ const {
   findDeviceNode,
   findZoneDevice,
   zoneDeviceIds,
+  sortableDevices,
   freeZoneIndexes,
   zoneHaName,
   GATEWAY_ACTIONS,
@@ -1163,6 +1164,34 @@ class RamsesRfUiPanel extends HTMLElement {
     });
   }
 
+  /** Swap two devices of a zone in its display order. */
+  async _swapDevices(id, belowId) {
+    const zone = (this._tree?.systems ?? [])
+      .flatMap((s) => s.zones)
+      .find((z) => z.devices.some((d) => d.id === id));
+    if (!zone) return;
+    const devices = [...zone.devices];
+    const a = devices.findIndex((d) => d.id === id);
+    const b = devices.findIndex((d) => d.id === belowId);
+    if (b < 0) return;
+    [devices[a], devices[b]] = [devices[b], devices[a]];
+    // Shown at once; saved in Ramses Extras for every browser.
+    zone.devices = devices;
+    writeCachedTree(this._tree);
+    this._render();
+    try {
+      await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/zones/device_order",
+        zone_id: zone.id,
+        order: sortableDevices(zone).map((d) => d.id),
+      });
+    } catch (err) {
+      await this._load();
+      this._treeNote = `Could not save the device order: ${err?.message || err}`;
+      this._render();
+    }
+  }
+
   /** Move a zone in the display order: before `targetId`, or by `step`. */
   async _moveZone(zoneId, { targetId = null, step = 0 } = {}) {
     const sys = (this._tree?.systems ?? []).find((s) =>
@@ -1281,6 +1310,12 @@ class RamsesRfUiPanel extends HTMLElement {
         this._moveZone(b.dataset.zoneMove, { step: Number(b.dataset.step) });
       }),
     );
+    root.querySelectorAll("[data-swap]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._swapDevices(...b.dataset.swap.split("|"));
+      }),
+    );
     // What is dragged: a device or (arranging) a zone.
     const startDrag = (el, kind, id) => {
       el.addEventListener("dragstart", (e) => {
@@ -1289,8 +1324,15 @@ class RamsesRfUiPanel extends HTMLElement {
         this._dragId = id;
         e.dataTransfer.setData("text/plain", id);
         e.dataTransfer.effectAllowed = "move";
+        el.classList.add("dragged");
+        // Faded a moment later: the browser first copies the row as it is
+        // for the picture under the mouse.
+        setTimeout(() => {
+          if (this._dragging) el.classList.add("lifted");
+        });
       });
       el.addEventListener("dragend", () => {
+        el.classList.remove("dragged", "lifted");
         this._dragging = false;
         clearTargets();
       });

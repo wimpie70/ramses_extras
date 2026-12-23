@@ -1,8 +1,9 @@
 """RAMSES RF UI - How the panel arranges things, kept in Home Assistant.
 
-The order of the zones of each controller on the Home view, and which
-devices and zones were changed by hand in the panel (marked ``M``).
-Both are for display only: the zone numbers of the controller and the
+The order of the zones of each controller on the Home view, the order of
+the devices in each zone, and which devices and zones were changed by
+hand in the panel (marked ``M``).
+All are for display only: the zone numbers of the controller and the
 ramses_cc schema are not changed.  The marks are kept here, not as a
 ``_skipped`` trait in the schema: ramses_cc treats ``_skipped`` as
 "deferred", puts such a device on its block list and removes the trait
@@ -27,6 +28,7 @@ STORE_KEY: Final = "ramses_extras_ramses_rf_ui"
 STORE_VERSION: Final = 1
 DATA_KEY: Final = "ramses_extras_ramses_rf_ui_layout"
 SZ_ZONE_ORDER: Final = "zone_order"
+SZ_DEVICE_ORDER: Final = "device_order"
 SZ_MANUAL_DEVICES: Final = "manual_devices"
 SZ_DEVICE_ORIGIN: Final = "device_origin"
 SZ_DEVICE_CHANGES: Final = "device_changes"
@@ -64,6 +66,8 @@ class PanelLayout:
             STORE_KEY,
         )
         self.zone_order: dict[str, list[str]] = {}
+        # Zone id (``<controller>_<index>``) -> its devices, in order.
+        self.device_order: dict[str, list[str]] = {}
         self.manual_devices: set[str] = set()
         # Device -> the zone ramses_cc's discovery had put it in, before
         # it was first moved by hand.
@@ -80,13 +84,8 @@ class PanelLayout:
         :rtype: None
         """
         data = await self._store.async_load() or {}
-        order = data.get(SZ_ZONE_ORDER)
-        if isinstance(order, dict):
-            self.zone_order = {
-                str(ctl): [str(i) for i in idxs]
-                for ctl, idxs in order.items()
-                if isinstance(idxs, list)
-            }
+        self.zone_order = _orders(data.get(SZ_ZONE_ORDER))
+        self.device_order = _orders(data.get(SZ_DEVICE_ORDER))
         items = data.get(SZ_MANUAL_DEVICES)
         if isinstance(items, list):
             self.manual_devices.update(str(i) for i in items)
@@ -118,11 +117,24 @@ class PanelLayout:
         self.zone_order[controller_id] = [str(i) for i in order]
         await self._async_save()
 
+    async def async_set_device_order(self, zone_id: str, order: Iterable[str]) -> None:
+        """Save the display order of the devices of a zone.
+
+        :param zone_id: The zone, as ``<controller>_<index>``.
+        :type zone_id: str
+        :param order: Its device ids, in display order.
+        :type order: Iterable[str]
+        :rtype: None
+        """
+        self.device_order[zone_id] = [str(i) for i in order]
+        await self._async_save()
+
     async def _async_save(self) -> None:
         """Save the layout to Home Assistant's storage."""
         await self._store.async_save(
             {
                 SZ_ZONE_ORDER: self.zone_order,
+                SZ_DEVICE_ORDER: self.device_order,
                 SZ_MANUAL_DEVICES: sorted(self.manual_devices),
                 SZ_DEVICE_ORIGIN: dict(sorted(self.device_origin.items())),
                 SZ_DEVICE_CHANGES: dict(sorted(self.device_changes.items())),
@@ -454,6 +466,47 @@ def get_layout(hass: HomeAssistant) -> PanelLayout | None:
     """
     layout = hass.data.get(DATA_KEY)
     return layout if isinstance(layout, PanelLayout) else None
+
+
+def _orders(saved: Any) -> dict[str, list[str]]:
+    """Return saved orders; anything not in that shape is left out."""
+    if not isinstance(saved, dict):
+        return {}
+    return {
+        str(key): [str(i) for i in items]
+        for key, items in saved.items()
+        if isinstance(items, list)
+    }
+
+
+def sort_devices(
+    devices: list[dict[str, Any]], order: Iterable[str]
+) -> list[dict[str, Any]]:
+    """Return the devices of a zone in a saved order.
+
+    Only the actuators of the schema are ordered: the sensor stays first
+    and the learned devices last.  Actuators not in the saved order (new
+    ones) follow the others, in the order of the schema.
+
+    :param devices: The device nodes of a zone.
+    :type devices: list[dict[str, Any]]
+    :param order: The saved device ids.
+    :type order: Iterable[str]
+    :returns: The same devices, in display order.
+    :rtype: list[dict[str, Any]]
+    """
+    position = {dev_id: n for n, dev_id in enumerate(order)}
+
+    def sortable(dev: Mapping[str, Any]) -> bool:
+        return dev["role"] == "actuator" and not dev["learned"]
+
+    ordered = iter(
+        sorted(
+            filter(sortable, devices),
+            key=lambda d: position.get(d["id"], len(position)),
+        )
+    )
+    return [next(ordered) if sortable(d) else d for d in devices]
 
 
 def sort_zones(
