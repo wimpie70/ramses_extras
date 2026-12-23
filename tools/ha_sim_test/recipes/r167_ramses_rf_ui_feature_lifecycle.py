@@ -23,7 +23,8 @@ FAN/REM/CO2 HVAC devices):
 - ``discovery/devices`` carries no child ids (``01:234567_06`` review
   notes are not devices), every entry has ``in_schema``/``schema_owner``,
   and the accept-gate payload is a pair of booleans.
-- ``devices/owner`` round-trips a foreign owner into the stored schema
+- ``devices/owner`` refuses unknown owners, tags a foreign gateway,
+  and round-trips that now-valid owner onto a device and back
   and back; ``systems/main`` accepts the sim controller as ``main_tcs``.
 - Invalid requests are refused with the right error codes
   (``zone_exists``, ``not_found``) — including ``devices/owner`` and
@@ -59,7 +60,7 @@ import urllib.request
 from pathlib import Path
 
 from ..base import Recipe, RecipeContext
-from ..const import CTL, DHW, FAN, HGI, TRV
+from ..const import CTL, DHW, FAN, HGI, HGI_2, TRV
 from ..helpers import (
     get_current_instance,
     get_schema,
@@ -84,6 +85,8 @@ _WS_REMOVE = "ramses_extras/ramses_rf_ui/zones/remove"
 _WS_WEAK = "ramses_extras/ramses_rf_ui/health/weak_signal"
 _WS_DISCOVERY = "ramses_extras/ramses_rf_ui/discovery/devices"
 _WS_OWNER = "ramses_extras/ramses_rf_ui/devices/owner"
+FAR_GW = "18:199999"  # injected foreign gateway — no sim traffic uses it
+FOREIGN_OWNER = "neighbor"
 _WS_MAIN_TCS = "ramses_extras/ramses_rf_ui/systems/main"
 _WS_USE_NAME = "ramses_extras/ramses_rf_ui/zones/use_name"
 
@@ -258,22 +261,33 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         # Parallel dispatch can seat this recipe after others that leave a
         # fresh-start schema; do not assume the mixed baseline, verify it
         # and reload only when wrong.
+        # The baseline carries an injected foreign gateway whose owner is
+        # never the schema's own: owner_choices then offers "neighbor" as
+        # a valid device owner, so the owner round-trip below exercises
+        # the real multi-dwelling flow deterministically — the sim's scan
+        # noise has no foreign gateways (the known_list is enforced) and
+        # residue from parallel runs is not a thing to rely on.
         want_zones = {"03", "04", "05", "06", "07", "08"}
         have = set(((get_schema().get(CTL) or {}).get("zones") or {}).keys())
-        if not want_zones <= have:
+        have_foreign = isinstance(get_schema().get(FAR_GW), dict)
+        if not want_zones <= have or not have_foreign:
             print(
-                f"  mixed baseline missing (zones: {sorted(have) or 'none'})"
-                " — reloading the mixed profile..."
+                f"  mixed baseline missing (zones: {sorted(have) or 'none'},"
+                f" foreign gateway: {have_foreign}) — reloading mixed..."
             )
             await load_profile_yaml(
                 ctx.token,
-                mixed_yaml(),
+                mixed_yaml(
+                    schema_override={FAR_GW: {"_class": "HGI", "_owner": FOREIGN_OWNER}}
+                ),
                 refresh_token=lambda: ctx.refresh_token(),
             )
 
             async def _baseline_ready() -> bool:
                 zones = (get_schema().get(CTL) or {}).get("zones") or {}
-                return want_zones <= set(zones)
+                return want_zones <= set(zones) and isinstance(
+                    get_schema().get(FAR_GW), dict
+                )
 
             if not await wait_for_async(
                 _baseline_ready, timeout=90, msg="for mixed baseline"
@@ -734,19 +748,51 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         # --- 7b. devices/owner round trip + systems/main ----------------------
         ctx.log_section("Recipe 167: devices/owner + systems/main")
         probe_owner = "rf_ui_probe"
+        # Post-378 enforcement: a device can only take the owner of a
+        # gateway (or keep its own) — an owner no gateway carries is
+        # refused.  The injected baseline makes FOREIGN_OWNER valid:
+        # FAR_GW carries it, so owner_choices offers it.
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_OWNER, "device_id": TRV, "owner": probe_owner},
+        )
+        ctx.check(
+            "devices/owner refuses an owner no gateway carries",
+            "owner_not_allowed" in err,
+            err[:150],
+        )
+        # A gateway may take any owner (multi-dwelling tagging)…
+        try:
+            result = await self._ws(
+                ctx,
+                {"type": _WS_OWNER, "device_id": FAR_GW, "owner": probe_owner},
+            )
+            ctx.check(
+                "devices/owner tags a foreign gateway with any owner",
+                result.get("schema", {}).get(FAR_GW, {}).get("_owner") == probe_owner,
+                f"entry={result.get('schema', {}).get(FAR_GW)}",
+            )
+        except RuntimeError as e:
+            ctx.check(
+                "devices/owner tags a foreign gateway with any owner",
+                False,
+                str(e)[:120],
+            )
+        # …which makes that name a valid owner choice for devices — the
+        # real multi-dwelling flow.  Round-trip it onto the TRV.
         try:
             result = await self._ws(
                 ctx,
                 {"type": _WS_OWNER, "device_id": TRV, "owner": probe_owner},
             )
             ctx.check(
-                "devices/owner sets a foreign owner in the schema",
+                "devices/owner sets the gateway-proven owner on a device",
                 result.get("schema", {}).get(TRV, {}).get("_owner") == probe_owner,
                 f"entry={result.get('schema', {}).get(TRV)}",
             )
         except RuntimeError as e:
             ctx.check(
-                "devices/owner sets a foreign owner in the schema",
+                "devices/owner sets the gateway-proven owner on a device",
                 False,
                 str(e)[:120],
             )
@@ -761,16 +807,18 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             ),
             f"stored={get_schema().get(TRV)}",
         )
-        # Restore: the sim baseline has no _owner keys, which the accept
-        # gate reads as the root owner — writing "me" back is equivalent.
-        try:
-            await self._ws(
-                ctx,
-                {"type": _WS_OWNER, "device_id": TRV, "owner": "me"},
-            )
-        except RuntimeError:
-            pass
-        ctx.wait_for_ramses_cc_reload(timeout=30)
+        # Restore both: the TRV to the schema's own owner, the gateway to
+        # its injected-baseline owner — the schema returns to what the
+        # baseline verify expects, so re-runs can take the fast path.
+        for dev, own in ((TRV, "me"), (FAR_GW, FOREIGN_OWNER)):
+            try:
+                await self._ws(
+                    ctx,
+                    {"type": _WS_OWNER, "device_id": dev, "owner": own},
+                )
+            except RuntimeError:
+                pass
+            ctx.wait_for_ramses_cc_reload(timeout=30)
 
         # systems/main on the only controller: the canonical full-profile
         # schema carries no main_tcs, so this adds the key — functionally
