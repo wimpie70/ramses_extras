@@ -727,6 +727,7 @@ title: Heating # optional, a heading above the card
 controller: '01:145038' # optional, only this controller
 show_other_devices: true # optional, default true
 phone_columns: 2 # optional, zones per row on a phone: 1 or 2
+controller_buttons: true # optional, default true
 ```
 
 | Option               | Default | What it does                                                                                     |
@@ -735,6 +736,7 @@ phone_columns: 2 # optional, zones per row on a phone: 1 or 2
 | `controller`         | all     | Show only this controller (its id). The controller picker and _Other devices_ are then left out. |
 | `show_other_devices` | `true`  | `false` hides _Gateways_ and _Other devices_.                                                    |
 | `phone_columns`      | `2`     | Zones per row when the card is phone-width: `1` or `2`.                                          |
+| `controller_buttons` | `true`  | `false` hides the controller picker, for a dashboard with a tab per controller.                  |
 
 <a href="ramses-rf-ui/card.png"><img src="ramses-rf-ui/card.png" width="800"/></a>
 
@@ -799,8 +801,8 @@ A ready-made dashboard, built from your system (strategy
 
 ### Its views
 
-- **Home** (the RAMSES RF logo tab): the card for all controllers, with the
-  controller picker, _Gateways_ and _Other devices_.
+- **Home** (the RAMSES RF logo tab): the card for all controllers, with
+  _Gateways_ and _Other devices_. It has no controller picker: the tabs do that.
 - With more than one controller, **one view per controller**, named after it:
   the card with only that controller.
 

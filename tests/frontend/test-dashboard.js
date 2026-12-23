@@ -4,12 +4,14 @@
  * wide as a phone on any screen.
  */
 
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
 
 const CARD = 'custom:ramses-rf-ui-home-card';
 const [MAIN, ANNEX] = ['01:145038', '01:223344'];
+// The tabs of the dashboard pick the controller, not buttons in the card.
+const HOME_CARD = { type: CARD, controller_buttons: false };
 
 const system = (id, schema_name) => ({ id, schema_name, entities: [], devices: [], zones: [] });
 
@@ -28,12 +30,12 @@ const home = { title: 'Home', path: 'home', icon: 'ramses:logo', type: 'panel' }
 
 describe('The ready-made dashboard', () => {
   test('is one page-wide card with one controller', async () => {
-    expect(await viewsOf([system(MAIN, 'House')])).toEqual([{ ...home, cards: [{ type: CARD }] }]);
+    expect(await viewsOf([system(MAIN, 'House')])).toEqual([{ ...home, cards: [HOME_CARD] }]);
   });
 
   test('has a page-wide card per controller too, when there are more', async () => {
     expect(await viewsOf([system(MAIN, 'House'), system(ANNEX, 'Annex')])).toEqual([
-      { ...home, cards: [{ type: CARD }] },
+      { ...home, cards: [HOME_CARD] },
       {
         title: 'House',
         path: '01_145038',
@@ -52,7 +54,7 @@ describe('The ready-made dashboard', () => {
   });
 
   test('still has the card, with its own error, when nothing could be read', async () => {
-    expect(await viewsOf(null)).toEqual([{ ...home, cards: [{ type: CARD }] }]);
+    expect(await viewsOf(null)).toEqual([{ ...home, cards: [HOME_CARD] }]);
   });
 });
 
@@ -84,5 +86,46 @@ describe('The card in a view of its own', () => {
     card.connectedCallback();
     card.disconnectedCallback();
     expect(card.hasAttribute('page')).toBe(true);
+  });
+});
+
+describe('The buttons to pick a controller', () => {
+  /** What a card with this configuration shows for two controllers. */
+  const cardWith = async (config) => {
+    jest.useFakeTimers();
+    const card = new (customElements.get('ramses-rf-ui-home-card'))();
+    const root = document.createElement('div');
+    root.getElementById = (id) => root.querySelector(`#${id}`);
+    card.shadowRoot = root;
+    card.isConnected = true;
+    const systems = [system(MAIN, 'House'), system(ANNEX, 'Annex')];
+    card.setConfig(config);
+    card.connectedCallback();
+    card.hass = {
+      states: {},
+      devices: {},
+      entities: {},
+      callWS: async () => ({ systems, gateways: [], other_devices: [] }),
+    };
+    await jest.advanceTimersByTimeAsync(10);
+    card.disconnectedCallback();
+    jest.useRealTimers();
+    return {
+      buttons: [...root.querySelectorAll('[data-system]')].map((b) => b.dataset.system),
+      names: [...root.querySelectorAll('.system-name')].map((n) => n.textContent.trim()),
+    };
+  };
+
+  test('are not on the dashboard, which still shows every controller', async () => {
+    const [view] = await viewsOf([system(MAIN, 'House'), system(ANNEX, 'Annex')]);
+    const { buttons, names } = await cardWith(view.cards[0]);
+    expect(buttons).toEqual([]);
+    expect(names).toHaveLength(2);
+    expect(names[0]).toContain('House');
+    expect(names[1]).toContain('Annex');
+  });
+
+  test('stay on a card of your own', async () => {
+    expect((await cardWith({})).buttons).toEqual(['all', MAIN, ANNEX]);
   });
 });

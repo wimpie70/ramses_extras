@@ -1514,7 +1514,8 @@ export const renameZoneDialog = (tree, a) => {
  *   move them and order the zones; assign: the open add-to-zone
  *   dialog; addZone: the open add-zone dialog; arrange: the
  *   controller whose zones are being ordered; reloading: ramses_cc
- *   reloads, the tree is the one from before}
+ *   reloads, the tree is the one from before; controllerButtons: false
+ *   leaves the buttons to pick a controller out}
  */
 /**
  * The 1 or 2 zones per row switch. Shown only on a phone-width view
@@ -1542,7 +1543,8 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   const shown =
     pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
   const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
-  if (many) parts.unshift(systemPicker(hass, tree.systems, pick));
+  if (many && opts.controllerButtons !== false)
+    parts.unshift(systemPicker(hass, tree.systems, pick));
   // Only where the caller offers them (the panel, not the dashboard card).
   const tools = [];
   if (typeof opts.learned === "boolean")

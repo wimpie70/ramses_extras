@@ -5,7 +5,9 @@
  * - Card `custom:ramses-rf-ui-home-card`: the panel's Home view on any
  *   dashboard. Options: `controller` (one controller id; default all),
  *   `show_other_devices` (default true), `title`, `phone_columns` (zones
- *   per row on a phone-width card: 2, the default, or 1).
+ *   per row on a phone-width card: 2, the default, or 1),
+ *   `controller_buttons` (default true: with more controllers, buttons to
+ *   pick one).
  * - Dashboard strategy `custom:ramses-rf-ui`: Settings -> Dashboards ->
  *   Add dashboard -> "RAMSES RF UI". One view for all controllers, plus a
  *   view per controller when there is more than one.
@@ -170,6 +172,7 @@ class RamsesRfUiHomeCard extends HTMLElement {
           {
             phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2,
             reloading: this._wait.waiting,
+            controllerButtons: this._config.controller_buttons !== false,
           },
         )
       : "";
@@ -260,8 +263,9 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
       type: "panel",
       cards: [viewCard],
     });
+    // The tabs of the dashboard pick the controller.
     const views = [
-      view("Home", "home", card(), "ramses:logo"),
+      view("Home", "home", card({ controller_buttons: false }), "ramses:logo"),
     ];
     if (tree.systems.length > 1) {
       for (const sys of tree.systems) {
