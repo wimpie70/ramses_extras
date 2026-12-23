@@ -604,3 +604,18 @@ def test_set_device_name_refuses_a_device_not_in_the_schema() -> None:
     with pytest.raises(ZoneAssignError) as err:
         set_device_name({"01:1": {}}, "04:9", "A")
     assert err.value.code == "unknown_device"
+
+
+@pytest.mark.parametrize("before", ["old", None])
+def test_set_device_owner_corrects_a_wrong_or_missing_owner(
+    before: str | None,
+) -> None:
+    # Arrange: an accepted controller, and one owner to choose from
+    ctl = {"_class": "CTL", **({"_owner": before} if before else {})}
+    schema = {"_owner": "me", "18:000001": {"_owner": "me"}, "01:000001": ctl}
+
+    # Act
+    new = set_device_owner(schema, "01:000001", "me")
+
+    # Assert
+    assert new["01:000001"] == {"_class": "CTL", "_owner": "me"}
