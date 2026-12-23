@@ -3,7 +3,14 @@
  * not a gateway gets a list when there is something to choose or correct.
  */
 
-import { describe, expect, jest, test } from '@jest/globals';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  test,
+} from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
 
@@ -120,6 +127,7 @@ describe('Heads-up after an owner is corrected', () => {
     expect(note).toContain(CTL);
     expect(note).toContain('Sync topology');
     expect(note).toContain('Do not press Accept or Discard');
+    expect(note).toContain('press <b>Dismiss</b>');
   });
 
   test('stays while it is new, only when its owner was picked here', () => {
@@ -143,5 +151,91 @@ describe('Heads-up after an owner is corrected', () => {
     root.getElementById = (id) => root.querySelector(`#${id}`);
     panel._render();
     expect(root.querySelector('.heads-up').textContent).toContain(CTL);
+  });
+});
+
+describe('Dismissing the heads-up', () => {
+  const TRV = '04:056057';
+  const KEY = 'ramses_cc.owner_note_dismissed';
+  const row = (device_id, more = {}) => ({
+    device_id,
+    status: 'removed',
+    in_schema: true,
+    schema_owner: 'me',
+    ...more,
+  });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  let saved;
+
+  beforeEach(() => {
+    saved = {};
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key) => saved[key] ?? null,
+        setItem: (key, value) => {
+          saved[key] = value;
+        },
+      },
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', original);
+  });
+
+  /** A new panel (as after a page reload) that loaded these devices. */
+  const loaded = async (...devices) => {
+    const panel = panelWith({});
+    const data = { ...panel._data, devices };
+    panel._render = jest.fn();
+    panel._hass.callWS = jest.fn(async ({ type }) =>
+      type.endsWith('discovery/devices') ? data : { systems: [] }
+    );
+    await panel._load();
+    return panel;
+  };
+
+  test('the button hides it', () => {
+    const panel = panelWith({ schema_owner: 'me', status: 'removed' });
+    const root = document.createElement('div');
+    panel.shadowRoot = root;
+    root.getElementById = (id) => root.querySelector(`#${id}`);
+    panel._render();
+    root.querySelector('[data-dismiss-owner-note]').click();
+    expect(root.querySelector('.heads-up')).toBeNull();
+  });
+
+  test('stays hidden after a page reload', async () => {
+    (await loaded(row(CTL)))._dismissOwnerNote();
+    expect((await loaded(row(CTL)))._ownerFixedNote()).toBe('');
+  });
+
+  test('shows again for another device, and names only that one', async () => {
+    (await loaded(row(CTL)))._dismissOwnerNote();
+    const note = (await loaded(row(CTL), row(TRV)))._ownerFixedNote();
+    expect(note).toContain(TRV);
+    expect(note).not.toContain(CTL);
+  });
+
+  test.each([
+    ['accepted', { status: 'accepted' }],
+    ["another owner's", { schema_owner: 'neighbour' }],
+  ])('shows again for a device that was %s in between', async (_, more) => {
+    (await loaded(row(CTL)))._dismissOwnerNote();
+    await loaded(row(CTL, more));
+    expect((await loaded(row(CTL)))._ownerFixedNote()).toContain(CTL);
+  });
+
+  test('a list without the device, as in a reload, forgets nothing', async () => {
+    (await loaded(row(CTL)))._dismissOwnerNote();
+    await loaded();
+    expect((await loaded(row(CTL)))._ownerFixedNote()).toBe('');
+  });
+
+  test('anything else in the storage is ignored', async () => {
+    for (const bad of ['{', '{"a":1}', 'null']) {
+      saved[KEY] = bad;
+      expect((await loaded(row(CTL)))._ownerFixedNote()).toContain(CTL);
+    }
   });
 });

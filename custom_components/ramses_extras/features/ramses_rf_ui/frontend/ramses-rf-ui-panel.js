@@ -660,6 +660,26 @@ const tabFromHash = () => {
   return TABS.includes(tab) ? tab : null;
 };
 
+const DISMISSED_KEY = `${DOMAIN}.owner_note_dismissed`;
+
+/** The devices whose owner heads-up was dismissed in this browser. */
+function readDismissed() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(DISMISSED_KEY));
+    return new Set(Array.isArray(ids) ? ids : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDismissed(ids) {
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Storage full or blocked: dismissed until the page is reloaded.
+  }
+}
+
 class RamsesRfUiPanel extends HTMLElement {
   constructor() {
     super();
@@ -688,6 +708,8 @@ class RamsesRfUiPanel extends HTMLElement {
     this._ownerSaving = null;
     // Devices whose owner was picked in the list.
     this._ownerFixed = new Set();
+    // Devices whose heads-up about it was dismissed, in this browser.
+    this._ownerDismissed = readDismissed();
     // The open add-to-zone dialog, and whether a device is being dragged.
     this._assign = null;
     this._addZone = null;
@@ -839,6 +861,7 @@ class RamsesRfUiPanel extends HTMLElement {
         type: "ramses_extras/ramses_rf_ui/discovery/devices",
       });
       this._error = null;
+      this._forgetDismissed();
     } catch (err) {
       this._error = err?.message || String(err);
     } finally {
@@ -1683,26 +1706,57 @@ class RamsesRfUiPanel extends HTMLElement {
    * the scan has it. A new device is only named when its owner was
    * picked here: any other one does need Accept.
    */
-  _ownerFixedNote() {
+  _ownerFixedIds() {
     const root = this._data?.root_owner;
-    const ids = (this._data?.devices ?? [])
+    return (this._data?.devices ?? [])
       .filter(
         (d) =>
           d.in_schema &&
           d.schema_owner === root &&
           !d.device_id.startsWith("18:") &&
           (d.status === "removed" ||
-            (d.status === "new" && this._ownerFixed.has(d.device_id))),
+            (d.status === "new" && this._ownerFixed.has(d.device_id))) &&
+          !this._ownerDismissed.has(d.device_id),
       )
       .map((d) => d.device_id);
+  }
+
+  /** Hide the heads-up for the devices it names; others still show it. */
+  _dismissOwnerNote() {
+    for (const id of this._ownerFixedIds()) this._ownerDismissed.add(id);
+    writeDismissed(this._ownerDismissed);
+  }
+
+  /**
+   * A dismissal ends when the device is accepted again or gets another
+   * owner, so a later correction shows the heads-up again.
+   */
+  _forgetDismissed() {
+    if (!this._ownerDismissed.size) return;
+    const root = this._data?.root_owner;
+    let changed = false;
+    for (const d of this._data?.devices ?? [])
+      if (d.status === "accepted" || d.schema_owner !== root)
+        changed = this._ownerDismissed.delete(d.device_id) || changed;
+    if (changed) writeDismissed(this._ownerDismissed);
+  }
+
+  /** The heads-up itself, or nothing when no device needs it. */
+  _ownerFixedNote() {
+    const ids = this._ownerFixedIds();
     if (!ids.length) return "";
-    return `<div class="note heads-up"><strong>Owner saved, status not updated
+    return `<div class="note heads-up"><div><strong>Owner saved, status not updated
       yet:</strong> <span class="mono">${ids.map(esc).join(", ")}</span>.
       ramses_cc corrects the status in two steps: removed → new → accepted.
       Press <b>Sync topology</b> on the gateway (HGI) <b>twice</b>, or wait
       about 10 minutes. <b>Do not press Accept or Discard</b> meanwhile:
       Accept can move the device to another zone, and Discard removes it
-      from the schema.</div>`;
+      from the schema.<br>In some cases the status is never corrected, for
+      example when ramses_cc has no scan data of the device. This note then
+      stays: press <b>Dismiss</b>.</div>
+      <button class="act" data-dismiss-owner-note
+        title="Hide this. It shows again for another device.">Dismiss</button>
+    </div>`;
   }
 
   /**
@@ -2049,6 +2103,12 @@ class RamsesRfUiPanel extends HTMLElement {
         await this._load();
       }),
     );
+    root
+      .querySelector("[data-dismiss-owner-note]")
+      ?.addEventListener("click", () => {
+        this._dismissOwnerNote();
+        this._render();
+      });
     root.querySelectorAll("[data-fix-gateway]").forEach((b) =>
       b.addEventListener("click", () =>
         this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
@@ -2172,7 +2232,11 @@ ${HOME_STYLE}
     border-radius: 4px; background: var(--secondary-background-color);
     color: var(--primary-text-color);
   }
-  .note.heads-up { border-left-color: var(--warning-color, #ffa600); }
+  .note.heads-up {
+    display: flex; gap: 12px; align-items: flex-start;
+    border-left-color: var(--warning-color, #ffa600);
+  }
+  .note.heads-up > div { flex: 1; min-width: 0; }
   .chip {
     display: inline-block; font-size: 12px; padding: 1px 8px;
     margin: 1px 2px 1px 0; border-radius: 10px;
