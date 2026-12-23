@@ -275,10 +275,13 @@ class R174FreshStartPlaybackAcceptance(Recipe):
                 return False
             return "device_playback" in (status.get("running_scenarios") or [])
 
+        # floor=45: scenario registration is wall-clock server work
+        # (measured ~30s on current master), not sim-time — the fast
+        # heartbeat profile's wait scaling must not compress it away.
         playback_started = await wait_for_async(
             _playback_running,
-            timeout=60,
-            floor=10,
+            timeout=90,
+            floor=45,
             msg="for playback to appear in running scenarios",
         )
         ctx.check(
