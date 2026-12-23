@@ -403,17 +403,27 @@ def scan_zone_hints(
     controllers: for one, the scan has a device it controls in
     ``bound_to``, not a parent, and a controller is never in a zone.
 
-    :param devices: The scan entries (``device_id``, ``bound_to``,
-        ``zone_index``), as ramses_cc serializes them.
+    :param devices: The scan entries (``device_id``, ``scan_bound_to``,
+        ``scan_zone_index``, ``bound_to``, ``zone_index``), as ramses_cc
+        serializes them.
     :type devices: Iterable[Mapping[str, Any]]
     :returns: (controller id, zone index) by device id.
     :rtype: dict[str, tuple[str, str]]
     """
     hints: dict[str, tuple[str, str]] = {}
     for dev in devices:
-        dev_id, ctl = str(dev.get("device_id") or ""), dev.get("bound_to")
+        dev_id = str(dev.get("device_id") or "")
         if dev_id.startswith(CONTROLLER_PREFIXES):
             continue
-        if dev_id and ctl and (idx := zone_index(dev.get("zone_index"))):
+        # Prefer the sticky scan metadata — the last-known inference,
+        # kept across restarts — over the raw scan-engine fields, which
+        # are null whenever the engine holds no current evidence.  The
+        # pair is kept coherent: a half-present sticky pair falls back
+        # to the raw pair as a whole.
+        ctl = dev.get("scan_bound_to")
+        idx = zone_index(dev.get("scan_zone_index"))
+        if not (ctl and idx):
+            ctl, idx = dev.get("bound_to"), zone_index(dev.get("zone_index"))
+        if dev_id and ctl and idx:
             hints[dev_id] = (str(ctl), idx)
     return hints

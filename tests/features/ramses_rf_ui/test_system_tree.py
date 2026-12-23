@@ -430,6 +430,52 @@ def test_a_controller_gets_no_zone_hint() -> None:
     assert hints == {"22:014440": ("01:087800", "00")}
 
 
+def test_scan_zone_hints_prefer_the_sticky_metadata() -> None:
+    # Arrange: the raw scan-engine fields are null (no current evidence)
+    # but the sticky metadata holds the last-known inference
+    hints = scan_zone_hints(
+        [
+            {
+                "device_id": "04:000001",
+                "bound_to": None,
+                "zone_index": None,
+                "scan_bound_to": "01:087800",
+                "scan_zone_index": "03",
+            },
+            # Both present: the sticky pair wins.
+            {
+                "device_id": "04:000002",
+                "bound_to": "01:999999",
+                "zone_index": "09",
+                "scan_bound_to": "01:087800",
+                "scan_zone_index": "07",
+            },
+            # Half a sticky pair: fall back to the raw pair as a whole.
+            {
+                "device_id": "04:000003",
+                "bound_to": "01:087800",
+                "zone_index": "5",
+                "scan_bound_to": "01:999999",
+                "scan_zone_index": None,
+            },
+            # No sticky metadata (older ramses_cc): the raw pair rules.
+            {
+                "device_id": "04:000004",
+                "bound_to": "01:087800",
+                "zone_index": "5",
+            },
+        ]
+    )
+
+    # Assert
+    assert hints == {
+        "04:000001": ("01:087800", "03"),
+        "04:000002": ("01:087800", "07"),
+        "04:000003": ("01:087800", "05"),
+        "04:000004": ("01:087800", "05"),
+    }
+
+
 @pytest.mark.parametrize(
     ("port", "shown"),
     [
