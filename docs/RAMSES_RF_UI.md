@@ -305,6 +305,9 @@ RAMSES RF reloads after each save. A save made while it reloads shows
 
 On a computer you can also drag a device from one zone onto another, or onto
 _Other devices_ to take it out. On a phone, use Edit device.
+While you drag, the device stays in its zone, faded. Dropping it does not move it
+yet: the panel first asks, with the zone dialog or a question. If you cancel, the
+device stays where it was.
 
 ### Add a zone
 
