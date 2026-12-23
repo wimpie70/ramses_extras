@@ -19,7 +19,7 @@ from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
-from .accept_gate import owner_choices
+from .accept_gate import owner_choices, root_owner
 from .const import SZ_CLASS_TRAIT, SZ_DEVICE_COMMENTS, SZ_MAIN_TCS
 
 SZ_OWNER_TRAIT: Final = "_owner"
@@ -422,12 +422,13 @@ def set_device_owner(
     """Return a copy of a schema with the ``_owner`` of a device set.
 
     A gateway can be given any owner; as when ramses_cc adopts a
-    gateway, the schema's own owner is set too if it has none.  Any
-    other device can only take the owner of a gateway — or keep the
-    owner it already has, so a deliberate foreign owner stays
-    representable (multi-dwelling setups, mirroring ramses_cc's
-    ``device_owner_choices``): another name marks it as another
-    owner's, and ramses_cc then blocks it.
+    gateway, the schema's own owner is set too if it has none: it was
+    ``me`` until then, so the devices of ``me`` follow, or ramses_cc
+    would take them for another owner's.  Any other device can only take
+    the owner of a gateway — or keep the owner it already has, so a
+    deliberate foreign owner stays representable (multi-dwelling setups,
+    mirroring ramses_cc's ``device_owner_choices``): another name marks
+    it as another owner's, and ramses_cc then blocks it.
 
     Devices never follow a gateway's new owner of themselves: ramses_cc
     mass-renames only when the schema's own owner is renamed, and here
@@ -464,19 +465,14 @@ def set_device_owner(
         raise ZoneAssignError("owner_not_allowed", msg)
     new = copy.deepcopy(dict(schema))
     new[device_id][SZ_OWNER_TRAIT] = name
-    root = new.get(SZ_OWNER_TRAIT)
-    if is_gateway and not (isinstance(root, str) and root):
+    if is_gateway and (set_root or not schema.get(SZ_OWNER_TRAIT)):
+        _follow_owner(new, root_owner(schema), name)
         new[SZ_OWNER_TRAIT] = name
-    own = new.get(SZ_OWNER_TRAIT)
-    if is_gateway and set_root and isinstance(own, str) and own != name:
-        _follow_owner(new, own, name)
     return new
 
 
 def _follow_owner(schema: dict[str, Any], old: str, name: str) -> None:
     """Give the devices of the previous owner the new owner, in place."""
-    if schema.get(SZ_OWNER_TRAIT) == old:
-        schema[SZ_OWNER_TRAIT] = name
     for key, entry in schema.items():
         if not (isinstance(key, str) and _DEVICE_ID.match(key)):
             continue

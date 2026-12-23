@@ -329,6 +329,55 @@ describe.each([
     expect(root.querySelector('.reload-note')).toBeNull();
   });
 
+  // What the websocket library of Home Assistant gives.
+  const LOST = { type: 'result', success: false, error: { code: 3, message: 'Connection lost' } };
+  const UNKNOWN = { code: 'unknown_command', message: 'Unknown command.' };
+
+  test('keeps the zones while Home Assistant restarts', async () => {
+    let down = null;
+    const answer = (make) => () => {
+      if (down) throw down;
+      return make();
+    };
+    const { root } = await start(
+      makeHass({ 'systems/tree': answer(makeTree), 'discovery/devices': answer(scan) })
+    );
+    // Away for longer than RAMSES RF may take to load, then back
+    // without our commands for a while.
+    for (const [error, ms] of [
+      [LOST, 150000],
+      [UNKNOWN, 50000],
+    ]) {
+      down = error;
+      await jest.advanceTimersByTimeAsync(ms);
+      expect(root.querySelectorAll('.zone')).toHaveLength(3);
+      expect(root.querySelector('.reload-note')).not.toBeNull();
+      expect(errors(root)).toEqual([]);
+    }
+
+    down = null;
+    await jest.advanceTimersByTimeAsync(3500);
+    expect(root.querySelectorAll('.zone')).toHaveLength(3);
+    expect(root.querySelector('.reload-note')).toBeNull();
+  });
+
+  test('says so when our commands stay away', async () => {
+    const { root } = await start(
+      makeHass({
+        'systems/tree': () => {
+          throw UNKNOWN;
+        },
+        'discovery/devices': () => {
+          throw UNKNOWN;
+        },
+      })
+    );
+    expect(errors(root)).toEqual([]);
+
+    await jest.advanceTimersByTimeAsync(130000);
+    expect(errors(root)).toContain('Unknown command.');
+  });
+
   test('any other error shows at once', async () => {
     const { root } = await start(
       makeHass({
@@ -526,6 +575,175 @@ describe('panel: dialogs', () => {
     tree.systems[0].zones[0].name = 'Entrance';
     box.innerHTML = assignDialog(hass, tree, { device: A, controller: CTL, zone: `${CTL}|00` });
     expect(box.querySelector('#assign-zone option').textContent).toBe('Entrance (zone 00)');
+  });
+});
+
+describe('panel: a change that waits for RAMSES RF to reload', () => {
+  /** Refuses the first `times` calls, as while it reloads. */
+  const busyFor = (times) => {
+    let calls = 0;
+    return jest.fn(() => {
+      calls += 1;
+      if (calls <= times) throw NOT_LOADED;
+      return {};
+    });
+  };
+  const deleteZone = (panel) => {
+    globalThis.confirm = window.confirm = () => true;
+    panel._deleteZone(`${CTL}|02`);
+  };
+
+  test('is an owner too, and shows the one picked meanwhile', async () => {
+    const owner = busyFor(2);
+    const { panel, root } = await open(openPanel, makeHass({ 'devices/owner': owner }), 'devices');
+    const list = () => root.querySelector(`select[data-set-owner="${A}"]`);
+    list().value = 'other';
+    press(list(), 'change');
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(list().disabled).toBe(true);
+    expect(list().value).toBe('other');
+
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(owner).toHaveBeenCalledTimes(3);
+    expect(owner.mock.calls[2][0]).toMatchObject({ device_id: A, owner: 'other' });
+    expect(panel._error).toBeNull();
+    expect(list().disabled).toBe(false);
+  });
+
+  test('is a weak-signal choice too', async () => {
+    const weak = busyFor(1);
+    const { panel } = await open(openPanel, makeHass({ 'health/weak_signal': weak }), 'health');
+    panel._weakSignal('dismiss', A);
+    await jest.advanceTimersByTimeAsync(3000);
+
+    expect(weak).toHaveBeenCalledTimes(2);
+    expect(panel._error).toBeNull();
+  });
+
+  test('leaves a dialog opened meanwhile, also what has the focus', async () => {
+    const { panel, root } = await open(openPanel, makeHass({ 'zones/delete': busyFor(2) }));
+    deleteZone(panel);
+    await jest.advanceTimersByTimeAsync(500);
+    panel._openRenameZone(CTL, '01');
+    const name = root.querySelector('#rename-zone-name, .dialog input');
+    name.focus();
+    name.value = 'Loft';
+    press(name, 'input');
+    await jest.advanceTimersByTimeAsync(6000);
+
+    expect(panel._renameZone).toMatchObject({ index: '01', name: 'Loft', error: null });
+    expect(root.activeElement).toBe(name);
+  });
+
+  test('puts its error on the page, not in a dialog opened meanwhile', async () => {
+    const refuse = () => {
+      throw new Error('No such zone.');
+    };
+    let wait = true;
+    const reply = {
+      'zones/delete': () => {
+        if (wait) throw NOT_LOADED;
+        return refuse();
+      },
+    };
+    const { panel, root } = await open(openPanel, makeHass(reply));
+    deleteZone(panel);
+    await jest.advanceTimersByTimeAsync(500);
+    panel._openRenameZone(CTL, '01');
+    wait = false;
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(panel._renameZone).toMatchObject({ busy: false, error: null });
+
+    panel._closeDialog();
+    expect(errors(root)).toEqual(['No such zone.']);
+  });
+
+  test('still closes its own dialog', async () => {
+    const { panel } = await open(openPanel, makeHass({ 'zones/rename': busyFor(1) }));
+    panel._openRenameZone(CTL, '01');
+    panel._renameZone.name = 'Loft';
+    panel._saveRenameZone();
+    await jest.advanceTimersByTimeAsync(500);
+    expect(panel._renameZone.busy).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(panel._renameZone).toBeNull();
+  });
+});
+
+describe('panel: Settings', () => {
+  afterEach(() => customElements.get.mockRestore());
+
+  const start = async () => {
+    // Home Assistant's form is there; the suite setup cannot make one.
+    const real = customElements.get.bind(customElements);
+    jest
+      .spyOn(customElements, 'get')
+      .mockImplementation((name) => (name === 'ha-form' ? HTMLElement : real(name)));
+    let flows = 0;
+    const live = new Set();
+    const hass = makeHass();
+    const callWS = hass.callWS;
+    hass.callWS = jest.fn(async (msg) =>
+      msg.type === 'config_entries/get' ? [{ entry_id: 'cc', state: 'loaded' }] : callWS(msg)
+    );
+    hass.localize = () => '';
+    hass.callApi = jest.fn(async (method, path, body) => {
+      const id = path.split('/').pop();
+      if (method === 'DELETE') return live.delete(id);
+      if (body.handler) {
+        flows += 1;
+        live.add(`flow${flows}`);
+        return {
+          type: 'menu',
+          flow_id: `flow${flows}`,
+          step_id: 'init',
+          menu_options: ['radio', 'schema'],
+        };
+      }
+      if (!live.has(id)) throw new Error('Invalid flow specified');
+      return { type: 'form', flow_id: id, step_id: body.next_step_id ?? 'saved', data_schema: [] };
+    });
+    const { panel, root } = await open(openPanel, hass, 'settings');
+    const settings = panel._settings;
+    settings._selectSection('schema');
+    await jest.advanceTimersByTimeAsync(10);
+    return { panel, root, settings, hass, live };
+  };
+
+  test('can be saved after the page was hidden and the panel put back', async () => {
+    const { panel, settings, hass, live } = await start();
+    expect(settings._step.step_id).toBe('schema');
+    expect(live.size).toBe(1);
+
+    // Home Assistant takes the panel off the page, and puts it back.
+    panel.disconnectedCallback();
+    await jest.advanceTimersByTimeAsync(600000);
+    expect(live.size).toBe(0);
+    panel.connectedCallback();
+    await jest.advanceTimersByTimeAsync(10);
+
+    expect(settings._step.step_id).toBe('schema');
+    expect(settings._message.error).toBe(false);
+    expect(settings._message.text).toContain('not saved is gone');
+    expect(live.size).toBe(1);
+
+    settings._submit({ a: 1 });
+    await jest.advanceTimersByTimeAsync(10);
+    expect(hass.callApi.mock.calls.at(-1)[2]).toEqual({ a: 1 });
+    expect(settings._message).toBeNull();
+  });
+
+  test('stays as it is when only another tab was opened', async () => {
+    const { panel, settings, live } = await start();
+    const [flow] = live;
+    panel._setTab('home');
+    panel._setTab('settings');
+    await jest.advanceTimersByTimeAsync(10);
+
+    expect([...live]).toEqual([flow]);
+    expect(settings._message).toBeNull();
   });
 });
 

@@ -290,14 +290,16 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   - **Delete a zone**: the **Delete** button on a zone (next to **Rename**),
     after a confirmation.
     Its devices are not lost: they go to `orphans_heat`, as when taken out
-    of a zone, and can be put in another zone again.
+    of a zone, and can be put in another zone again. The zone's own device
+    stays in Home Assistant until you delete it there.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
     shows an orange **M**. Hover over it to see what was changed: the
     zone, type, name or owner, before → now. Devices that only follow a
     gateway's new owner are not marked.
     A zone has no M: a zone name set with `_name` is marked by the tag icon
-    after the name. The marks are kept by Ramses Extras, not in the
+    after the name, as for a controller, gateway or device, unless Home
+    Assistant has the same name. The marks are kept by Ramses Extras, not in the
     schema: ramses_cc's `_skipped` trait would put the device on its block
     list.
     A mark goes away by itself when it no longer says anything: a device
@@ -342,9 +344,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   The **Owner** column shows the `_owner` of a device in the schema. Only a
   gateway (HGI) can be given any owner name: a field when it is accepted, a ✎
   button afterwards. Giving a gateway an owner also sets the schema's own owner
-  when it has none, as `ramses_cc` does when it adopts a gateway. Changing the
-  owner of a gateway that had one gives the new name to every device (and the
-  schema's own owner) that had the previous owner. Any other
+  when it has none, as `ramses_cc` does when it adopts a gateway; it counted as
+  `me` until then, so the devices of `me` get the new name too. Changing the
+  owner of a gateway that had one changes only that gateway, unless you also
+  make it the schema's own owner (see below). Any other
   device takes the owner of an accepted gateway, by default the first one's;
   with gateways of different owners there is a dropdown to choose from. The
   dropdown also shows for a device in the schema, a controller too, whose owner is

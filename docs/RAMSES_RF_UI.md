@@ -129,7 +129,7 @@ _Only the second controller, "Annex", selected._
 
 - **Type badge** (CTL), **name** and **id**. The name is the schema `_name`
   when set, else the Home Assistant name. A tag icon after a name means it
-  comes from the schema `_name`.
+  comes from the schema `_name` and Home Assistant has another name.
 - **main**: with several controllers, the one `ramses_cc` puts newly
   accepted devices under (`main_tcs`). See
   [Make main controller](#make-main-controller).
@@ -175,7 +175,7 @@ Every device of the zone is one line:
 | Part       | Meaning                                                                                                                               |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Type badge | `RND`, `DTS`, `TRV`, `BDR`, … **Orange** when the device has a weak signal (the Hall TRV above).                                      |
-| Name       | The schema `_name` if set (with the tag icon), else the Home Assistant name. A long name ends in `…`; hover for the full name and id. |
+| Name       | The schema `_name` if set (with the tag icon when Home Assistant has another), else the Home Assistant name. A long name ends in `…`; hover for the full name and id. |
 | Id         | The RAMSES id, such as `04:056057`.                                                                                                   |
 | **sensor** | The zone's temperature sensor (on wider boxes).                                                                                       |
 | **M**      | Changed by hand in the panel; hover to see what: see [the M mark](#the-m-mark-and-the-tag-icon).                                      |
@@ -354,6 +354,12 @@ remove the schema name and go back to it.
 The bin button on a zone, after a confirmation. Its devices are not lost:
 they go to _Other devices_ (`orphans_heat`) and can be put in another zone.
 
+Only the schema changes, so the zone's own device and its entities stay in
+Home Assistant. `ramses_cc` may then give the notice _Devices no longer in
+schema_. If you do not need them any more, delete the device in Home
+Assistant: **Settings → Devices & services → RAMSES RF**, open the device and
+choose **Delete** in its ⋮ menu.
+
 ### Name a controller, gateway or device
 
 - Controller: **Rename** on the controller card.
@@ -364,8 +370,8 @@ they go to _Other devices_ (`orphans_heat`) and can be put in another zone.
 <a href="ramses-rf-ui/dialog-rename-controller.png"><img src="ramses-rf-ui/dialog-rename-controller.png" width="460"/></a>
 
 The name is saved as `_name` on the device's entry in the schema. `ramses_cc`
-uses it as the device's name, and the panel shows it with a tag icon instead
-of the Home Assistant name. A blank name removes it. As for zones, renaming
+uses it as the device's name, and the panel shows it instead of the Home
+Assistant name, with a tag icon while the two are not the same. A blank name removes it. As for zones, renaming
 the entity in Home Assistant is usually the better choice.
 
 ### Use the controller's zone name
@@ -415,8 +421,11 @@ To move a device to **another zone**, drag it there as before.
   for example when the device is back in the zone `ramses_rf` detected for
   it. Devices that only follow a gateway's new owner are not marked.
   **Hover over the M** to see [what was changed](#what-the-m-mark-tells).
-- **Tag icon** after a name: the name comes from the schema `_name`. Zones
-  have no M: a zone's own name is shown by the tag icon.
+- **Tag icon** after a name: the name comes from the schema `_name`, and Home
+  Assistant has another name for it; hover to see that name. `ramses_cc` gives
+  the `_name` to Home Assistant, so the icon goes away a moment after most
+  renames. It stays when you named the device yourself in Home Assistant.
+  Zones have no M.
 
 The marks are kept by Ramses Extras, not in the schema.
 
@@ -498,9 +507,12 @@ devices and are not listed.
 | Status         | Buttons                                                                                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | new            | **Accept**: add it to the schema. **Discard**: ignore it (after a confirmation).                                                                         |
-| accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it and its entities out of the schema (after a confirmation). |
+| accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation).           |
 
 These call the `ramses_cc` services, as its _Review discovered devices_ does.
+
+**Remove** changes the schema only: the device and its entities stay in Home
+Assistant until you [delete them there](#delete-a-zone).
 
 While there are new devices, a note at the top reminds you: **before you
 accept a device, check that it is bound to the right controller** (the
@@ -532,9 +544,10 @@ The **Owner** column is the `_owner` of the device in the schema. It is how
   saves when you leave the box or press Enter; Escape undoes. An **other**
   chip shows when it is not the schema's own owner.
 - Giving a gateway an owner also sets the schema's own owner when there is
-  none, as `ramses_cc` does when it adopts a gateway.
-- Changing a gateway's owner passes the new name on to every device (and
-  the schema's own owner) that had the old one.
+  none, as `ramses_cc` does when it adopts a gateway. Until then it counts as
+  `me`, so the devices of `me` get the new name too.
+- Changing a gateway's owner changes only that gateway. The devices follow
+  when you also make it the schema's own owner: the panel asks (see below).
 - Every **other device** takes the owner of an accepted gateway: `–` until a
   gateway is accepted, then the first gateway's owner, or a list to choose
   from when gateways have different owners.
@@ -644,6 +657,8 @@ sub-steps in a bar on top, Home Assistant's own form fields.
   Review device health, Clear cache.
 - **Save** stores the section (**Settings saved.**) and shows it again with
   the stored values; **Reset** drops your changes and reloads the section.
+- When the page was hidden for more than about 5 minutes, the section is loaded
+  again, with a note: anything you had not saved is gone.
 - In a section with several steps, the bar on top shows the steps taken;
   click the first one to go back to the start of the section.
 
@@ -799,9 +814,9 @@ dashboard.
   update live with the entity states.
 - The view is only drawn again when something on it changes, and not while you
   click, drag a device, have a mode list or a dialog open, or type an owner.
-- While `ramses_cc` starts or reloads, the last known system stays on the
-  screen with a note, and updates as soon as `ramses_cc` is back. An error shows
-  when that takes more than a minute.
+- While `ramses_cc` starts or reloads, or Home Assistant restarts, the last
+  known system stays on the screen with a note, and updates as soon as it is
+  back. An error shows when `ramses_cc` takes more than a minute.
 - Home draws at once from the last known system (kept in the browser), then
   refreshes.
 - Each tab has its own browser history entry (`#home`, `#devices`,
@@ -832,7 +847,7 @@ learned** on it shows as **learned**.
 Editing changes the system schema, so it is only in the panel.
 
 **Which name wins: the schema name or the Home Assistant name?**
-The schema `_name` when there is one (with the tag icon), else the Home
-Assistant name.
+The schema `_name` when there is one, else the Home Assistant name. A tag icon
+after the name shows that the two are not the same.
 
 Back to: [Ramses Extras wiki](https://github.com/wimpie70/ramses_extras/wiki)

@@ -160,6 +160,34 @@ def _scan_entry(device_id: str) -> MagicMock:
     return entry
 
 
+def test_scan_zone_evidence_has_the_controller_when_it_is_one() -> None:
+    # Arrange: bound to a controller, to nothing yet, to a gateway, and
+    # without a zone
+    coordinator = MagicMock()
+    entries = []
+    for number, bound, zone in [
+        (1, "01:145038", "3"),
+        (2, None, "03"),
+        (3, "18:000001", "03"),
+        (4, "01:145038", None),
+    ]:
+        entry = MagicMock()
+        entry.to_dict.return_value = {
+            "device_id": f"04:00000{number}",
+            "scan_bound_to": bound,
+            "scan_zone_index": zone,
+        }
+        entries.append(entry)
+    coordinator.discovery_manager.get_devices.return_value = entries
+
+    # Act / Assert
+    assert websocket_commands._scan_zone_evidence(coordinator) == {
+        "04:000001": "01:145038_03",
+        "04:000002": "03",
+        "04:000003": "03",
+    }
+
+
 def test_systems_tree_autoclears_on_scan_evidence() -> None:
     # Arrange: the device sits in zone 00.  Its comment names zone 02
     # (rewritten by an earlier move) and no origin was captured — without

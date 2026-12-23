@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     layout as layout_mod,
 )
@@ -336,7 +338,7 @@ async def test_move_without_a_comment_captures_the_before_zone() -> None:
     )
 
     # Assert: the before-zone became the origin
-    assert layout.device_origin == {"04:1": "00"}
+    assert layout.device_origin == {"04:1": "01:1_00"}
 
     # Act
     kept = layout.autoclear_manual_devices(schema("03"))
@@ -451,3 +453,62 @@ async def test_changes_are_saved_loaded_and_dropped_with_the_mark() -> None:
     # Assert
     assert cleared == {"04:1"}
     assert again.device_changes == {}
+
+
+# Two controllers that both have a zone 03.
+CTL_A, CTL_B, VALVE = "01:111111", "01:222222", "04:000001"
+
+
+def _under(controller: str, comment: str = "") -> dict:
+    """Return a schema with the valve in zone 03 of one controller."""
+    schema: dict = {CTL_A: {"zones": {"03": {}}}, CTL_B: {"zones": {"03": {}}}}
+    schema[controller]["zones"]["03"] = {"actuators": [VALVE]}
+    schema["device_comments"] = {VALVE: comment} if comment else {}
+    return schema
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        {VALVE: f"{CTL_A}_03"},  # the scan saw its controller
+        {VALVE: "03"},  # or only the zone number
+        {},  # or an older ramses_cc without this
+    ],
+)
+@pytest.mark.parametrize(
+    "comment",
+    [
+        f"Likely TRV. bound to {CTL_A}. zone 03. codes: 3150.",
+        "Likely TRV. zone 03.",
+        "",
+    ],
+)
+async def test_a_move_to_the_same_zone_of_another_controller_stays_marked(
+    scan: dict[str, str], comment: str
+) -> None:
+    # Arrange
+    layout = _layout()
+    old, new = _under(CTL_A, comment), _under(CTL_B, comment)
+
+    # Act
+    await layout.async_mark_manual([VALVE], old, new)
+    kept = layout.autoclear_manual_devices(new, scan)
+
+    # Assert: marked, and the hint has both controllers
+    assert kept == set()
+    assert layout._changes_of(VALVE, new) == [
+        {"field": "zone", "from": f"{CTL_A}_03", "to": f"{CTL_B}_03"}
+    ]
+
+    # Act / Assert: put back
+    assert layout.autoclear_manual_devices(old, scan) == {VALVE}
+
+
+async def test_the_mark_goes_once_the_scan_sees_the_new_controller() -> None:
+    # Arrange
+    layout = _layout()
+    old, new = _under(CTL_A), _under(CTL_B)
+    await layout.async_mark_manual([VALVE], old, new)
+
+    # Act / Assert
+    assert layout.autoclear_manual_devices(new, {VALVE: f"{CTL_B}_03"}) == {VALVE}

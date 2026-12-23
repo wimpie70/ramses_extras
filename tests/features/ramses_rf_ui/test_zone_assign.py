@@ -527,6 +527,27 @@ def test_a_gateway_owner_also_becomes_the_schema_owner_if_none() -> None:
     assert new["_owner"] == "henk"
 
 
+@pytest.mark.parametrize("set_root", [False, True])
+def test_the_devices_of_me_follow_when_the_schema_gets_its_first_owner(
+    set_root: bool,
+) -> None:
+    # Arrange: without a root owner, ramses_cc takes it as "me"
+    schema = _owned_schema()
+    del schema["_owner"]
+    schema["01:000001"]["_owner"] = schema["04:000001"]["_owner"] = "me"
+
+    # Act
+    new = set_device_owner(schema, "18:000001", "jan", set_root=set_root)
+
+    # Assert: ramses_cc would block a device that is still of "me"
+    assert new["_owner"] == "jan"
+    assert new["18:000001"]["_owner"] == "jan"
+    assert new["01:000001"]["_owner"] == "jan"
+    assert new["04:000001"]["_owner"] == "jan"
+    assert new["04:000002"]["_owner"] == "piet"
+    assert "_owner" not in new["04:000003"]
+
+
 def test_a_gateway_owner_leaves_an_existing_schema_owner() -> None:
     # Arrange
     schema = {"_owner": "me", "18:000001": {"_class": "HGI"}}

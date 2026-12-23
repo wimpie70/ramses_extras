@@ -44,6 +44,7 @@ from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
 from .accept_gate import (
+    CONTROLLER_PREFIXES,
     accepted_roles,
     foreign_gateways,
     owner_choices,
@@ -349,22 +350,27 @@ def _scan_devices(coordinator: CcCoordinator) -> list[dict[str, Any]]:
 def _scan_zone_evidence(coordinator: CcCoordinator) -> dict[str, str]:
     """Return the scan engine's zone evidence by device id.
 
-    The ``scan_zone_index`` of the scan-entry metadata is pure RF
-    evidence — never rewritten by schema placement, sticky across
-    restarts (ramses_cc issue 1496).  Older ramses_cc serializes no such
+    The ``scan_zone_index`` and ``scan_bound_to`` of the scan-entry
+    metadata are pure RF evidence — never rewritten by schema placement,
+    sticky across restarts (ramses_cc issue 1496).  Older ramses_cc serializes no such
     key; the entry is then simply absent here and the caller's fallbacks
     decide.
 
     :param coordinator: The ramses_cc coordinator.
     :type coordinator: CcCoordinator
-    :returns: The normalized zone index by device id.
+    :returns: The zone id by device id, or only the zone index for a
+        device not seen bound to a controller.
     :rtype: dict[str, str]
     """
-    return {
-        str(entry["device_id"]): idx
-        for entry in _scan_devices(coordinator)
-        if entry.get("device_id") and (idx := zone_index(entry.get("scan_zone_index")))
-    }
+    found: dict[str, str] = {}
+    for entry in _scan_devices(coordinator):
+        idx = zone_index(entry.get("scan_zone_index"))
+        if not (entry.get("device_id") and idx):
+            continue
+        controller = str(entry.get("scan_bound_to") or "")
+        known = controller.startswith(CONTROLLER_PREFIXES)
+        found[str(entry["device_id"])] = f"{controller}_{idx}" if known else idx
+    return found
 
 
 def zone_name_mismatches(
