@@ -568,9 +568,12 @@ pick your own owner. If it is a neighbour's, leave it as it is.
 <a href="ramses-rf-ui/devices-owner-list.png"><img src="ramses-rf-ui/devices-owner-list.png" width="900" alt="The Owner list of a controller with the owner neighbour: home, neighbour"/></a>
 
 Device management shows the same heads-up above the devices, with the ids, until
-the status is right:
+the status is right. In some cases `ramses_cc` never corrects the status, for
+example when it has no scan data of the device. The heads-up then stays until you
+press **Dismiss**, which hides it in this browser. It shows again when another
+device needs it, or when the same device needs it another time:
 
-<a href="ramses-rf-ui/devices-owner-saved.png"><img src="ramses-rf-ui/devices-owner-saved.png" width="900" alt="The heads-up: Owner saved, status not updated yet, for the Annex controller"/></a>
+<a href="ramses-rf-ui/devices-owner-saved.png"><img src="ramses-rf-ui/devices-owner-saved.png" width="900" alt="The heads-up: Owner saved, status not updated yet, for the Annex controller, with a Dismiss button"/></a>
 
 **The device has no owner**, here the Living room thermostat. The list shows `–`
 until you pick one. A device that is still new has no list: **Accept** gives it
