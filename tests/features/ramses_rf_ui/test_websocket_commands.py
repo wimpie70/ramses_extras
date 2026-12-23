@@ -57,6 +57,7 @@ def _hass(coordinator: Any) -> MagicMock:
     layout.device_order = {}
     layout.manual_devices = set()
     layout.device_origin = {}
+    layout.device_changes = {}
     layout._store = MagicMock(async_save=AsyncMock())
     hass.data = {LAYOUT_DATA_KEY: layout}
     entries = []

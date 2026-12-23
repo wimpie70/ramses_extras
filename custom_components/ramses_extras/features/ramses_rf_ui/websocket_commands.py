@@ -276,7 +276,7 @@ def ws_systems_tree(
             system["zones"] = sort_zones(
                 system["zones"], layout.zone_order.get(system["id"], [])
             )
-        layout.mark_tree(tree)
+        layout.mark_tree(tree, schema)
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]

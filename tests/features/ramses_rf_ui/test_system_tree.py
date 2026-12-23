@@ -254,6 +254,34 @@ def test_the_main_controller_is_flagged() -> None:
     }
 
 
+def test_only_accepted_controllers_are_flagged_accepted() -> None:
+    # Arrange: the main one (no owner), an accepted one, one without an
+    # owner, a skipped one, another owner's, and one only known to ramses_rf
+    schema = {
+        "_owner": "me",
+        "main_tcs": "01:000001",
+        "01:000001": {"_class": "CTL", "zones": {}},
+        "01:000002": {"_class": "CTL", "_owner": "me", "zones": {}},
+        "01:000003": {"_class": "CTL", "zones": {}},
+        "01:000004": {"_class": "CTL", "_owner": "me", "_skipped": True},
+        "01:000005": {"_class": "CTL", "_owner": "neighbour"},
+    }
+    known = SimpleNamespace(id="01:000006", _SLUG="CTL")
+
+    # Act
+    tree = build_system_tree(schema, [known], {})
+
+    # Assert
+    assert {s["id"]: s["accepted"] for s in tree["systems"]} == {
+        "01:000001": True,
+        "01:000002": True,
+        "01:000003": False,
+        "01:000004": False,
+        "01:000005": False,
+        "01:000006": False,
+    }
+
+
 def _runtime_zone(index: str, sensor: str | None, *actuators: str) -> Any:
     return SimpleNamespace(
         tcs=SimpleNamespace(id=CTL),
@@ -381,3 +409,20 @@ def test_controller_gateway_and_device_carry_their_schema_name() -> None:
         "04:157419": "Hall",
         "18:109940": "MQTT",
     }
+
+
+def test_a_controller_gets_no_zone_hint() -> None:
+    # Arrange: the scan has a TRV the controller controls in bound_to
+    seen = {"bound_to": "04:120170", "zone_index": "00"}
+
+    # Act
+    hints = scan_zone_hints(
+        [
+            {"device_id": "01:087800", **seen},
+            {"device_id": "23:087800", **seen},
+            {"device_id": "22:014440", "bound_to": "01:087800", "zone_index": "00"},
+        ]
+    )
+
+    # Assert
+    assert hints == {"22:014440": ("01:087800", "00")}
