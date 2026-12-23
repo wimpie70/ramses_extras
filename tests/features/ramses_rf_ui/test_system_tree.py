@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from custom_components.ramses_extras.features.ramses_rf_ui.system_tree import (
     build_system_tree,
     scan_zone_hints,
@@ -426,3 +428,29 @@ def test_a_controller_gets_no_zone_hint() -> None:
 
     # Assert
     assert hints == {"22:014440": ("01:087800", "00")}
+
+
+@pytest.mark.parametrize(
+    ("port", "shown"),
+    [
+        ("mqtt://me:secret@broker:1883/RAMSES", "mqtt://***@broker:1883/RAMSES"),
+        ("mqtt://me:s/e@c?r#t@broker", "mqtt://***@broker"),
+        ("mqtt://secret@broker", "mqtt://***@broker"),
+        ("mqtt://broker:1883", "mqtt://broker:1883"),
+        ("/dev/ttyACM0", "/dev/ttyACM0"),
+        ("mqtt_ha", "mqtt_ha"),
+        (None, None),
+    ],
+)
+def test_the_login_of_a_gateway_port_is_masked(
+    port: str | None, shown: str | None
+) -> None:
+    # Arrange
+    pool = [{"hgi_id": "18:109940", "port_name": port, "connected": True}]
+
+    # Act
+    tree = build_system_tree({}, [], {}, pool_status=pool)
+
+    # Assert: nothing of the login, for whoever gets the tree
+    assert tree["gateways"][0]["pool"]["port_name"] == shown
+    assert "secret" not in str(tree)

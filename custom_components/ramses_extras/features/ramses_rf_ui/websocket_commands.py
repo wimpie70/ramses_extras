@@ -488,6 +488,10 @@ async def ws_zone_assign(
     except ZoneAssignError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
+    if new_schema == schema:
+        # Already so: no write, so no reload and no mark.
+        connection.send_result(msg["id"], {"schema": schema})
+        return
     _LOGGER.info(
         "RAMSES RF UI: %s (%s) put in zone %s of %s",
         msg["device_id"],

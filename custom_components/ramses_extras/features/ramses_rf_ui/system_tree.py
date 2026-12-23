@@ -48,6 +48,7 @@ POOL_STATUS_KEYS: Final = (
     "pkts_received",
     "last_pkt_time",
 )
+_URL_LOGIN: Final = re.compile(r"://.*@", re.DOTALL)
 
 
 def _entity_ids(node_id: str, entities: Mapping[str, Any]) -> list[str]:
@@ -66,6 +67,25 @@ def _entity_ids(node_id: str, entities: Mapping[str, Any]) -> list[str]:
 
 
 _Node = dict[str, Any]
+
+
+def _without_login(port_name: Any) -> Any:
+    """Return a gateway's port with the login of its URL masked.
+
+    An MQTT port can be ``mqtt://user:password@host``, and every user of
+    a dashboard gets the tree.  All up to the last ``@`` goes, so also a
+    password that is not a valid part of a URL.
+    """
+    if not isinstance(port_name, str):
+        return port_name
+    return _URL_LOGIN.sub("://***@", port_name)
+
+
+def _pool_node(status: Mapping[str, Any]) -> _Node:
+    """Return what the interface shows of a gateway's pool status."""
+    node = {key: status.get(key) for key in POOL_STATUS_KEYS}
+    node["port_name"] = _without_login(node["port_name"])
+    return node
 
 
 def _is_system(value: Any) -> bool:
@@ -293,11 +313,7 @@ def build_system_tree(
                 "entities": _entity_ids(gwy_id, entities),
                 "active": gwy_id == active_hgi,
                 "transport": traits.get(SZ_PREFERRED_TYPE),
-                "pool": (
-                    {key: status.get(key) for key in POOL_STATUS_KEYS}
-                    if status
-                    else None
-                ),
+                "pool": _pool_node(status) if status else None,
             }
         )
 

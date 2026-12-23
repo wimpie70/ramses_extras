@@ -170,7 +170,8 @@ class RamsesRfUi:
 
         js_urls: set[str] = set()
         if cc_domain is not None:
-            if sidebar:
+            # The icon of the sidebar, and of the card's dashboard.
+            if sidebar or card:
                 js_urls.add(self._url(ICONS_FILE, cc_domain))
             if card:
                 js_urls.add(self._url(CARDS_FILE, cc_domain))

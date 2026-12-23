@@ -477,6 +477,27 @@ async def test_zone_assign_refused(msg: dict[str, Any], code: str) -> None:
     hass.config_entries.async_update_entry.assert_not_called()
 
 
+async def test_zone_assign_without_a_change_saves_nothing() -> None:
+    # Arrange: put it in the zone once
+    coordinator = _coordinator()
+    hass = _hass(coordinator)
+    await ws_zone_assign(hass, _FakeConnection(), _assign_msg())
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    coordinator.entry.options = kwargs["options"]
+    hass.config_entries.async_update_entry.reset_mock()
+    hass.data[LAYOUT_DATA_KEY].manual_devices.clear()
+    conn = _FakeConnection()
+
+    # Act: Save again
+    await ws_zone_assign(hass, conn, _assign_msg())
+
+    # Assert: answered, no write (so no reload) and no M mark
+    assert conn.results[0][1] == {"schema": schema}
+    hass.config_entries.async_update_entry.assert_not_called()
+    assert not hass.data[LAYOUT_DATA_KEY].manual_devices
+
+
 def test_systems_tree_lists_zone_device_types() -> None:
     # Arrange
     conn = _FakeConnection()
