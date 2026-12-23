@@ -78,6 +78,7 @@ _FEATURE_DIR = (
 )
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
 _WS_ORDER = "ramses_extras/ramses_rf_ui/zones/order"
+_WS_DEV_ORDER = "ramses_extras/ramses_rf_ui/zones/device_order"
 _WS_ADD = "ramses_extras/ramses_rf_ui/zones/add"
 _WS_DELETE = "ramses_extras/ramses_rf_ui/zones/delete"
 _WS_ASSIGN = "ramses_extras/ramses_rf_ui/zones/assign"
@@ -635,6 +636,84 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             trv_node.get("manual") is True,
             f"node={trv_node}",
         )
+        # …and the change list records what the hand move changed: the
+        # zone, from its origin to where it is now (402).
+        zone_change = next(
+            (
+                c
+                for c in (trv_node.get("changes") or [])
+                if isinstance(c, dict) and c.get("field") == "zone"
+            ),
+            {},
+        )
+        ctx.check(
+            "manual change list records the zone move",
+            str(zone_change.get("from") or "").endswith("_03")
+            and str(zone_change.get("to") or "").endswith("_04"),
+            f"changes={trv_node.get('changes')}",
+        )
+
+        # While zone 04 holds two actuators, exercise the device display
+        # order: reversed must be reflected in the tree.  sort_devices
+        # only orders schema actuators (sensor first, learned last), so
+        # this two-actuator window is the only observable moment — and
+        # layout writes never touch the schema, so no reloads here.
+        original_dev_order = [
+            d.get("id")
+            for d in zone04_devs
+            if d.get("role") == "actuator" and not d.get("learned")
+        ]
+        reversed_dev_order = list(reversed(original_dev_order))
+        if len(reversed_dev_order) >= 2:
+            try:
+                result = await self._ws(
+                    ctx,
+                    {
+                        "type": _WS_DEV_ORDER,
+                        "zone_id": f"{CTL}_04",
+                        "order": reversed_dev_order,
+                    },
+                )
+                ctx.check(
+                    "zones/device_order accepted",
+                    result.get("order") == reversed_dev_order,
+                    f"result={result}",
+                )
+            except RuntimeError as e:
+                ctx.check("zones/device_order accepted", False, str(e)[:120])
+                reversed_dev_order = []
+        else:
+            ctx.check(
+                "zones/device_order accepted",
+                False,
+                f"zone 04 actuators: {original_dev_order}",
+            )
+            reversed_dev_order = []
+        if reversed_dev_order:
+            tree = await self._tree(ctx)
+            now = [
+                d.get("id")
+                for d in _zone(tree, CTL, "04").get("devices", [])
+                if d.get("role") == "actuator" and not d.get("learned")
+            ]
+            ctx.check(
+                "systems/tree reflects saved device order",
+                now == reversed_dev_order,
+                f"devices={now}",
+            )
+            # Restore the schema order; layout storage survives profile
+            # reloads, so residue here would leak into other recipes.
+            try:
+                await self._ws(
+                    ctx,
+                    {
+                        "type": _WS_DEV_ORDER,
+                        "zone_id": f"{CTL}_04",
+                        "order": original_dev_order,
+                    },
+                )
+            except RuntimeError:
+                pass
 
         # Move it back where it belongs.
         try:
