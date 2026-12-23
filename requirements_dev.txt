@@ -1,19 +1,21 @@
 # Requirements to dev the source code (matching ramses_cc)
-# - last checked/updated: 2026-08-28 (c.f. HA 2026.8.1)
+# - last checked/updated: 2026-12-23 (c.f. HA 2026.12.2)
 #
 
 # requirements (dependencies) are in manifest.json
 # - pip list | grep -E 'ramses|serial'
 
-  aiousbwatcher         >= 1.1.2                 # as per: manifest.json latest: 1.1.2
-  pyserial-asyncio-fast >= 0.16                  # as per: manifest.json latest: 0.16
-  ramses_rf             == 0.60.1                # latest: 0.60.1 (as of 2026-08-28)
+  aiohasupervisor       >= 0.11.0                # required by config_flow > homeassistant.components.usb/.mqtt
+  aiousbwatcher         >= 1.1.2                 # as per: ramses_cc manifest.json latest: 1.1.2
+  pyserial-asyncio-fast >= 0.16                  # as per: ramses_cc manifest.json latest: 0.16
+  ramses-rf             == 0.61.7                # as per: ramses_cc manifest.json
+  serialx               >= 1.15.1                # as per: ramses_cc manifest.json
 
 # Note: hassfest validation is done via GitHub Actions (home-assistant/actions/hassfest@master)
 # For local validation, use HACS or Home Assistant development tools
 
 # ramses_cc integration (HA custom component, not pip package)
-# - latest: 0.52.1 (pre-release, as of 2025-10-27) - installed via HACS or manual installation
+# - required: 0.61.7 or later - installed via HACS or manual installation
 
 # libraries required for development (lint/type/test)...
 # - pip list | grep -E 'pre-commit|ruff|mypy|types-|probatio'
@@ -29,5 +31,5 @@
     probatio >= 0.13.0                           # latest: 0.13.0 =HA
 
 # Python 3.14 compatibility constraints
-# Note: aiodns is pinned by HA (4.0.4 for HA 2026.8.1)
+# Note: aiodns is pinned by HA (4.0.4 for HA 2026.12.2)
 # pycares is pinned by aiodns (>=5.0.0,<6)

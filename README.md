@@ -8,7 +8,7 @@
 [![CodeQL](https://github.com/wimpie70/ramses_extras/workflows/CodeQL/badge.svg)](https://github.com/wimpie70/ramses_extras/security/code-scanning)
 [![codecov](https://codecov.io/gh/wimpie70/ramses_extras/graph/badge.svg?token=3O1T9U8H49)](https://codecov.io/gh/wimpie70/ramses_extras)
 [![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)](https://python.org)
-[![Home Assistant >=2026.10.0](https://img.shields.io/badge/home%20assistant-%3E%3D2026.10.0-green.svg)](https://home-assistant.io)
+[![Home Assistant >=2026.12.2](https://img.shields.io/badge/home%20assistant-%3E%3D2026.12.2-green.svg)](https://home-assistant.io)
 
 ## ⚠️ **Disclaimer**
 
@@ -483,8 +483,8 @@ Ramses Extras uses a **feature-centric architecture** built on a **framework fou
 
 ## 🔧 **Requirements**
 
-- **Home Assistant**: >=2026.10.0 or later
-- **Ramses RF** (ramses_cc): v0.52.1 (pre-release) or later: https://github.com/ramses-rf/ramses_cc
+- **Home Assistant**: >=2026.12.2 or later (the floor of `ramses_cc` itself, a hard dependency)
+- **Ramses RF** (ramses_cc): v0.61.7 or later (currently a pre-release): https://github.com/ramses-rf/ramses_cc. The RAMSES RF UI panel relies on the owner model, scan evidence and accept-flow fixes that v0.61.7 brings (upstream PRs [1483](https://github.com/ramses-rf/ramses_cc/pull/1483), [1495](https://github.com/ramses-rf/ramses_cc/pull/1495), [1497](https://github.com/ramses-rf/ramses_cc/pull/1497) and [1498](https://github.com/ramses-rf/ramses_cc/pull/1498))
 - **Python**: 3.14
 
 ## 🤝 **Contributing**
