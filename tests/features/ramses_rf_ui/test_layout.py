@@ -7,6 +7,7 @@ from custom_components.ramses_extras.features.ramses_rf_ui import (
 )
 from custom_components.ramses_extras.features.ramses_rf_ui.layout import (
     PanelLayout,
+    sort_devices,
     sort_zones,
 )
 
@@ -20,6 +21,47 @@ def test_sort_zones_saved_order_first_then_by_index() -> None:
 
     # Assert: saved ones first, the others after by index
     assert [z["index"] for z in ordered] == ["02", "00", "01", "03"]
+
+
+def _device(dev_id: str, role: str = "actuator", learned: bool = False) -> dict:
+    return {"id": dev_id, "role": role, "learned": learned}
+
+
+def test_sort_devices_only_the_actuators_of_the_schema() -> None:
+    # Arrange: a new valve (04:4) is not in the saved order; 04:9 is gone
+    devices = [
+        _device("22:1", "sensor"),
+        *(_device(f"04:{n}") for n in (1, 2, 4, 3)),
+        _device("04:5", learned=True),
+    ]
+
+    # Act
+    ordered = sort_devices(devices, ["04:5", "04:3", "04:9", "04:1", "04:2"])
+
+    # Assert
+    ids = [d["id"] for d in ordered]
+    assert ids == ["22:1", "04:3", "04:1", "04:2", "04:4", "04:5"]
+    # Without a saved order: as in the schema.
+    assert sort_devices(devices, []) == devices
+
+
+async def test_layout_loads_and_saves_device_order() -> None:
+    # Arrange: an entry not in the expected shape is left out
+    store = MagicMock()
+    saved = {"device_order": {"01:1_00": ["04:2", "04:1"], "01:1_01": "x"}}
+    store.async_load = AsyncMock(return_value=saved)
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+    # Act
+    await layout.async_load()
+    await layout.async_set_device_order("01:1_02", ["04:3"])
+
+    # Assert
+    order = {"01:1_00": ["04:2", "04:1"], "01:1_02": ["04:3"]}
+    assert layout.device_order == order
+    assert store.async_save.await_args.args[0]["device_order"] == order
 
 
 async def test_layout_loads_and_saves_zone_order() -> None:
