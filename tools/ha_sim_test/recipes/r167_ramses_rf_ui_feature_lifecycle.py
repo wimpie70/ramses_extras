@@ -20,8 +20,17 @@ FAN/REM/CO2 HVAC devices):
   puts a device in ``orphans_heat`` and a re-assign puts it back.
 - Devices and zones changed by hand get a ``manual`` marker in the
   next ``systems/tree`` (persisted in the layout store).
+- ``discovery/devices`` carries no child ids (``01:234567_06`` review
+  notes are not devices), every entry has ``in_schema``/``schema_owner``,
+  and the accept-gate payload is a pair of booleans.
+- ``devices/owner`` refuses unknown owners, tags a foreign gateway,
+  and round-trips that now-valid owner onto a device and back
+  and back; ``systems/main`` accepts the sim controller as ``main_tcs``.
 - Invalid requests are refused with the right error codes
-  (``zone_exists``, ``not_found``).
+  (``zone_exists``, ``not_found``) — including ``devices/owner`` and
+  ``systems/main`` on unknown ids, and ``zones/use_name`` when no
+  name mismatch exists (its positive path needs an engineered mismatch,
+  which belongs to the playback recipe).
 - Disabling the feature removes the sidebar panel and makes every
   feature command answer ``not_loaded`` — ``_coordinator_for`` gates
   on the layout object, which only exists while the feature runs.
@@ -51,27 +60,36 @@ import urllib.request
 from pathlib import Path
 
 from ..base import Recipe, RecipeContext
-from ..const import CTL, DHW, FAN, HGI, TRV
+from ..const import CTL, DHW, FAN, HGI, HGI_2, TRV
 from ..helpers import (
     get_current_instance,
     get_schema,
     is_ha_ready,
     is_ramses_cc_loaded,
+    load_profile_yaml,
     wait_for,
     wait_for_async,
     ws_send,
 )
+from ..profile import mixed_yaml
 
 _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/__init__.py"
 )
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
 _WS_ORDER = "ramses_extras/ramses_rf_ui/zones/order"
+_WS_DEV_ORDER = "ramses_extras/ramses_rf_ui/zones/device_order"
 _WS_ADD = "ramses_extras/ramses_rf_ui/zones/add"
 _WS_DELETE = "ramses_extras/ramses_rf_ui/zones/delete"
 _WS_ASSIGN = "ramses_extras/ramses_rf_ui/zones/assign"
 _WS_REMOVE = "ramses_extras/ramses_rf_ui/zones/remove"
 _WS_WEAK = "ramses_extras/ramses_rf_ui/health/weak_signal"
+_WS_DISCOVERY = "ramses_extras/ramses_rf_ui/discovery/devices"
+_WS_OWNER = "ramses_extras/ramses_rf_ui/devices/owner"
+FAR_GW = "18:199999"  # injected foreign gateway — no sim traffic uses it
+FOREIGN_OWNER = "neighbor"
+_WS_MAIN_TCS = "ramses_extras/ramses_rf_ui/systems/main"
+_WS_USE_NAME = "ramses_extras/ramses_rf_ui/zones/use_name"
 
 _PANEL_PATH = "ramses-rf"  # PANEL_URL_PATH in the feature's const.py
 _STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
@@ -240,6 +258,49 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         if not deployed:
             return
 
+        # --- 1b. Baseline: the mixed profile -----------------------------
+        # Parallel dispatch can seat this recipe after others that leave a
+        # fresh-start schema; do not assume the mixed baseline, verify it
+        # and reload only when wrong.
+        # The baseline carries an injected foreign gateway whose owner is
+        # never the schema's own: owner_choices then offers "neighbor" as
+        # a valid device owner, so the owner round-trip below exercises
+        # the real multi-dwelling flow deterministically — the sim's scan
+        # noise has no foreign gateways (the known_list is enforced) and
+        # residue from parallel runs is not a thing to rely on.
+        want_zones = {"03", "04", "05", "06", "07", "08"}
+        have = set(((get_schema().get(CTL) or {}).get("zones") or {}).keys())
+        have_foreign = isinstance(get_schema().get(FAR_GW), dict)
+        if not want_zones <= have or not have_foreign:
+            print(
+                f"  mixed baseline missing (zones: {sorted(have) or 'none'},"
+                f" foreign gateway: {have_foreign}) — reloading mixed..."
+            )
+            await load_profile_yaml(
+                ctx.token,
+                mixed_yaml(
+                    schema_override={FAR_GW: {"_class": "HGI", "_owner": FOREIGN_OWNER}}
+                ),
+                refresh_token=lambda: ctx.refresh_token(),
+            )
+
+            async def _baseline_ready() -> bool:
+                zones = (get_schema().get(CTL) or {}).get("zones") or {}
+                return want_zones <= set(zones) and isinstance(
+                    get_schema().get(FAR_GW), dict
+                )
+
+            if not await wait_for_async(
+                _baseline_ready, timeout=90, msg="for mixed baseline"
+            ):
+                ctx.check(
+                    "mixed baseline restored",
+                    False,
+                    "zones: "
+                    f"{sorted((get_schema().get(CTL) or {}).get('zones') or {})}",
+                )
+                return
+
         extras_entry = _config_entry(inst.name, "ramses_extras")
         original_features = _enabled_features(extras_entry)
         was_enabled = "ramses_rf_ui" in original_features
@@ -367,6 +428,49 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             f"classes={len(tree.get('zone_classes') or [])}, "
             f"types={len(tree.get('zone_device_types') or [])}",
         )
+
+        # --- 4b. discovery/devices shape + invariants (read-only) ------------
+        ctx.log_section("Recipe 167: discovery/devices invariants")
+        try:
+            discovery = await self._ws(ctx, {"type": _WS_DISCOVERY})
+        except RuntimeError as e:
+            discovery = {}
+            ctx.check("discovery/devices answers", False, str(e)[:120])
+        if discovery:
+            devices = discovery.get("devices") or []
+            ctx.check(
+                "discovery/devices advertises scan state and owner",
+                isinstance(discovery.get("scan_enabled"), bool)
+                and isinstance(discovery.get("owner"), str)
+                and bool(discovery.get("owner")),
+                f"scan_enabled={discovery.get('scan_enabled')}, "
+                f"owner={discovery.get('owner')}, devices={len(devices)}",
+            )
+            # Child-id invariant: review-note ids (01:234567_06) are not
+            # devices and must never reach the panel's device list.
+            child_ids = [
+                d.get("device_id") for d in devices if "_" in str(d.get("device_id"))
+            ]
+            ctx.check(
+                "no child ids in discovery/devices",
+                not child_ids,
+                f"child_ids={child_ids}",
+            )
+            ctx.check(
+                "every device carries in_schema/schema_owner",
+                all(
+                    isinstance(d.get("in_schema"), bool) and "schema_owner" in d
+                    for d in devices
+                ),
+                f"sample={devices[:1]}",
+            )
+            accepted = discovery.get("accepted") or {}
+            ctx.check(
+                "accept-gate payload shape (hgi/controller booleans)",
+                isinstance(accepted.get("hgi"), bool)
+                and isinstance(accepted.get("controller"), bool),
+                f"accepted={accepted}",
+            )
 
         # --- 5. zones/order → layout store + tree order ----------------------
         original_order = indexes  # zones are index-sorted by default
@@ -532,6 +636,84 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             trv_node.get("manual") is True,
             f"node={trv_node}",
         )
+        # …and the change list records what the hand move changed: the
+        # zone, from its origin to where it is now (402).
+        zone_change = next(
+            (
+                c
+                for c in (trv_node.get("changes") or [])
+                if isinstance(c, dict) and c.get("field") == "zone"
+            ),
+            {},
+        )
+        ctx.check(
+            "manual change list records the zone move",
+            str(zone_change.get("from") or "").endswith("_03")
+            and str(zone_change.get("to") or "").endswith("_04"),
+            f"changes={trv_node.get('changes')}",
+        )
+
+        # While zone 04 holds two actuators, exercise the device display
+        # order: reversed must be reflected in the tree.  sort_devices
+        # only orders schema actuators (sensor first, learned last), so
+        # this two-actuator window is the only observable moment — and
+        # layout writes never touch the schema, so no reloads here.
+        original_dev_order = [
+            d.get("id")
+            for d in zone04_devs
+            if d.get("role") == "actuator" and not d.get("learned")
+        ]
+        reversed_dev_order = list(reversed(original_dev_order))
+        if len(reversed_dev_order) >= 2:
+            try:
+                result = await self._ws(
+                    ctx,
+                    {
+                        "type": _WS_DEV_ORDER,
+                        "zone_id": f"{CTL}_04",
+                        "order": reversed_dev_order,
+                    },
+                )
+                ctx.check(
+                    "zones/device_order accepted",
+                    result.get("order") == reversed_dev_order,
+                    f"result={result}",
+                )
+            except RuntimeError as e:
+                ctx.check("zones/device_order accepted", False, str(e)[:120])
+                reversed_dev_order = []
+        else:
+            ctx.check(
+                "zones/device_order accepted",
+                False,
+                f"zone 04 actuators: {original_dev_order}",
+            )
+            reversed_dev_order = []
+        if reversed_dev_order:
+            tree = await self._tree(ctx)
+            now = [
+                d.get("id")
+                for d in _zone(tree, CTL, "04").get("devices", [])
+                if d.get("role") == "actuator" and not d.get("learned")
+            ]
+            ctx.check(
+                "systems/tree reflects saved device order",
+                now == reversed_dev_order,
+                f"devices={now}",
+            )
+            # Restore the schema order; layout storage survives profile
+            # reloads, so residue here would leak into other recipes.
+            try:
+                await self._ws(
+                    ctx,
+                    {
+                        "type": _WS_DEV_ORDER,
+                        "zone_id": f"{CTL}_04",
+                        "order": original_dev_order,
+                    },
+                )
+            except RuntimeError:
+                pass
 
         # Move it back where it belongs.
         try:
@@ -642,6 +824,104 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             f"orphans_heat={schema.get('orphans_heat')}",
         )
 
+        # --- 7b. devices/owner round trip + systems/main ----------------------
+        ctx.log_section("Recipe 167: devices/owner + systems/main")
+        probe_owner = "rf_ui_probe"
+        # Post-378 enforcement: a device can only take the owner of a
+        # gateway (or keep its own) — an owner no gateway carries is
+        # refused.  The injected baseline makes FOREIGN_OWNER valid:
+        # FAR_GW carries it, so owner_choices offers it.
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_OWNER, "device_id": TRV, "owner": probe_owner},
+        )
+        ctx.check(
+            "devices/owner refuses an owner no gateway carries",
+            "owner_not_allowed" in err,
+            err[:150],
+        )
+        # A gateway may take any owner (multi-dwelling tagging)…
+        try:
+            result = await self._ws(
+                ctx,
+                {"type": _WS_OWNER, "device_id": FAR_GW, "owner": probe_owner},
+            )
+            ctx.check(
+                "devices/owner tags a foreign gateway with any owner",
+                result.get("schema", {}).get(FAR_GW, {}).get("_owner") == probe_owner,
+                f"entry={result.get('schema', {}).get(FAR_GW)}",
+            )
+        except RuntimeError as e:
+            ctx.check(
+                "devices/owner tags a foreign gateway with any owner",
+                False,
+                str(e)[:120],
+            )
+        # …which makes that name a valid owner choice for devices — the
+        # real multi-dwelling flow.  Round-trip it onto the TRV.
+        try:
+            result = await self._ws(
+                ctx,
+                {"type": _WS_OWNER, "device_id": TRV, "owner": probe_owner},
+            )
+            ctx.check(
+                "devices/owner sets the gateway-proven owner on a device",
+                result.get("schema", {}).get(TRV, {}).get("_owner") == probe_owner,
+                f"entry={result.get('schema', {}).get(TRV)}",
+            )
+        except RuntimeError as e:
+            ctx.check(
+                "devices/owner sets the gateway-proven owner on a device",
+                False,
+                str(e)[:120],
+            )
+        ctx.wait_for_ramses_cc_reload(timeout=30)
+        ctx.refresh_token()
+        ctx.check(
+            "owner write reaches the stored schema",
+            wait_for(
+                lambda: get_schema().get(TRV, {}).get("_owner") == probe_owner,
+                timeout=30,
+                msg="for the owner write to reach .storage",
+            ),
+            f"stored={get_schema().get(TRV)}",
+        )
+        # Restore both: the TRV to the schema's own owner, the gateway to
+        # its injected-baseline owner — the schema returns to what the
+        # baseline verify expects, so re-runs can take the fast path.
+        for dev, own in ((TRV, "me"), (FAR_GW, FOREIGN_OWNER)):
+            try:
+                await self._ws(
+                    ctx,
+                    {"type": _WS_OWNER, "device_id": dev, "owner": own},
+                )
+            except RuntimeError:
+                pass
+            ctx.wait_for_ramses_cc_reload(timeout=30)
+
+        # systems/main on the only controller: the canonical full-profile
+        # schema carries no main_tcs, so this adds the key — functionally
+        # identical for a single-controller system, and the config switch
+        # reseeds the canonical schema on the next run anyway.
+        try:
+            result = await self._ws(
+                ctx,
+                {"type": _WS_MAIN_TCS, "controller_id": CTL},
+            )
+            ctx.check(
+                "systems/main makes the sim controller the main one",
+                result.get("schema", {}).get("main_tcs") == CTL,
+                f"main_tcs={result.get('schema', {}).get('main_tcs')}",
+            )
+        except RuntimeError as e:
+            ctx.check(
+                "systems/main makes the sim controller the main one",
+                False,
+                str(e)[:120],
+            )
+        ctx.wait_for_ramses_cc_reload(timeout=30)
+        ctx.refresh_token()
+
         # --- 8. Negative checks ----------------------------------------------
         ctx.log_section("Recipe 167: invalid requests refused")
         err = await self._ws_error(
@@ -682,6 +962,36 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         )
         ctx.check(
             "weak_signal on an unknown device refused",
+            "not_found" in err,
+            err[:150],
+        )
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_OWNER, "device_id": "04:999999", "owner": "me"},
+        )
+        ctx.check(
+            "devices/owner on an unknown device refused",
+            "not_found" in err,
+            err[:150],
+        )
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_MAIN_TCS, "controller_id": "01:999999"},
+        )
+        ctx.check(
+            "systems/main on an unknown controller refused",
+            "not_found" in err,
+            err[:150],
+        )
+        # The sim zones have no name mismatch, so use_name must refuse:
+        # it only fires on a mismatch ramses_cc noted (the positive path
+        # needs an engineered mismatch — covered by the playback recipe).
+        err = await self._ws_error(
+            ctx,
+            {"type": _WS_USE_NAME, "controller_id": CTL, "zone_idx": "03"},
+        )
+        ctx.check(
+            "zones/use_name refused without a name mismatch",
             "not_found" in err,
             err[:150],
         )

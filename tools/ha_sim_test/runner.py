@@ -442,7 +442,9 @@ async def run(
                 continue
             recipes.append(r)
     else:
-        recipes = REGISTRY.sorted()
+        # Recipes tagged "slow" (e.g. playback-driven runs of 10+ minutes)
+        # only run when explicitly requested by id.
+        recipes = [r for r in REGISTRY.sorted() if "slow" not in r.tags]
 
     # Authenticate
     print(f"Authenticating to {inst.name} ({inst.ha_url})...")

@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+import time
 import zlib
 
 import paho.mqtt.client as paho_mqtt
@@ -73,6 +74,22 @@ def _entity_has_switchpoints(token: str, entity_id: str) -> bool:
             bool(day.get("switchpoints")) for day in schedule if isinstance(day, dict)
         )
     return False
+
+
+def _poll_wire_frames(ts: str, pattern: re.Pattern, timeout: float = 15.0) -> list:
+    """Poll the packet log for frames matching pattern, returning matches.
+
+    Fixed short waits are tight under parallel-run load: the MQTT hop,
+    simulator processing and packet-log write all queue behind other
+    containers.  Poll instead, returning as soon as a frame matches.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        lines = log_lines_since("packet_log.log*", ts)
+        matches = [m.group(1) for line in lines if (m := pattern.search(line))]
+        if matches or time.monotonic() >= deadline:
+            return matches
+        time.sleep(1.0)
 
 
 def _record(flag: int, zi: int, dow: int, mins: int, val: int) -> bytes:
@@ -176,9 +193,7 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
             "set_dhw_schedule raised — write not accepted",
         )
 
-        ctx.wait(2.0, "for wire frames", floor=1.0)
-        lines = log_lines_since("packet_log.log*", ts_write)
-        verdicts = [m.group(1) for line in lines if (m := _RE_VERDICT.search(line))]
+        verdicts = _poll_wire_frames(ts_write, _RE_VERDICT)
         accept = [v for v in verdicts if v[12:14] == "00"]
         ctx.check(
             "accept verdict (byte6=00) on the wire",
@@ -214,9 +229,7 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
             f"entity {wh} has no schedule switchpoints",
         )
 
-        ctx.wait(2.0, "for read wire frames", floor=1.0)
-        lines = log_lines_since("packet_log.log*", ts_read)
-        rp_frags = [m.group(1) for line in lines if (m := _RE_RP_FRAG.search(line))]
+        rp_frags = _poll_wire_frames(ts_read, _RE_RP_FRAG)
         ctx.check(
             "RP fragments served on the wire for the read",
             bool(rp_frags),
@@ -228,9 +241,7 @@ class R170DhwScheduleWriteEmulationIssue1427(Recipe):
         ts_bad = container_log_timestamp()
         bad_frame = _bad_dhw_write_frame()
         _publish_tx_frame(bad_frame)
-        ctx.wait(2.0, "for rejection verdict", floor=1.0)
-        lines = log_lines_since("packet_log.log*", ts_bad)
-        verdicts = [m.group(1) for line in lines if (m := _RE_VERDICT.search(line))]
+        verdicts = _poll_wire_frames(ts_bad, _RE_VERDICT)
         rejected = [v for v in verdicts if v[12:14] == "FF"]
         ctx.check(
             "pre-fix write rejected with verdict FF (real controller behaviour)",
