@@ -391,11 +391,9 @@ is a small **⇅** on the line between two of them. Click it to swap the two:
 - The zone's **sensor always comes first**, so it has no arrows.
 - There are arrows only between two devices of the **same type** that are next to
   each other, not between a valve and a relay.
-- The new order shows at once, and is saved in the system schema (the zone's
-  `actuators`) a moment after the last click. `ramses_cc` then reloads once.
-- The dashboard card shows the same order. The devices get no M mark.
-- When `ramses_cc` adds a device to the zone by itself, it sorts the list by id
-  again.
+- Only the display order changes, for every browser and the dashboard card. As
+  with the zone order, the schema stays as it is, so `ramses_cc` does not reload.
+- A device that is new in the zone comes last.
 
 To move a device to **another zone**, drag it there as before.
 
@@ -698,7 +696,8 @@ demand and modes update live.
 The card has none of the editing tools: no Edit device, Add zone, Rename,
 Delete, Arrange zones, ⇅, Show learned, drag and drop, Device management, Health
 or Settings. Those change the system schema, and stay in the panel. The zone
-order you set with **Arrange zones** in the panel is used by the card too.
+order you set with **Arrange zones**, and the device order you set with **⇅** in
+the panel, are used by the card too.
 
 ### Who can do what on the card
 
