@@ -105,4 +105,4 @@ async def test_copy_all_card_files(mock_hass):
 
             assert any("hello_world" in path for path in dest_paths)
             assert any("hvac_fan_card" in path for path in dest_paths)
-            assert all("/features/" in path for path in dest_paths)
+            assert all("features" in Path(path).parts for path in dest_paths)

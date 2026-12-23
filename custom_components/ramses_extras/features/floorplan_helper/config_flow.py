@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
@@ -79,9 +79,9 @@ async def async_step_floorplan_helper_config(
         "https://github.com/wimpie70/ramses_extras/wiki"
     )
 
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
-            vol.Required(OPTION_EDITOR, default=current): SelectSelector(
+            probatio.Required(OPTION_EDITOR, default=current): SelectSelector(
                 SelectSelectorConfig(
                     options=[
                         {

@@ -2,8 +2,8 @@
 
 from unittest.mock import MagicMock
 
+import probatio
 import pytest
-import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -49,7 +49,7 @@ def test_validate_config_invalid(hass, config_entry):
     """Test validate_config with invalid configuration."""
     config = HelloWorldConfig(hass, config_entry)
     config._config = {"enabled": "not_a_boolean"}
-    # voluptuous will fail to validate "not_a_boolean" as boolean
+    # probatio will fail to validate "not_a_boolean" as boolean
     assert config.validate_config() is False
 
 

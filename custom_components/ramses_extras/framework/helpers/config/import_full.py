@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 import yaml
 
 from .import_validation import validate_import_config
@@ -33,28 +33,30 @@ if TYPE_CHECKING:
 # Features call register_config_schema(feature_id, schema) to register
 
 # Full config schema - uses dynamically registered feature schemas
-RAMSES_EXTRAS_CONFIG_SCHEMA = vol.Schema(
+RAMSES_EXTRAS_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONFIG_ROOT_KEY): {
-            vol.Optional(CONFIG_SCHEMA_VERSION_KEY, default=1): vol.All(
-                int, vol.Range(min=1, max=1)
+        probatio.Required(CONFIG_ROOT_KEY): {
+            probatio.Optional(CONFIG_SCHEMA_VERSION_KEY, default=1): probatio.All(
+                int, probatio.Range(min=1, max=1)
             ),
-            vol.Optional(CONFIG_FEATURES_KEY): vol.Schema({}, extra=vol.ALLOW_EXTRA),
+            probatio.Optional(CONFIG_FEATURES_KEY): probatio.Schema(
+                {}, extra=probatio.ALLOW_EXTRA
+            ),
         }
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
-def _build_features_schema() -> vol.Schema:
+def _build_features_schema() -> probatio.Schema:
     """Build features schema dynamically from registered schemas."""
     from .import_validation import get_registered_schemas
 
     feature_schemas: dict[Any, Any] = {}
     for feature_id, schema in get_registered_schemas().items():
-        feature_schemas[vol.Optional(feature_id)] = schema
+        feature_schemas[probatio.Optional(feature_id)] = schema
 
-    return vol.Schema(feature_schemas, extra=vol.ALLOW_EXTRA)
+    return probatio.Schema(feature_schemas, extra=probatio.ALLOW_EXTRA)
 
 
 # Feature validators are registered dynamically by features
@@ -78,25 +80,25 @@ def parse_full_config_yaml(yaml_content: str) -> dict[str, Any]:
 
     # Build dynamic schema with registered feature schemas
     features_schema = _build_features_schema()
-    full_schema = vol.Schema(
+    full_schema = probatio.Schema(
         {
-            vol.Required(CONFIG_ROOT_KEY): {
-                vol.Optional(CONFIG_SCHEMA_VERSION_KEY, default=1): vol.All(
-                    int, vol.Range(min=1, max=1)
+            probatio.Required(CONFIG_ROOT_KEY): {
+                probatio.Optional(CONFIG_SCHEMA_VERSION_KEY, default=1): probatio.All(
+                    int, probatio.Range(min=1, max=1)
                 ),
-                vol.Optional(CONFIG_ENABLED_FEATURES_KEY): dict,
-                vol.Optional(CONFIG_DEVICE_FEATURE_MATRIX_KEY): dict,
-                vol.Optional(CONFIG_FRAMEWORK_KEY): dict,
-                vol.Optional(CONFIG_FEATURES_KEY): features_schema,
+                probatio.Optional(CONFIG_ENABLED_FEATURES_KEY): dict,
+                probatio.Optional(CONFIG_DEVICE_FEATURE_MATRIX_KEY): dict,
+                probatio.Optional(CONFIG_FRAMEWORK_KEY): dict,
+                probatio.Optional(CONFIG_FEATURES_KEY): features_schema,
             }
         },
-        extra=vol.ALLOW_EXTRA,
+        extra=probatio.ALLOW_EXTRA,
     )
 
     # Apply schema validation
     try:
         validated: dict[str, Any] = full_schema(parsed)
-    except vol.MultipleInvalid as e:
+    except probatio.MultipleInvalid as e:
         raise ValueError(f"Schema validation failed: {e}") from e
 
     return validated

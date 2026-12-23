@@ -8,7 +8,7 @@
 # -e ~/client/ramses_rf
 
 # for using the library with HA
-# - pip list | grep -E 'pytest|voluptuous'
+# - pip list | grep -E 'pytest|probatio'
 
 # --- requirements_dev.txt (inlined) ---
 # Requirements to dev the source code (matching ramses_cc)
@@ -30,11 +30,11 @@
     mypy == 1.19.0                               # pinned to match CI
     types-PyYAML >= 6.0.12                       # latest: 6.0.12 (for yaml type stubs)
     types-requests >= 2.31.0                     # latest: 2.32.0 (for requests type stubs)
-    voluptuous >= 0.15.2                         # latest: 0.15.2 =HA
+    probatio >= 0.13.0                           # latest: 0.13.0 =HA
 
 # --- end requirements_dev.txt ---
 
-# used for testing (incl. HA, pytest*, syrupy, voluptuous, etc.)
+# used for testing (incl. HA, pytest*, syrupy, probatio, etc.)
 # - pytest >= 9.0.3 (security fix for CVE tmpdir handling)
 
   pytest >= 9.0.3

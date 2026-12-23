@@ -3,8 +3,8 @@
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
-import voluptuous as vol
 from homeassistant.helpers import selector
 
 from custom_components.ramses_extras.features.sensor_control.device_types.fan import (
@@ -223,7 +223,7 @@ def test_build_group_schema_indoor_basic():
     schema, info = build_group_schema(
         "indoor_basic", {}, {}, [], [], selector.EntitySelector({})
     )
-    assert isinstance(schema, vol.Schema)
+    assert isinstance(schema, probatio.Schema)
     assert "indoor_temperature_kind" in schema.schema
     assert "indoor_humidity_kind" in schema.schema
 
@@ -233,7 +233,7 @@ def test_build_group_schema_outdoor_basic():
     schema, info = build_group_schema(
         "outdoor_basic", {}, {}, [], [], selector.EntitySelector({})
     )
-    assert isinstance(schema, vol.Schema)
+    assert isinstance(schema, probatio.Schema)
     assert "outdoor_temperature_kind" in schema.schema
     assert "outdoor_humidity_kind" in schema.schema
 
@@ -243,7 +243,7 @@ def test_build_group_schema_co2():
     schema, info = build_group_schema(
         "co2", {}, {}, [], [], selector.EntitySelector({})
     )
-    assert isinstance(schema, vol.Schema)
+    assert isinstance(schema, probatio.Schema)
     assert "co2_kind" in schema.schema
 
 
@@ -252,7 +252,7 @@ def test_build_group_schema_indoor_abs():
     schema, info = build_group_schema(
         "indoor_abs", {}, {}, [], [], selector.EntitySelector({})
     )
-    assert isinstance(schema, vol.Schema)
+    assert isinstance(schema, probatio.Schema)
     assert "indoor_abs_humidity_temperature_kind" in schema.schema
     assert "indoor_abs_humidity_humidity_kind" in schema.schema
 
@@ -262,12 +262,12 @@ def test_build_group_schema_outdoor_abs():
     schema, info = build_group_schema(
         "outdoor_abs", {}, {}, [], [], selector.EntitySelector({})
     )
-    assert isinstance(schema, vol.Schema)
+    assert isinstance(schema, probatio.Schema)
     assert "outdoor_abs_humidity_temperature_kind" in schema.schema
     assert "outdoor_abs_humidity_humidity_kind" in schema.schema
 
 
-def _select_option_values(schema: vol.Schema, field_name: str) -> list[str]:
+def _select_option_values(schema: probatio.Schema, field_name: str) -> list[str]:
     """Return the option values of a SelectSelector field in the schema."""
     marker = next(
         key for key in schema.schema if getattr(key, "schema", None) == field_name

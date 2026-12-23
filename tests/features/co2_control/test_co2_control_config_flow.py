@@ -2,8 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.features.co2_control.config_flow import (
     _get_device_settings_defaults,
@@ -54,18 +54,18 @@ def test_get_co2_control_schema_validation(hass):
     schema = get_co2_control_schema(hass, "test_device")
 
     # Test threshold validation
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         schema({"default_threshold": 300})  # Below min
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         schema({"default_threshold": 2500})  # Above max
 
     # Test activation hysteresis validation
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         schema({"activation_hysteresis": -10})  # Negative not allowed
 
     # Test deactivation hysteresis validation
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         schema({"deactivation_hysteresis": 10})  # Positive not allowed
 
 

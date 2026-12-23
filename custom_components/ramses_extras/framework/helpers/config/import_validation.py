@@ -19,7 +19,7 @@ _feature_validators: dict[
     Callable[[dict[str, Any], HomeAssistant | None], list[str]],
 ] = {}
 
-# Registry of feature schemas: feature_id -> voluptuous schema
+# Registry of feature schemas: feature_id -> probatio schema
 _feature_schemas: dict[str, Any] = {}
 
 
@@ -46,17 +46,17 @@ def register_config_validator(
 
 
 def register_config_schema(feature_id: str, schema: Any) -> None:
-    """Register a voluptuous schema for a feature's config section.
+    """Register a probatio schema for a feature's config section.
 
     :param feature_id: Feature identifier (e.g., 'zones', 'sensor_control')
-    :param schema: Voluptuous schema for validating the feature's config
+    :param schema: Probatio schema for validating the feature's config
 
     Example:
-        import voluptuous as vol
+        import probatio
 
-        ZONES_SCHEMA = vol.Schema({
-            vol.Optional("FANs"): {str: [dict]},
-        }, extra=vol.ALLOW_EXTRA)
+        ZONES_SCHEMA = probatio.Schema({
+            probatio.Optional("FANs"): {str: [dict]},
+        }, extra=probatio.ALLOW_EXTRA)
 
         register_config_schema("zones", ZONES_SCHEMA)
     """

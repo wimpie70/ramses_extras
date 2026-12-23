@@ -18,7 +18,7 @@ import logging
 from copy import deepcopy
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import selector
 
@@ -214,9 +214,9 @@ async def async_step_humidity_control_config(
         fan_options.append(
             selector.SelectOptionDict(value="done", label="✔ Done — finish")
         )
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("fan", default="done"): selector.SelectSelector(
+                probatio.Required("fan", default="done"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=fan_options,
                         mode=selector.SelectSelectorMode.LIST,
@@ -283,10 +283,10 @@ async def async_step_humidity_control_config(
 
     defaults = _get_device_settings_defaults(flow, device_id)
     is_enabled = device_id in _enabled_fans()
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
-            vol.Required("enabled", default=is_enabled): bool,
-            vol.Required(
+            probatio.Required("enabled", default=is_enabled): bool,
+            probatio.Required(
                 "overrun_minutes", default=defaults["overrun_minutes"]
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
@@ -297,7 +297,7 @@ async def async_step_humidity_control_config(
                     unit_of_measurement="min",
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 "overrun_speed", default=defaults["overrun_speed"]
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
@@ -308,8 +308,8 @@ async def async_step_humidity_control_config(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Required("spike_enabled", default=defaults["spike_enabled"]): bool,
-            vol.Required(
+            probatio.Required("spike_enabled", default=defaults["spike_enabled"]): bool,
+            probatio.Required(
                 "spike_rise_percent", default=defaults["spike_rise_percent"]
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
@@ -320,7 +320,7 @@ async def async_step_humidity_control_config(
                     unit_of_measurement="%",
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 "spike_window_minutes", default=defaults["spike_window_minutes"]
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
@@ -331,7 +331,7 @@ async def async_step_humidity_control_config(
                     unit_of_measurement="min",
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 "spike_ignore_outdoor", default=defaults["spike_ignore_outdoor"]
             ): bool,
         }

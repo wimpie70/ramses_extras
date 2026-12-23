@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
 
@@ -915,12 +915,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SEND_FAN_COMMAND,
             _async_send_fan_command,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Required("command"): cv.string,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Required("command"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -929,14 +929,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_FAN_PARAMETER,
             _async_set_fan_parameter,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Required("param_id"): cv.string,
-                    vol.Required("value"): cv.string,
-                    vol.Optional("from_id"): cv.string,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Required("param_id"): cv.string,
+                    probatio.Required("value"): cv.string,
+                    probatio.Optional("from_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -945,12 +945,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_UPDATE_FAN_PARAMS,
             _async_update_fan_params,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Optional("from_id"): cv.string,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Optional("from_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -959,7 +959,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_GET_QUEUE_STATISTICS,
             _async_get_queue_statistics,
-            schema=vol.Schema({}, extra=vol.PREVENT_EXTRA),
+            schema=probatio.Schema({}, extra=probatio.PREVENT_EXTRA),
         )
 
     # Zone testing services (Phase 5 hardware testing)
@@ -986,13 +986,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_ZONE_DEMAND,
             _async_set_zone_demand,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Required("zone_id"): cv.string,
-                    vol.Optional("has_demand", default=True): cv.boolean,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Required("zone_id"): cv.string,
+                    probatio.Optional("has_demand", default=True): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -1017,12 +1017,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_CLEAR_ZONE_DEMAND,
             _async_clear_zone_demand,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Optional("zone_id"): cv.string,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Optional("zone_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -1047,13 +1047,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_SET_ZONE_VETO,
             _async_set_zone_veto,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Required("zone_id"): cv.string,
-                    vol.Optional("vetoed", default=True): cv.boolean,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Required("zone_id"): cv.string,
+                    probatio.Optional("vetoed", default=True): cv.boolean,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -1078,12 +1078,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_CLEAR_ZONE_VETO,
             _async_clear_zone_veto,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Optional("zone_id"): cv.string,
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Optional("zone_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -1108,11 +1108,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_RUN_ZONE_ACTUATION,
             _async_run_zone_actuation,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
+                    probatio.Required("device_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -1450,11 +1450,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_CALIBRATE_ALL_VALVES,
             _async_calibrate_all_valves,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
+                    probatio.Required("device_id"): cv.string,
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )
 
@@ -1560,12 +1560,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SVC_FORCE_ZONE_VENTILATION,
             _async_force_zone_ventilation,
-            schema=vol.Schema(
+            schema=probatio.Schema(
                 {
-                    vol.Required("device_id"): cv.string,
-                    vol.Required("zone_id"): cv.string,
-                    vol.Required("state"): cv.string,  # "on", "off", "open", "closed"
+                    probatio.Required("device_id"): cv.string,
+                    probatio.Required("zone_id"): cv.string,
+                    probatio.Required(
+                        "state"
+                    ): cv.string,  # "on", "off", "open", "closed"
                 },
-                extra=vol.PREVENT_EXTRA,
+                extra=probatio.PREVENT_EXTRA,
             ),
         )

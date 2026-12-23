@@ -16,7 +16,7 @@
 # - latest: 0.52.1 (pre-release, as of 2025-10-27) - installed via HACS or manual installation
 
 # libraries required for development (lint/type/test)...
-# - pip list | grep -E 'pre-commit|ruff|mypy|types-|voluptuous'
+# - pip list | grep -E 'pre-commit|ruff|mypy|types-|probatio'
 
 # used for development (linting)
     prek == 0.3.4
@@ -26,7 +26,7 @@
     mypy == 1.19.0                               # pinned to match CI
     types-PyYAML >= 6.0.12                       # latest: 6.0.12 (for yaml type stubs)
     types-requests >= 2.31.0                     # latest: 2.32.0 (for requests type stubs)
-    voluptuous >= 0.15.2                         # latest: 0.15.2 =HA
+    probatio >= 0.13.0                           # latest: 0.13.0 =HA
 
 # Python 3.14 compatibility constraints
 # Note: aiodns is pinned by HA (4.0.4 for HA 2026.8.1)
