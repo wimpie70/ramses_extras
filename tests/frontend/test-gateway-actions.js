@@ -37,11 +37,11 @@ const panelWith = (callService) => {
 };
 
 describe('Gateways card connection', () => {
-  const row = (editable) => {
+  const row = (editable, pool = {}) => {
     const gwy = {
       ...gateway('18:000001'),
       transport: 'mqtt',
-      pool: { port_name: 'mqtt://***@broker:1883', connected: true, pkts_received: 7 },
+      pool: { port_name: 'mqtt://***@broker:1883', connected: true, pkts_received: 7, ...pool },
     };
     const box = document.createElement('div');
     const hass = { states: {}, devices: {}, entities: {} };
@@ -52,6 +52,16 @@ describe('Gateways card connection', () => {
   test.each([true, false])('is a badge (editable: %s)', (editable) => {
     expect(row(editable).querySelector('[title="Connected through"]').textContent).toBe('MQTT');
     expect(row(editable).textContent).toContain('7 packets');
+  });
+
+  test.each([
+    [true, 'connected', 'good'],
+    [false, 'not connected', 'bad'],
+  ])('is green when connected and red when not (%s)', (connected, text, color) => {
+    const chip = row(false, { connected }).querySelector('.chip.good, .chip.warn, .chip.bad');
+
+    expect(chip.textContent).toBe(text);
+    expect(chip.classList.contains(color)).toBe(true);
   });
 
   test.each([

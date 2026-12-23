@@ -211,8 +211,9 @@ Every gateway (HGI) with:
 - a badge with how it is connected: **USB**, **MQTT**, **ZIGBEE** or
   **NETWORK** (a serial port over the network);
 - **active**: the gateway `ramses_cc` sends through;
-- **connected** or **not connected**, packets received and the time of the last
-  one;
+- its link: **connected** (green), **connecting** (orange, while `ramses_cc`
+  reloads) or **not connected** (red);
+- packets received and the time of the last one;
 - in the panel only, its port or MQTT address (a user name and password in it
   show as `***`). The card and the dashboard show just the badge, and Home
   Assistant users who are not administrators do not get the address at all;

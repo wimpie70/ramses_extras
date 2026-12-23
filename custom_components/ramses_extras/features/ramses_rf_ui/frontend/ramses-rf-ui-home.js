@@ -934,11 +934,22 @@ const lastPacket = (value) => {
   return Number.isNaN(t.getTime()) ? null : t.toLocaleTimeString();
 };
 
+/** The link of a gateway: green, red, or orange while ramses_cc reloads. */
+const linkChip = (pool, reloading) => {
+  const [color, text] =
+    reloading
+      ? ["warn", "connecting"]
+      : pool.connected
+        ? ["good", "connected"]
+        : ["bad", "not connected"];
+  return `<span class="chip ${color}">${text}</span>`;
+};
+
 /**
  * A gateway (HGI): how it is connected and its status, as ramses_cc
  * reports it. Its port or address only shows where it can be edited.
  */
-const gatewayRow = (hass, gw, edit = false) => {
+const gatewayRow = (hass, gw, edit = false, reloading = false) => {
   const states = statesOf(hass, gw.entities);
   // The "Gateway status" sensor is a problem sensor: on means a problem.
   const status = states.find((s) => domainOf(s) === "binary_sensor");
@@ -966,13 +977,7 @@ const gatewayRow = (hass, gw, edit = false) => {
             )}</span>`
       }
       ${gw.active ? '<span class="chip on" title="RAMSES RF sends through this gateway">active</span>' : ""}
-      ${
-        p
-          ? `<span class="chip ${p.connected ? "" : "warn"}">${
-              p.connected ? "connected" : "not connected"
-            }</span>`
-          : ""
-      }
+      ${p ? linkChip(p, reloading) : ""}
       <span class="spacer"></span>
       <span class="vals">${bits.join(" · ")}</span>
       <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status">${statusText}</span>
@@ -1398,7 +1403,8 @@ export const renameZoneDialog = (tree, a) => {
  * @param {object} [opts] {editable: let devices be put in zones,
  *   move them and order the zones; assign: the open add-to-zone
  *   dialog; addZone: the open add-zone dialog; arrange: the
- *   controller whose zones are being ordered}
+ *   controller whose zones are being ordered; reloading: ramses_cc
+ *   reloads, the tree is the one from before}
  */
 /**
  * The 1 or 2 zones per row switch. Shown only on a phone-width view
@@ -1463,7 +1469,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     parts.push(`<section class="system">
         <div class="system-head"><div class="system-name">Gateways</div></div>
         ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
-        <ul class="devs system-devs">${gateways.map((g) => gatewayRow(hass, g, Boolean(opts.editable))).join("")}</ul>
+        <ul class="devs system-devs">${gateways.map((g) => gatewayRow(hass, g, Boolean(opts.editable), opts.reloading)).join("")}</ul>
       </section>`);
   }
   // Outside .home: its container query would hold a fixed overlay.
@@ -1726,7 +1732,8 @@ export const HOME_STYLE = `
   .no-zones { margin: 12px 0 0; }
   .hint { margin: 8px 0 0; }
   .chip.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-  .badge.bad { background: var(--error-color, #db4437); color: #fff; }
+  .badge.bad, .chip.bad { background: var(--error-color, #db4437); color: #fff; }
+  .chip.good { background: var(--success-color, #43a047); color: #fff; }
   .devs li .chip { flex: none; }
   [draggable="true"] { cursor: grab; }
   /* What is being dragged stays in its place, faded, until it is dropped. */

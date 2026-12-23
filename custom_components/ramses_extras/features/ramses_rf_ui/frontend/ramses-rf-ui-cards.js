@@ -159,7 +159,10 @@ class RamsesRfUiHomeCard extends HTMLElement {
           this._visibleTree(),
           this._error,
           this._selected,
-          { phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2 },
+          {
+            phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2,
+            reloading: this._wait.waiting,
+          },
         )
       : "";
     const note = this._wait.waiting ? RELOAD_NOTE : "";

@@ -2069,6 +2069,7 @@ class RamsesRfUiPanel extends HTMLElement {
                     addZone: this._addZone,
                     renameZone: this._renameZone,
                     arrange: this._arrange,
+                    reloading: this._wait.waiting,
                     learned: this._learned,
                     phoneColumns: this._phoneColumns,
                     phoneColumnsToggle: true,

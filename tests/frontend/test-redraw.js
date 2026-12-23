@@ -288,6 +288,7 @@ describe.each([
       'systems/tree': () => {
         if (state === 'reloading') throw NOT_LOADED;
         const tree = makeTree();
+        tree.gateways = [{ id: '18:000001', entities: [], pool: { connected: true } }];
         if (state === 'done') tree.systems[0].zones[1].name = 'Loft';
         return tree;
       },
@@ -297,17 +298,21 @@ describe.each([
       },
     };
     const { root } = await start(makeHass(reply));
+    expect(root.querySelector('.chip.good').textContent).toBe('connected');
 
     state = 'reloading';
     await jest.advanceTimersByTimeAsync(61000);
     expect(root.querySelectorAll('.zone')).toHaveLength(3);
     expect(root.querySelector('.reload-note')).not.toBeNull();
+    expect(root.querySelector('.chip.good')).toBeNull();
+    expect(root.querySelector('.chip.warn').textContent).toBe('connecting');
     expect(errors(root)).toEqual([]);
 
     // Seen soon after it is back, not at the next refresh.
     state = 'done';
     await jest.advanceTimersByTimeAsync(3500);
     expect(root.textContent).toContain('Loft');
+    expect(root.querySelector('.chip.good').textContent).toBe('connected');
     expect(root.querySelector('.reload-note')).toBeNull();
   });
 
