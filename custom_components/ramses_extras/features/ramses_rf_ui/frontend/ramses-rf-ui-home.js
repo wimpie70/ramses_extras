@@ -97,6 +97,10 @@ export class PacketLights {
   constructor(root) {
     this._root = root;
     this._sub = null;
+    this._connection = null;
+    // Not before this time: the last ask failed.
+    this._askAt = 0;
+    this._lost = () => this.stop();
     // The beats going on, by gateway: since when, and on which badge.
     this._beats = new Map();
   }
@@ -105,19 +109,38 @@ export class PacketLights {
   update(hass) {
     if (!this._root.isConnected || !this._root.querySelector("[data-packets]")) {
       this.stop();
-    } else if (!this._sub && hass?.connection) {
-      this._sub = hass.connection
-        .subscribeMessage(({ gateways }) => this._beat(gateways), {
-          type: "ramses_extras/ramses_rf_ui/gateways/packets",
-        })
-        // Not available: no lights. The rest works without.
-        .catch(() => null);
+    } else if (!this._sub && hass?.connection && Date.now() >= this._askAt) {
+      this._ask(hass.connection);
     }
     this._show();
   }
 
+  /**
+   * Without `resubscribe`: after a restart of Home Assistant that would
+   * come too early, and fail unseen. The next draw asks again instead.
+   */
+  _ask(connection) {
+    const sub = connection
+      .subscribeMessage(
+        ({ gateways }) => this._beat(gateways),
+        { type: "ramses_extras/ramses_rf_ui/gateways/packets" },
+        { resubscribe: false },
+      )
+      // Not available (yet): no lights, the rest works without.
+      .catch(() => {
+        if (this._sub !== sub) return;
+        this.stop();
+        this._askAt = Date.now() + ASK_AGAIN_MS;
+      });
+    this._sub = sub;
+    this._connection = connection;
+    connection.addEventListener?.("disconnected", this._lost);
+  }
+
   stop() {
-    this._sub?.then((unsubscribe) => unsubscribe?.());
+    this._connection?.removeEventListener?.("disconnected", this._lost);
+    this._connection = null;
+    this._sub?.then((unsubscribe) => unsubscribe?.()).catch(() => {});
     this._sub = null;
   }
 
@@ -141,6 +164,8 @@ export class PacketLights {
   }
 }
 
+// How soon to ask for the packets again when that failed.
+const ASK_AGAIN_MS = 30000;
 // Shorter than the time between two checks, so each packet beats in full.
 const BEAT_MS = 900;
 const beat = (scale, glow, offset) => ({

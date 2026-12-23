@@ -160,15 +160,52 @@ describe('Gateways card packet light', () => {
     expect(subscribeMessage).not.toHaveBeenCalled();
   });
 
-  test('asks once when it is not available', async () => {
-    const { lights } = setup();
-    const subscribeMessage = jest.fn(() => Promise.reject(new Error('unknown command')));
-    lights.update({ connection: { subscribeMessage } });
+  test('asks again when it was not available, but not at each draw', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const { lights, subscribeMessage } = setup();
+    subscribeMessage.mockRejectedValueOnce(new Error('unknown command'));
+    const hass = { connection: { subscribeMessage } };
+    lights.update(hass);
     await new Promise((resolve) => setTimeout(resolve));
+    lights.update(hass);
+    expect(subscribeMessage).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(32000);
+    lights.update(hass);
+    lights.update(hass);
+    expect(subscribeMessage).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
+  test('asks again after the connection was lost', () => {
+    const { lights, subscribeMessage } = setup();
+    const lost = new Set();
+    const hass = {
+      connection: {
+        subscribeMessage,
+        addEventListener: (_type, listener) => lost.add(listener),
+        removeEventListener: (_type, listener) => lost.delete(listener),
+      },
+    };
+    lights.update(hass);
+    expect(subscribeMessage.mock.calls[0][2]).toEqual({ resubscribe: false });
+    for (const listener of [...lost]) listener();
+    lights.update(hass);
+
+    expect(subscribeMessage).toHaveBeenCalledTimes(2);
+    expect(lost.size).toBe(1);
+    lights.stop();
+    expect(lost.size).toBe(0);
+  });
+
+  test('leaves no error behind when it cannot stop asking', async () => {
+    const { lights, unsubscribe, subscribeMessage } = setup();
+    unsubscribe.mockRejectedValue(new Error('not found'));
     lights.update({ connection: { subscribeMessage } });
     lights.stop();
+    await new Promise((resolve) => setTimeout(resolve));
 
-    expect(subscribeMessage).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
 
