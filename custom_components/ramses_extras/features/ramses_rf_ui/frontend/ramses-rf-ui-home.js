@@ -1,4 +1,4 @@
-/* global history, alert */
+/* global history, alert, CSSStyleSheet */
 /**
  * RAMSES RF UI home view: controller -> zones -> devices, with live values.
  *
@@ -31,6 +31,100 @@ export const adoptEarlyProps = (el, names) => {
     }
   }
 };
+
+// How long a press of the mouse or a finger holds back a redraw.
+const PRESS_MS = 1000;
+
+/**
+ * Draws the panel or the card in its shadow root. A draw replaces every
+ * element: the focus, an open list and a click half made are lost. So a
+ * draw for new data, not for something the user did, is left out when it
+ * would look the same, and the caller waits while `pressed`.
+ */
+export class Drawer {
+  constructor(css) {
+    this._css = css;
+    // For a browser without shared style sheets: drawn along each time.
+    this._style = null;
+    this._html = null;
+    this._pressedAt = 0;
+  }
+
+  /** Whether the user pressed something just now: the click is coming. */
+  get pressed() {
+    return Date.now() - this._pressedAt < PRESS_MS;
+  }
+
+  /** The styles once for all draws, or as text to draw along. */
+  _addStyle(root) {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(this._css);
+      root.adoptedStyleSheets = [sheet];
+      return "";
+    } catch {
+      return `<style>${this._css}</style>`;
+    }
+  }
+
+  /**
+   * @param {ShadowRoot} root Where to draw.
+   * @param {string} html What to draw.
+   * @param {boolean} [onlyIfNew] Leave it when it is drawn already.
+   * @returns {boolean} Whether it was drawn: then bind its events.
+   */
+  draw(root, html, onlyIfNew = false) {
+    if (onlyIfNew && html === this._html) return false;
+    this._style ??= this._addStyle(root);
+    root.innerHTML = this._style + html;
+    this._html = html;
+    for (const el of root.children) {
+      // What the user picked or typed is not in `html`: draw the next time.
+      for (const type of ["input", "change"])
+        el.addEventListener(type, () => (this._html = null), true);
+      el.addEventListener("pointerdown", () => (this._pressedAt = Date.now()), true);
+      el.addEventListener("click", () => (this._pressedAt = 0), true);
+    }
+    return true;
+  }
+}
+
+// How long RAMSES RF may take to load before that is shown as an error.
+const RELOAD_MS = 60000;
+// How soon to ask again meanwhile.
+export const RELOAD_RETRY_MS = 2000;
+
+/** Above what was loaded last, while RAMSES RF reloads. */
+export const RELOAD_NOTE = `<div class="reload-note" role="status">RAMSES RF is
+  starting or reloading. This updates by itself in a moment.</div>`;
+
+/**
+ * RAMSES RF answers `not_loaded` while it reloads, which it does after
+ * every edit, and while Home Assistant starts. For a while that is no
+ * error: what was loaded last stays, with RELOAD_NOTE above it.
+ */
+export class ReloadWait {
+  constructor() {
+    this._since = null;
+  }
+
+  /** Whether to wait for RAMSES RF, instead of showing an error. */
+  get waiting() {
+    return this._since !== null && Date.now() - this._since < RELOAD_MS;
+  }
+
+  /** A load that worked. */
+  loaded() {
+    this._since = null;
+  }
+
+  /** A load that failed. Returns the error to show, or null to wait. */
+  failed(err) {
+    if (err?.code === "not_loaded") this._since ??= Date.now();
+    else this._since = null;
+    return this.waiting ? null : err?.message || String(err);
+  }
+}
 
 // ---- Home: controller -> zones -> devices, with live values ---------
 
@@ -366,13 +460,6 @@ export const zoneNameNow = (hass, zone) =>
   zone.name || climateName(hass, zone);
 
 /**
- * The name of a device, controller or gateway to start an edit from:
- * the schema's `_name`, else its Home Assistant name.
- */
-export const deviceNameNow = (hass, node) =>
-  node.schema_name || haNameOf(hass, node) || climateName(hass, node);
-
-/**
  * The Home Assistant name of a zone (its climate entity), or "". Shown
  * as the greyed placeholder in the rename dialog, so an HA name is not
  * taken for an editable schema `_name`.
@@ -632,7 +719,8 @@ const heatingCount = (hass, sys) =>
     return isHeating(readings(statesOf(hass, z.entities)));
   }).length;
 
-const systemName = (hass, sys) =>
+/** A controller's name: the schema's, else HA's, else its id. */
+export const systemName = (hass, sys) =>
   sys.schema_name ||
   nameOf(
     statesOf(hass, sys.entities).find((x) => domainOf(x) === "climate"),
@@ -1046,13 +1134,11 @@ export const assignDialog = (hass, tree, a) => {
     ? zones
         .map((z) => {
           const value = `${a.controller}|${z.index}`;
-          const c = statesOf(hass, z.entities).find(
-            (x) => domainOf(x) === "climate",
-          );
+          const name = zoneNameNow(hass, z);
           const hasSensor = z.devices.some((d) => d.role === "sensor");
           return `<option value="${esc(value)}" ${
             value === a.zone ? "selected" : ""
-          }>${esc(nameOf(c, `Zone ${z.index}`))} (zone ${esc(z.index)})${
+          }>${name ? `${esc(name)} (zone ${esc(z.index)})` : `Zone ${esc(z.index)}`}${
             value === a.from
               ? " · its zone now"
               : hasSensor
@@ -1399,6 +1485,11 @@ export const HOME_STYLE = `
   }
   .name-mark svg { width: 14px; height: 14px; fill: currentColor; }
   .empty { color: var(--secondary-text-color); padding: 24px 0; }
+  .reload-note {
+    margin-bottom: 12px; padding: 8px 12px; font-size: 13px;
+    border-left: 4px solid var(--info-color, #039be5); border-radius: 4px;
+    background: var(--secondary-background-color);
+  }
   .error {
     margin-bottom: 12px; padding: 10px 12px; border-radius: 6px;
     background: var(--error-color, #db4437); color: #fff;
