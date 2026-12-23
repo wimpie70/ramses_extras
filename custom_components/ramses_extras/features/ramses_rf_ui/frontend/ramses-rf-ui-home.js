@@ -856,6 +856,55 @@ const gatewayRow = (hass, gw, edit = false) => {
     </li>`;
 };
 
+/**
+ * The ramses_cc actions Home Assistant has as buttons on every gateway.
+ * They act on the whole system, so the panel shows them once.
+ */
+export const GATEWAY_ACTIONS = [
+  {
+    service: "discover_known_devices",
+    label: "Discover known devices",
+    title:
+      "Ask the devices in the schema that have not been heard yet to answer. This sends radio messages.",
+    done: "Asked. Devices appear as they answer.",
+  },
+  {
+    service: "force_update",
+    label: "Force update",
+    title:
+      "Update the entities now with what RAMSES RF knows, instead of at the next scheduled update.",
+    done: "Updated.",
+  },
+  {
+    service: "sync_topology",
+    label: "Sync topology",
+    title:
+      "Save the zones, hot water and devices RAMSES RF has learned to the ramses_cc settings now, instead of at the next automatic sync.",
+    done: "Synced.",
+  },
+];
+
+/**
+ * The buttons of the Gateways card, and how the last one went.
+ *
+ * @param {object} a {services (the ones ramses_cc has), busy (the one
+ *   running, or null), note, error}
+ */
+const gatewayActions = (a) => {
+  const buttons = GATEWAY_ACTIONS.filter((x) => a?.services.includes(x.service))
+    .map(
+      (x) => `<button class="assign-btn" data-gateway-action="${x.service}"
+          title="${esc(x.title)}" ${a.busy ? "disabled" : ""}>${
+            a.busy === x.service ? "Working…" : x.label
+          }</button>`,
+    )
+    .join("");
+  if (!buttons) return "";
+  return `<div class="arrange-row">${buttons}</div>
+        ${a.note ? `<p class="ok-note" role="status">${esc(a.note)}</p>` : ""}
+        ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}`;
+};
+
 // The device type a device id prefix usually is, for the type picker.
 const TYPE_BY_PREFIX = {
   "00": "TR0",
@@ -898,13 +947,41 @@ export const defaultZoneType = (tree, dev) => {
   return types.includes(byPrefix) ? byPrefix : types[0];
 };
 
-/** The zone to offer first: the dropped one, else where the scan saw it. */
-export const defaultZone = (tree, dev, from = null) => {
-  if (from) return from;
+/**
+ * The controllers a device can be put under: the accepted ones, and the
+ * one it is under now (`from`: "<controller>|<index>").
+ */
+export const zoneControllers = (tree, from = null) => {
+  const own = String(from ?? "").split("|")[0];
+  return (tree?.systems ?? []).filter(
+    (s) => s.accepted !== false || s.id === own,
+  );
+};
+
+/**
+ * The controller to offer first: the one of the zone the device is in or
+ * was dropped on, else where the scan saw it, else the main one.
+ */
+export const defaultController = (tree, dev, from = null, zone = null) => {
+  const systems = zoneControllers(tree, from);
+  const has = (id) => systems.some((s) => s.id === id);
+  const picked = String(zone ?? from ?? "").split("|")[0];
+  if (has(picked)) return picked;
+  if (has(dev?.suggested_zone?.controller))
+    return dev.suggested_zone.controller;
+  return (systems.find((s) => s.main) ?? systems[0])?.id ?? "";
+};
+
+/**
+ * The zone of a controller to offer first: the one the device is in,
+ * else where the scan saw it, else the first; "" when it has none.
+ */
+export const defaultZone = (tree, controller, dev, from = null) => {
+  const zones = tree?.systems?.find((s) => s.id === controller)?.zones ?? [];
+  const keys = zones.map((z) => `${controller}|${z.index}`);
   const hint = dev?.suggested_zone;
-  if (hint) return `${hint.controller}|${hint.index}`;
-  const sys = tree?.systems?.find((s) => s.zones.length);
-  return sys ? `${sys.id}|${sys.zones[0].index}` : "";
+  const seen = hint ? `${hint.controller}|${hint.index}` : null;
+  return [from, seen].find((key) => keys.includes(key)) ?? keys[0] ?? "";
 };
 
 /**
@@ -913,17 +990,29 @@ export const defaultZone = (tree, dev, from = null) => {
  *
  * @param {object} hass The Home Assistant object.
  * @param {object} tree The systems tree.
- * @param {object} a {device, zone ("<controller>|<index>"), type, from
+ * @param {object} a {device, controller, zone ("<controller>|<index>"), type, from
  *   (its zone, or null), name, nameNow, busy, error}
  */
 export const assignDialog = (hass, tree, a) => {
   const dev = findZoneDevice(tree, a?.device)?.dev;
   if (!dev) return "";
-  const zoneOptions = tree.systems
+  const controllers = zoneControllers(tree, a.from);
+  const controllerOptions = controllers
     .map((sys) => {
-      const opts = sys.zones
+      const name = systemName(hass, sys);
+      return `<option value="${esc(sys.id)}" ${
+        sys.id === a.controller ? "selected" : ""
+      }>${name === sys.id ? "" : `${esc(name)} · `}${esc(sys.id)}${
+        sys.main ? " · main" : ""
+      }</option>`;
+    })
+    .join("");
+  // Only the zones of the controller picked.
+  const zones = controllers.find((s) => s.id === a.controller)?.zones ?? [];
+  const zoneOptions = zones.length
+    ? zones
         .map((z) => {
-          const value = `${sys.id}|${z.index}`;
+          const value = `${a.controller}|${z.index}`;
           const c = statesOf(hass, z.entities).find(
             (x) => domainOf(x) === "climate",
           );
@@ -938,12 +1027,8 @@ export const assignDialog = (hass, tree, a) => {
                 : ""
           }</option>`;
         })
-        .join("");
-      return opts
-        ? `<optgroup label="${esc(systemName(hass, sys))} · ${esc(sys.id)}">${opts}</optgroup>`
-        : "";
-    })
-    .join("");
+        .join("")
+    : `<option value="" ${a.zone ? "" : "selected"}>No zones: use Add zone on this controller first</option>`;
   const types = tree.zone_device_types ?? [];
   const group = (role, label) =>
     `<optgroup label="${label}">${types
@@ -997,6 +1082,7 @@ export const assignDialog = (hass, tree, a) => {
             <button data-assign-name ${a.busy ? "disabled" : ""}>Save name</button>
           </span>
         </label>
+        ${a.note ? `<p class="ok-note" role="status">${esc(a.note)}</p>` : ""}
         <p class="warn-note">This overwrites the Home Assistant entity name,
           through <span class="mono">_name</span> in the schema. It is better
           to rename it in Home Assistant, and regenerate the entity ids there.</p>
@@ -1005,6 +1091,9 @@ export const assignDialog = (hass, tree, a) => {
           greyed name is the Home Assistant one, used when the schema has none;
           clear the box to remove the schema name and go back to it. Saving the
           name reloads RAMSES RF.</p>
+        <label>Controller
+          <select id="assign-controller" ${a.busy ? "disabled" : ""}>${controllerOptions}</select>
+        </label>
         <label>Zone
           <select id="assign-zone" ${a.busy ? "disabled" : ""}>${zoneOptions}</select>
         </label>
@@ -1033,7 +1122,7 @@ export const assignDialog = (hass, tree, a) => {
               : ""
           }
           <button data-assign-cancel ${a.busy ? "disabled" : ""}>Cancel</button>
-          <button class="primary" data-assign-save ${a.busy ? "disabled" : ""}>${
+          <button class="primary" data-assign-save ${a.busy || !a.zone ? "disabled" : ""}>${
             a.busy ? "Saving…" : "Save"
           }</button>
         </div>
@@ -1247,6 +1336,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (gateways.length && pick === "all") {
     parts.push(`<section class="system">
         <div class="system-head"><div class="system-name">Gateways</div></div>
+        ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
         <ul class="devs system-devs">${gateways.map((g) => gatewayRow(hass, g, Boolean(opts.editable))).join("")}</ul>
       </section>`);
   }
@@ -1471,8 +1561,6 @@ export const HOME_STYLE = `
   .devs .dev-name-line {
     display: flex; align-items: center; gap: 4px; min-width: 0;
   }
-  /* A name too long keeps its end: the "…" goes in front. */
-  .devs .dev-names .dname { direction: rtl; text-align: left; }
   .battery {
     flex: none; display: inline-flex; align-items: center; gap: 1px;
     font-size: 12px;
@@ -1531,6 +1619,7 @@ export const HOME_STYLE = `
     background: var(--secondary-background-color); color: var(--primary-text-color);
   }
   .warn-note { margin: 0; font-size: 12px; color: var(--warning-color, #ffa600); }
+  .ok-note { margin: 0; font-size: 12px; color: var(--success-color, #43a047); }
   .name-row { display: flex; gap: 8px; }
   .name-row input { flex: 1; min-width: 0; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -1568,6 +1657,15 @@ export const HOME_STYLE = `
     .zone-temps { flex-wrap: wrap; gap: 2px 8px; }
     .zone-temps .big { font-size: 24px; }
     .devs li { font-size: 12px; }
+    /* A device in no zone also has the "seen in zone" chip and Add to
+       zone: these go on a second line with the reading, so the name
+       and id keep the first one. */
+    .devs li:has(.assign-btn) { flex-wrap: wrap; row-gap: 6px; }
+    .devs li:has(.assign-btn) > .dev-names { flex: 1 1 0; }
+    .devs li:has(.assign-btn) > .spacer { display: none; }
+    .devs li:has(.assign-btn) > .dev-tail {
+      flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end;
+    }
   }
   /* Edit device, Rename and Delete as icons only when the box is too
      narrow for their names (title and aria-label keep them). */
@@ -1576,8 +1674,8 @@ export const HOME_STYLE = `
     .tool-btn .tool-label { display: none; }
   }
   /* A narrow zone box (phone, either way up): the name goes above the
-     id, so both show in full width; no "sensor" label, and in the
-     narrowest boxes no type badge either. */
+     id, so both show in full width, and no "sensor" label. The type
+     badge always shows, smaller. */
   @container zone (max-width: 300px) {
     .devs li { gap: 4px; }
     .devs .dev-names { flex-direction: column; align-items: stretch; gap: 0; }
@@ -1588,7 +1686,6 @@ export const HOME_STYLE = `
     .devs .icon-btn { padding: 2px 4px; }
   }
   @container zone (max-width: 200px) {
-    .devs li:has(> .dev-tail) > .dtype:not(.weak) { display: none; }
     .devs .vals { font-size: 11px; }
   }
   /* Small tablet, or a half-width dashboard column: two zones per row. */

@@ -23,6 +23,7 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  defaultController,
   defaultZone,
   defaultZoneType,
   deviceHaName,
@@ -31,6 +32,7 @@ const {
   zoneDeviceIds,
   freeZoneIndexes,
   zoneHaName,
+  GATEWAY_ACTIONS,
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
@@ -42,6 +44,9 @@ const {
 // file's URL (default ramses_cc).
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 const REFRESH_MS = 30000;
+// How long a save waits for RAMSES RF to finish reloading.
+const WRITE_WAIT_MS = 30000;
+const WRITE_RETRY_MS = 1500;
 
 const ACCEPT_NOTE = `<div class="note"><strong>Before you accept a device:</strong>
   check that it is detected as bound to the right controller (the Bound
@@ -681,6 +686,8 @@ class RamsesRfUiPanel extends HTMLElement {
     // The controller whose zones are being ordered, and a note to show.
     this._arrange = null;
     this._treeNote = null;
+    // The buttons of the Gateways card: the one running, and its result.
+    this._gatewayAction = { busy: null, note: null, error: null };
     this._timer = null;
     this._loading = false;
     this._settings = new SettingsView();
@@ -713,7 +720,8 @@ class RamsesRfUiPanel extends HTMLElement {
   set hass(hass) {
     // HA can set an empty hass before the real one: keep the last one.
     if (!hass) return;
-    const first = !this._hass;
+    const before = this._hass;
+    const first = !before;
     this._hass = hass;
     this._settings.hass = hass;
     if (first) {
@@ -724,8 +732,7 @@ class RamsesRfUiPanel extends HTMLElement {
     // A device renamed in HA: show the new name.
     else if (
       (this._tab === "devices" || this._tab === "health") &&
-      this._namesFrom !== undefined &&
-      hass.devices !== this._namesFrom
+      hass.devices !== before?.devices
     )
       this._render();
   }
@@ -800,9 +807,19 @@ class RamsesRfUiPanel extends HTMLElement {
         this._treeNote = null;
         // Only the schema view is cached: it is what draws first.
         if (changed && !learned) writeCachedTree(t);
-        if (this._tab === "home" && (changed || hadError)) this._render();
+        // An open dialog is not redrawn: it would close a list being
+        // used. Closing the dialog draws the new tree.
+        if (
+          this._tab === "home" &&
+          (changed || hadError) &&
+          !this._openDialog()
+        )
+          this._render();
       })
       .catch((err) => {
+        // RAMSES RF reloads after a name is saved: keep the open dialog
+        // and the last tree; the next load tries again.
+        if (this._tree && this._openDialog()) return;
         this._treeError = err?.message || String(err);
         if (this._tab === "home") this._render();
       });
@@ -821,7 +838,8 @@ class RamsesRfUiPanel extends HTMLElement {
       const field = this.shadowRoot?.activeElement;
       const typing =
         field?.classList?.contains("owner-in") ||
-        Boolean(field?.closest?.(".dialog"));
+        Boolean(field?.closest?.(".dialog")) ||
+        Boolean(this._openDialog());
       if (this._tab !== "settings" && !typing) this._render();
     }
   }
@@ -836,12 +854,17 @@ class RamsesRfUiPanel extends HTMLElement {
     const { dev, from } = found;
     // Dropped back on its own zone: nothing to do.
     if (zone && zone === from) return;
+    const controller = defaultController(this._tree, dev, from, zone);
     this._assign = {
       device: deviceId,
       // From a zone's "Edit device": the devices to pick from.
       pick,
       from,
-      zone: zone ?? defaultZone(this._tree, dev, from),
+      controller,
+      // The zone dropped on, unless its controller is not accepted.
+      zone: zone?.startsWith(`${controller}|`)
+        ? zone
+        : defaultZone(this._tree, controller, dev, from),
       type: defaultZoneType(this._tree, dev),
       // The edit starts from the schema `_name` only; the Home Assistant
       // name is the greyed placeholder, not editable text.
@@ -855,18 +878,46 @@ class RamsesRfUiPanel extends HTMLElement {
     this._render();
   }
 
-  /** Send a schema change; RAMSES RF reloads, so fetch the tree after. */
-  async _sendZoneChange(msg) {
-    // The open dialog, if any (add-to-zone or add-zone).
-    const a = this._assign || this._addZone || this._renameZone;
+  /** The open dialog, if any (a device, add-zone or rename). */
+  _openDialog() {
+    return this._assign || this._addZone || this._renameZone;
+  }
+
+  /**
+   * Send a schema write. RAMSES RF reloads after each one and refuses a
+   * write meanwhile (`not_loaded`): wait for it, up to WRITE_WAIT_MS.
+   */
+  async _write(msg) {
+    const until = Date.now() + WRITE_WAIT_MS;
+    for (;;) {
+      try {
+        return await this._hass.callWS(msg);
+      } catch (err) {
+        if (err?.code !== "not_loaded" || Date.now() >= until) throw err;
+        await new Promise((resolve) => setTimeout(resolve, WRITE_RETRY_MS));
+      }
+    }
+  }
+
+  /**
+   * Send a schema change; RAMSES RF reloads, so fetch the tree after.
+   * The open dialog closes, unless `onSaved` is given: it then stays
+   * open, and `onSaved` brings it up to date.
+   */
+  async _sendZoneChange(msg, onSaved = null) {
+    const a = this._openDialog();
     if (a) {
       a.busy = true;
       a.error = null;
+      a.note = null;
       this._render();
     }
     try {
-      await this._hass.callWS(msg);
-      this._assign = null;
+      await this._write(msg);
+      if (a && onSaved) {
+        a.busy = false;
+        onSaved(a);
+      } else this._assign = null;
       this._addZone = null;
       this._renameZone = null;
       this._error = null;
@@ -876,7 +927,7 @@ class RamsesRfUiPanel extends HTMLElement {
       }
     } catch (err) {
       const text = err?.message || String(err);
-      const open = this._assign || this._addZone || this._renameZone;
+      const open = this._openDialog();
       if (open) {
         open.busy = false;
         open.error = text;
@@ -887,7 +938,7 @@ class RamsesRfUiPanel extends HTMLElement {
 
   _saveAssign() {
     const a = this._assign;
-    if (!a || a.busy || this._nameFirst()) return;
+    if (!a || a.busy || !a.zone || this._nameFirst()) return;
     const [controller, index] = a.zone.split("|");
     this._sendZoneChange({
       type: "ramses_extras/ramses_rf_ui/zones/assign",
@@ -986,6 +1037,24 @@ class RamsesRfUiPanel extends HTMLElement {
     });
   }
 
+  /** A button of the Gateways card: a ramses_cc action. */
+  async _runGatewayAction(service) {
+    const action = GATEWAY_ACTIONS.find((x) => x.service === service);
+    if (!action || this._gatewayAction.busy) return;
+    this._gatewayAction = { busy: service, note: null, error: null };
+    this._render();
+    const result = { busy: null, note: null, error: null };
+    try {
+      await this._hass.callService(DOMAIN, service, {});
+      result.note = `${action.label}: ${action.done}`;
+    } catch (err) {
+      result.error = `${action.label}: ${err?.message || err}`;
+    }
+    this._gatewayAction = result;
+    this._render();
+    this._load();
+  }
+
   /** Whether the name typed in the device dialog is not saved yet. */
   _nameDirty() {
     const a = this._assign;
@@ -1002,20 +1071,30 @@ class RamsesRfUiPanel extends HTMLElement {
     return a.name.trim() !== a.nameNow;
   }
 
-  /** The "Save name" button: the schema `_name`; RAMSES RF reloads. */
+  /**
+   * The "Save name" button: only the schema `_name`. The dialog stays
+   * open, with the zone and type as picked; RAMSES RF reloads.
+   */
   _saveName() {
     const a = this._assign;
-    if (!a || a.busy) return;
-    if (!this._nameDirty()) {
-      this._assign = null;
-      this._render();
-      return;
-    }
-    this._sendZoneChange({
-      type: "ramses_extras/ramses_rf_ui/devices/name",
-      device_id: a.device,
-      name: a.name.trim(),
-    });
+    if (!a || a.busy || !this._nameDirty()) return undefined;
+    const name = a.name.trim();
+    return this._sendZoneChange(
+      {
+        type: "ramses_extras/ramses_rf_ui/devices/name",
+        device_id: a.device,
+        name,
+      },
+      (dialog) => {
+        dialog.name = name;
+        dialog.nameNow = name;
+        dialog.schemaName = name;
+        dialog.note = name ? "Name saved." : "Name removed.";
+        // Show it at once; the next load brings the same from the schema.
+        const node = findDeviceNode(this._tree, dialog.device);
+        if (node) node.schema_name = name;
+      },
+    );
   }
 
   /** Zone changes wait for the name, which is saved on its own. */
@@ -1130,6 +1209,11 @@ class RamsesRfUiPanel extends HTMLElement {
         e.stopPropagation();
         this._deleteZone(b.dataset.deleteZone);
       }),
+    );
+    root.querySelectorAll("[data-gateway-action]").forEach((b) =>
+      b.addEventListener("click", () =>
+        this._runGatewayAction(b.dataset.gatewayAction),
+      ),
     );
     root.querySelectorAll("[data-main-tcs]").forEach((b) =>
       b.addEventListener("click", (e) => {
@@ -1305,10 +1389,22 @@ class RamsesRfUiPanel extends HTMLElement {
     });
     root.getElementById("assign-name")?.addEventListener("input", (e) => {
       this._assign.name = e.target.value;
+      this._assign.note = null;
+      root.querySelector(".ok-note")?.remove();
     });
     root
       .querySelector("[data-assign-name]")
       ?.addEventListener("click", () => this._saveName());
+    // Another controller: its zones, starting on the first one to offer.
+    root
+      .getElementById("assign-controller")
+      ?.addEventListener("change", (e) => {
+        const a = this._assign;
+        const dev = findZoneDevice(this._tree, a.device)?.dev;
+        a.controller = e.target.value;
+        a.zone = defaultZone(this._tree, a.controller, dev, a.from);
+        this._render();
+      });
     root.getElementById("assign-zone")?.addEventListener("change", (e) => {
       this._assign.zone = e.target.value;
     });
@@ -1527,29 +1623,17 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * RAMSES id -> the device's name in Home Assistant (the user's own
-   * name if set). Read from HA's device registry, matched by the
-   * ramses_cc identifier; ids with no other name are left out.
+   * A device's name: the schema's, else the one Home Assistant has for
+   * it, found the same way as on Home.
    */
-  /** A device's name: the one set in the panel, else HA's. */
   _nameOf(id) {
-    return this._tree?.device_names?.[id] || this._deviceNames().get(id);
-  }
-
-  _deviceNames() {
-    const devices = this._hass?.devices;
-    if (devices === this._namesFrom) return this._names;
-    const names = new Map();
-    for (const dev of Object.values(devices || {})) {
-      for (const [domain, id] of dev.identifiers || []) {
-        if (domain !== DOMAIN) continue;
-        const name = dev.name_by_user || dev.name;
-        if (name && name !== id) names.set(id, name);
-      }
-    }
-    this._namesFrom = devices;
-    this._names = names;
-    return names;
+    return (
+      this._tree?.device_names?.[id] ||
+      deviceHaName(
+        this._hass,
+        findDeviceNode(this._tree, id) ?? { id, entities: [] },
+      )
+    );
   }
 
   _devices() {
@@ -1800,6 +1884,12 @@ class RamsesRfUiPanel extends HTMLElement {
                     learned: this._learned,
                     phoneColumns: this._phoneColumns,
                     phoneColumnsToggle: true,
+                    gatewayActions: {
+                      ...this._gatewayAction,
+                      services: Object.keys(
+                        this._hass?.services?.[DOMAIN] ?? {},
+                      ),
+                    },
                   },
                 )
               : `${this._foreignNotice()}${
