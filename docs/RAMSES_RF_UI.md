@@ -101,11 +101,11 @@ Open **RAMSES RF UI** in the sidebar.
 | **Settings**              | The `ramses_cc` options, inside the panel.                                        |
 | Search box                | On Device management and Health: filters on name, id, type, controller and owner. |
 
-An orange bell with a number on **Device management** means that so many new
+A blue bell with a number on **Device management** means that so many new
 devices wait to be [accepted](#the-accept-order). It shows on every tab, and
 goes away once you have accepted or discarded them all.
 
-<a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="640" alt="The tabs of the panel: Device management with 24 devices and an orange bell with the number 2"/></a>
+<a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="640" alt="The tabs of the panel: Device management with 24 devices and a blue bell with the number 2"/></a>
 
 ---
 

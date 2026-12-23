@@ -53,6 +53,19 @@ const open = async (tab) => {
 
 const badge = () => root.querySelector('[data-tab="devices"] .to-accept');
 
+/** The background and text colour the panel's styles give an element. */
+const colours = (el) => {
+  const css = root.querySelector('style').textContent.replace(/\/\*.*?\*\//gs, '');
+  const found = {};
+  for (const [, selector, rules] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    // Not for an element here: @media, a step of an animation, :host.
+    if (/@|%|:host/.test(selector) || !el.matches(selector.trim())) continue;
+    for (const [, name, value] of rules.matchAll(/(?:^|[\s;])(background|color):\s*([^;]+)/g))
+      found[name] = value.trim();
+  }
+  return found;
+};
+
 beforeEach(() => {
   jest.useFakeTimers();
   window.localStorage?.clear?.();
@@ -83,6 +96,15 @@ describe('Badge on Device management', () => {
     expect(badge().querySelector('svg')).not.toBeNull();
     // The number of all devices stays next to it.
     expect(root.querySelector('[data-tab="devices"] span').textContent).toBe('6');
+  });
+
+  test('has the colours of the new status in the list', async () => {
+    devices = [device('18:000001', 'new'), device('04:000001', 'accepted')];
+    await open('devices');
+
+    const status = root.querySelector('tbody .chip.new');
+    expect(colours(badge())).toEqual(colours(status));
+    expect(Object.keys(colours(status)).sort()).toEqual(['background', 'color']);
   });
 
   test('is not there when nothing waits', async () => {

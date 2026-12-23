@@ -333,7 +333,7 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
 - **Device management**: the devices found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
-  An orange bell on the tab gives the number of new devices to accept.
+  A blue bell on the tab gives the number of new devices to accept.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that on its Home row; in edit mode a **Use

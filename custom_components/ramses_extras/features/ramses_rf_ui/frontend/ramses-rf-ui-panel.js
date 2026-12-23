@@ -2418,8 +2418,7 @@ ${HOME_STYLE}
     background: var(--secondary-background-color);
   }
   .tab .to-accept {
-    display: inline-flex; align-items: center; gap: 2px;
-    background: var(--warning-color, #ffa600); color: #000; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 2px; font-weight: 600;
   }
   .to-accept svg { width: 12px; height: 12px; fill: currentColor; }
   input[type=search] {
@@ -2494,7 +2493,7 @@ ${HOME_STYLE}
     margin: 1px 2px 1px 0; border-radius: 10px;
     background: var(--secondary-background-color);
   }
-  .chip.new { background: var(--info-color, #039be5); color: #fff; }
+  .chip.new, .tab .to-accept { background: var(--info-color, #039be5); color: #fff; }
   .rssi { font-weight: 600; }
   .rssi.good { color: var(--success-color, #43a047); }
   .rssi.weak { color: var(--warning-color, #ffa600); }
