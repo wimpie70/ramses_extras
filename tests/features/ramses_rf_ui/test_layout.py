@@ -480,6 +480,7 @@ def _under(controller: str, comment: str = "") -> dict:
     [
         f"Likely TRV. bound to {CTL_A}. zone 03. codes: 3150.",
         "Likely TRV. zone 03.",
+        f"Likely TRV. bound to {CTL_A}. codes: 3150.",  # no zone seen yet
         "",
     ],
 )
@@ -512,3 +513,18 @@ async def test_the_mark_goes_once_the_scan_sees_the_new_controller() -> None:
 
     # Act / Assert
     assert layout.autoclear_manual_devices(new, {VALVE: f"{CTL_B}_03"}) == {VALVE}
+
+
+def test_the_hint_keeps_the_controller_of_the_origin() -> None:
+    # Arrange: only its origin is known, with the controller; it is under
+    # the other one now, or in no zone
+    layout = _layout()
+    layout.manual_devices = {VALVE}
+    layout.device_origin = {VALVE: f"{CTL_A}_03"}
+    out = _under(CTL_B)
+    out[CTL_B]["zones"]["03"] = {}
+
+    # Act / Assert: from the first controller, not from the one of today
+    change = {"field": "zone", "from": f"{CTL_A}_03", "to": f"{CTL_B}_03"}
+    assert layout._changes_of(VALVE, _under(CTL_B)) == [change]
+    assert layout._changes_of(VALVE, out) == [{**change, "to": None}]
