@@ -23,6 +23,11 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  systemName,
+  Drawer,
+  ReloadWait,
+  RELOAD_NOTE,
+  RELOAD_RETRY_MS,
 } =
   await import(
   new URL(
@@ -35,7 +40,9 @@ const {
 let treeCache = null;
 let treePromise = null;
 const loadTree = (hass, force = false) => {
-  const fresh = treeCache && Date.now() - treeCache.at < TREE_REFRESH_MS;
+  // Half the time of the timer: it runs a little before the tree is a full
+  // period old, and that must be a real refresh.
+  const fresh = treeCache && Date.now() - treeCache.at < TREE_REFRESH_MS / 2;
   if (fresh && !force) return Promise.resolve(treeCache.tree);
   if (!treePromise) {
     treePromise = hass
@@ -61,7 +68,10 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._error = null;
     this._queued = false;
     this._timer = null;
+    this._retry = null;
     this._selected = "all";
+    this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+    this._wait = new ReloadWait();
   }
 
   setConfig(config) {
@@ -78,12 +88,17 @@ class RamsesRfUiHomeCard extends HTMLElement {
   }
 
   connectedCallback() {
+    const again = Boolean(this._hass);
     adoptEarlyProps(this, ["hass"]);
     this._timer = setInterval(() => this._fetch(), TREE_REFRESH_MS);
+    // Back on the page: what changed meanwhile.
+    if (again) this._fetch();
   }
 
   disconnectedCallback() {
     clearInterval(this._timer);
+    clearTimeout(this._retry);
+    this._timer = null;
   }
 
   async _fetch() {
@@ -91,10 +106,14 @@ class RamsesRfUiHomeCard extends HTMLElement {
     try {
       this._tree = await loadTree(this._hass);
       this._error = null;
+      this._wait.loaded();
     } catch (err) {
-      this._error = err?.message || String(err);
+      this._error = this._wait.failed(err);
     }
-    this._render();
+    clearTimeout(this._retry);
+    if (this._wait.waiting && this._timer)
+      this._retry = setTimeout(() => this._fetch(), RELOAD_RETRY_MS);
+    this._refresh();
   }
 
   /** Redraw at most once a second as states change. */
@@ -103,25 +122,33 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._queued = true;
     setTimeout(() => {
       this._queued = false;
-      // Don't close a mode/preset select under the user's mouse.
-      if (homeBusy(this.shadowRoot)) this._queue();
-      else this._render();
+      this._refresh();
     }, 1000);
+  }
+
+  /** Redraw for new data: only when it looks different. */
+  _refresh() {
+    // Don't close a mode/preset select under the user's mouse, or redraw
+    // between the press and the release of a click.
+    if (homeBusy(this.shadowRoot) || this._drawer.pressed) this._queue();
+    else this._render(true);
   }
 
   _visibleTree() {
     const tree = this._tree;
     if (!tree) return null;
     const { controller, show_other_devices: other } = this._config;
+    const rest = other !== false && !controller;
     return {
       systems: controller
         ? tree.systems.filter((s) => s.id === controller)
         : tree.systems,
-      other_devices: other === false || controller ? [] : tree.other_devices,
+      gateways: rest ? tree.gateways : [],
+      other_devices: rest ? tree.other_devices : [],
     };
   }
 
-  _render() {
+  _render(onlyIfNew = false) {
     if (!this.shadowRoot) return;
     const title = this._config.title
       ? `<h1 class="card-title">${esc(this._config.title)}</h1>`
@@ -132,11 +159,15 @@ class RamsesRfUiHomeCard extends HTMLElement {
           this._visibleTree(),
           this._error,
           this._selected,
-          { phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2 },
+          {
+            phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2,
+            reloading: this._wait.waiting,
+          },
         )
       : "";
-    this.shadowRoot.innerHTML = `<style>${HOME_STYLE}${CARD_STYLE}</style>
-      <ha-card>${title}<div class="content">${body}</div></ha-card>`;
+    const note = this._wait.waiting ? RELOAD_NOTE : "";
+    const html = `<ha-card>${title}<div class="content">${note}${body}</div></ha-card>`;
+    if (!this._drawer.draw(this.shadowRoot, html, onlyIfNew)) return;
     bindHomeControls(this.shadowRoot, () => this._hass);
     this.shadowRoot.querySelectorAll("[data-system]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -207,12 +238,9 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
     ];
     if (tree.systems.length > 1) {
       for (const sys of tree.systems) {
-        const climate = sys.entities.find((e) => e.startsWith("climate."));
-        const name =
-          hass.states[climate]?.attributes?.friendly_name || sys.id;
         views.push(
           view(
-            name,
+            systemName(hass, sys),
             sys.id.replace(/[^0-9a-z]/gi, "_"),
             [card({ controller: sys.id })],
           ),

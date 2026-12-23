@@ -255,6 +255,8 @@ def ws_systems_tree(
         zone_hints=scan_zone_hints(_scan_devices(coordinator)),
         include_runtime=bool(msg.get("include_runtime")),
         runtime_zones=coordinator.zones,
+        # The address of a gateway is not for every dashboard user.
+        with_port=connection.user.is_admin,
     )
     mismatches = zone_name_mismatches(coordinator)
     for system in tree["systems"]:
@@ -487,6 +489,10 @@ async def ws_zone_assign(
         )
     except ZoneAssignError as err:
         connection.send_error(msg["id"], err.code, str(err))
+        return
+    if new_schema == schema:
+        # Already so: no write, so no reload and no mark.
+        connection.send_result(msg["id"], {"schema": schema})
         return
     _LOGGER.info(
         "RAMSES RF UI: %s (%s) put in zone %s of %s",

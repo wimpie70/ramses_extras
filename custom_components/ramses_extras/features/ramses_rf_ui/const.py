@@ -51,7 +51,8 @@ PANEL_ELEMENT: Final = "ramses-rf-ui-panel"
 
 # Frontend files (no build step), in this feature's frontend/ folder.
 PANEL_FILE: Final = "ramses-rf-ui-panel.js"
-# The RAMSES RF icon set (``ramses:logo``), for the sidebar icon.
+# The RAMSES RF icon set (``ramses:logo``), for the sidebar and the
+# dashboard.
 ICONS_FILE: Final = "ramses-rf-ui-icons.js"
 # The dashboard card and strategy.
 CARDS_FILE: Final = "ramses-rf-ui-cards.js"
