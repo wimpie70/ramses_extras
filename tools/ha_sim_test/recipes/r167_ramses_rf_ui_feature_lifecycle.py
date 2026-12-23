@@ -57,10 +57,12 @@ from ..helpers import (
     get_schema,
     is_ha_ready,
     is_ramses_cc_loaded,
+    load_profile_yaml,
     wait_for,
     wait_for_async,
     ws_send,
 )
+from ..profile import mixed_yaml
 
 _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/__init__.py"
@@ -239,6 +241,38 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         )
         if not deployed:
             return
+
+        # --- 1b. Baseline: the mixed profile -----------------------------
+        # Parallel dispatch can seat this recipe after others that leave a
+        # fresh-start schema; do not assume the mixed baseline, verify it
+        # and reload only when wrong.
+        want_zones = {"03", "04", "05", "06", "07", "08"}
+        have = set(((get_schema().get(CTL) or {}).get("zones") or {}).keys())
+        if not want_zones <= have:
+            print(
+                f"  mixed baseline missing (zones: {sorted(have) or 'none'})"
+                " — reloading the mixed profile..."
+            )
+            await load_profile_yaml(
+                ctx.token,
+                mixed_yaml(),
+                refresh_token=lambda: ctx.refresh_token(),
+            )
+
+            async def _baseline_ready() -> bool:
+                zones = (get_schema().get(CTL) or {}).get("zones") or {}
+                return want_zones <= set(zones)
+
+            if not await wait_for_async(
+                _baseline_ready, timeout=90, msg="for mixed baseline"
+            ):
+                ctx.check(
+                    "mixed baseline restored",
+                    False,
+                    "zones: "
+                    f"{sorted((get_schema().get(CTL) or {}).get('zones') or {})}",
+                )
+                return
 
         extras_entry = _config_entry(inst.name, "ramses_extras")
         original_features = _enabled_features(extras_entry)
