@@ -41,6 +41,7 @@ It comes as:
   - [Use the controller's zone name](#use-the-controllers-zone-name)
   - [Make main controller](#make-main-controller)
   - [Arrange zones](#arrange-zones)
+  - [Order the devices of a zone](#order-the-devices-of-a-zone)
   - [The M mark and the tag icon](#the-m-mark-and-the-tag-icon)
   - [What an edit does (schema only)](#what-an-edit-does-schema-only)
 - [Device management](#device-management)
@@ -177,7 +178,7 @@ Every device of the zone is one line:
 | Name       | The schema `_name` if set (with the tag icon), else the Home Assistant name. A long name ends in `…`; hover for the full name and id. |
 | Id         | The RAMSES id, such as `04:056057`.                                                                                                   |
 | **sensor** | The zone's temperature sensor (on wider boxes).                                                                                       |
-| **M**      | Changed by hand in the panel: see [the M mark](#the-m-mark-and-the-tag-icon).                                                         |
+| **M**      | Changed by hand in the panel; hover to see what: see [the M mark](#the-m-mark-and-the-tag-icon).                                      |
 | Reading    | The temperature, and for a valve or relay its heat demand: `20.9° · 48%`.                                                             |
 | Battery    | Green: normal, red: low, grey: not reported, with the level when the device sends it.                                                 |
 
@@ -304,6 +305,9 @@ RAMSES RF reloads after each save. A save made while it reloads shows
 
 On a computer you can also drag a device from one zone onto another, or onto
 _Other devices_ to take it out. On a phone, use Edit device.
+While you drag, the device stays in its zone, faded. Dropping it does not move it
+yet: the panel first asks, with the zone dialog or a question. If you cancel, the
+device stays where it was.
 
 ### Add a zone
 
@@ -377,6 +381,22 @@ use ◀ ▶. Click **Done** when finished.
 Only the display order changes, for every browser and the dashboard card.
 The zone numbers and the schema stay as they are.
 
+### Order the devices of a zone
+
+When a zone has several valves, or several other devices of the same type, there
+is a small **⇅** on the line between two of them. Click it to swap the two:
+
+<a href="ramses-rf-ui/devices-order.png"><img src="ramses-rf-ui/devices-order.png" width="632" alt="The living room zone before and after a click on the arrows between its two valves: they changed places"/></a>
+
+- The zone's **sensor always comes first**, so it has no arrows.
+- There are arrows only between two devices of the **same type** that are next to
+  each other, not between a valve and a relay.
+- Only the display order changes, for every browser and the dashboard card. As
+  with the zone order, the schema stays as it is, so `ramses_cc` does not reload.
+- A device that is new in the zone comes last.
+
+To move a device to **another zone**, drag it there as before.
+
 ### The M mark and the tag icon
 
 - **M** (orange) on a device: it was changed by hand in the panel: put in a
@@ -384,10 +404,32 @@ The zone numbers and the schema stay as they are.
   owner edited. The mark goes away by itself when it says nothing any more,
   for example when the device is back in the zone `ramses_rf` detected for
   it. Devices that only follow a gateway's new owner are not marked.
+  **Hover over the M** to see [what was changed](#what-the-m-mark-tells).
 - **Tag icon** after a name: the name comes from the schema `_name`. Zones
   have no M: a zone's own name is shown by the tag icon.
 
 The marks are kept by Ramses Extras, not in the schema.
+
+#### What the M mark tells
+
+Hover over the **M** with the mouse. The hint has one line for each thing that
+was changed, as it was before → as it is now:
+
+<a href="ramses-rf-ui/m-mark-hint.png"><img src="ramses-rf-ui/m-mark-hint.png" width="600" alt="The hint on the M of a relay: Zone: Hall (zone 02) → Bathroom (zone 03), Type: TRV → BDR"/></a>
+
+| Line      | Shown when                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------ |
+| **Zone**  | The device was put in a zone, moved or taken out (`no zone`). A move to another controller names both. |
+| **Type**  | Another device type was chosen.                                                                        |
+| **Name**  | The schema `_name` was set, changed or removed (`not set`).                                            |
+| **Owner** | The owner was edited.                                                                                  |
+
+- _Before_ is the value from before the first change, also after several
+  changes. A change that was undone is not listed.
+- A deleted zone is shown by its number only.
+- For a device changed before this was added, only the zone it came from can be
+  shown, when it is known. Otherwise the hint only says that the device was
+  changed by hand.
 
 ### What an edit does (schema only)
 
@@ -433,7 +475,7 @@ _A search for "bathroom"._
 | **Device**    | Its Home Assistant name and its id.                                                                                                           |
 | **Type**      | The type the scan thinks it is, and how sure it is (high, medium, low). A battery icon for battery devices. Hover for the message codes seen. |
 | **Status**    | new, accepted, lost, discarded, removed; also **disabled**, **faked**, and health problems such as **Weak signal** or **Class mismatch**.     |
-| **Bound to**  | The controller the device talks to, and **· zone** _NN_ when it was seen in a zone.                                                           |
+| **Bound to**  | The controller the device talks to, and **· zone** _NN_ when it was seen in a zone. A controller shows –.                                     |
 | **Owner**     | See [Owners](#owners).                                                                                                                        |
 | **RSSI**      | Signal strength in dBm (closer to 0 is better).                                                                                               |
 | **Last seen** | How long ago it was heard. Hover for the packets sent and received.                                                                           |
@@ -486,6 +528,8 @@ The **Owner** column is the `_owner` of the device in the schema. It is how
 - Every **other device** takes the owner of an accepted gateway: `–` until a
   gateway is accepted, then the first gateway's owner, or a list to choose
   from when gateways have different owners.
+- The list also shows when the owner a device has in the schema is
+  [missing or another one](#correct-the-owner-of-a-device).
 - A device whose owner is not the schema's own is treated as someone else's,
   and `ramses_cc` blocks it.
 
@@ -500,6 +544,49 @@ Device management says so, explains why no device is detected, and offers
 **Set the schema's owner to "…"**:
 
 <a href="ramses-rf-ui/devices-foreign.png"><img src="ramses-rf-ui/devices-foreign.png" width="900"/></a>
+
+#### Correct the owner of a device
+
+With one owner in use, the owner of a controller, valve, thermostat or relay is
+plain text: there is nothing else to choose. It becomes a list in two cases.
+Pick a name and it is saved at once.
+
+**The device has another owner**, here the Annex controller. `ramses_cc` takes it
+for a neighbour's: it is blocked, and its status is **removed**. If it is yours,
+pick your own owner. If it is a neighbour's, leave it as it is.
+
+> [!IMPORTANT]
+> **After you pick your own owner, the device still shows as removed.** The owner
+> is saved, but `ramses_cc` updates the status later, in two steps: first **new**,
+> then **accepted**. To do it now, press **Sync topology** under
+> [Gateways](#gateways) on Home **twice**, and wait for "Synced." each time. Or
+> wait: it takes about 10 minutes, or longer if the device has not been heard yet.
+>
+> **Do not press Accept or Discard** while it shows as new. Accept can move the
+> device to another zone, and Discard removes it from the schema.
+
+<a href="ramses-rf-ui/devices-owner-list.png"><img src="ramses-rf-ui/devices-owner-list.png" width="900" alt="The Owner list of a controller with the owner neighbour: home, neighbour"/></a>
+
+Device management shows the same heads-up above the devices, with the ids, until
+the status is right. In some cases `ramses_cc` never corrects the status, for
+example when it has no scan data of the device. The heads-up then stays until you
+press **Dismiss**, which hides it in this browser. It shows again when another
+device needs it, or when the same device needs it another time:
+
+<a href="ramses-rf-ui/devices-owner-saved.png"><img src="ramses-rf-ui/devices-owner-saved.png" width="900" alt="The heads-up: Owner saved, status not updated yet, for the Annex controller, with a Dismiss button"/></a>
+
+**The device has no owner**, here the Living room thermostat. The list shows `–`
+until you pick one. A device that is still new has no list: **Accept** gives it
+its owner.
+
+<a href="ramses-rf-ui/devices-owner-missing.png"><img src="ramses-rf-ui/devices-owner-missing.png" width="900" alt="The Owner list of a thermostat without an owner: –, home"/></a>
+
+The list has the schema's own owner, the owners of the accepted gateways and the
+owner the device has now. Another name cannot be typed, because a typing error
+would block your own device.
+
+A **second controller** can have another owner, but only do that for a
+neighbour's: two controllers of your own need the same owner, the schema's own.
 
 ---
 
@@ -610,9 +697,10 @@ demand and modes update live.
 ### What it does not do
 
 The card has none of the editing tools: no Edit device, Add zone, Rename,
-Delete, Arrange zones, Show learned, drag and drop, Device management, Health
+Delete, Arrange zones, ⇅, Show learned, drag and drop, Device management, Health
 or Settings. Those change the system schema, and stay in the panel. The zone
-order you set with **Arrange zones** in the panel is used by the card too.
+order you set with **Arrange zones**, and the device order you set with **⇅** in
+the panel, are used by the card too.
 
 ### Who can do what on the card
 

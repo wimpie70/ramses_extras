@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 import yaml
 
 from ...framework.helpers.config.import_validation import (
@@ -18,30 +18,30 @@ from ...framework.helpers.config.import_validation import (
 from .const import FEATURE_ID
 
 # Schema for validating REM entries on import
-REM_ENTRY_SCHEMA = vol.Schema(
+REM_ENTRY_SCHEMA = probatio.Schema(
     {
-        vol.Required("rem_id"): str,
-        vol.Optional("enabled", default=True): bool,
-        vol.Optional("source"): str,
-        vol.Optional("zone_id"): str,
-        vol.Optional("area_id"): str,
-        vol.Optional("manual_timeout"): int,
-        vol.Optional("revert_mode"): vol.In(["extras_auto", "fan_auto"]),
-        vol.Optional("revert_boost"): vol.In(["extras_auto", "fan_auto"]),
+        probatio.Required("rem_id"): str,
+        probatio.Optional("enabled", default=True): bool,
+        probatio.Optional("source"): str,
+        probatio.Optional("zone_id"): str,
+        probatio.Optional("area_id"): str,
+        probatio.Optional("manual_timeout"): int,
+        probatio.Optional("revert_mode"): probatio.In(["extras_auto", "fan_auto"]),
+        probatio.Optional("revert_boost"): probatio.In(["extras_auto", "fan_auto"]),
     },
-    extra=vol.PREVENT_EXTRA,
+    extra=probatio.PREVENT_EXTRA,
 )
 
-FAN_REM_CONFIG_SCHEMA = vol.Schema(
+FAN_REM_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Required("REMs"): [REM_ENTRY_SCHEMA],
+        probatio.Required("REMs"): [REM_ENTRY_SCHEMA],
     }
 )
 
-REMOTE_BINDING_CONFIG_SCHEMA = vol.Schema(
+REMOTE_BINDING_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("version", default=1): int,
-        vol.Required("FANs"): {str: FAN_REM_CONFIG_SCHEMA},
+        probatio.Optional("version", default=1): int,
+        probatio.Required("FANs"): {str: FAN_REM_CONFIG_SCHEMA},
     }
 )
 
@@ -156,7 +156,7 @@ def parse_remote_binding_yaml(yaml_content: str) -> dict[str, Any]:
     # Validate against schema
     try:
         validated: dict[str, Any] = REMOTE_BINDING_CONFIG_SCHEMA(parsed)
-    except vol.MultipleInvalid as e:
+    except probatio.MultipleInvalid as e:
         raise ValueError(f"Schema validation failed: {e}") from e
 
     return validated

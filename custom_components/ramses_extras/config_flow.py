@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant.config_entries import (
     HANDLERS,
     ConfigEntry,
@@ -404,12 +404,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             return await self.async_step_features()
 
         # Show warning form
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("acknowledge", default=False): selector.BooleanSelector(
-                    selector.BooleanSelectorConfig()
-                ),
-                vol.Required("action", default="back"): selector.SelectSelector(
+                probatio.Required(
+                    "acknowledge", default=False
+                ): selector.BooleanSelector(selector.BooleanSelectorConfig()),
+                probatio.Required("action", default="back"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -485,7 +485,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             return self.async_show_form(
                 step_id="sensor_control_overview",
                 description_placeholders={"info": info_text},
-                data_schema=vol.Schema({}),
+                data_schema=probatio.Schema({}),
             )
 
         # Build per-device summary, showing only non-internal mappings and
@@ -572,7 +572,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         return self.async_show_form(
             step_id="sensor_control_overview",
             description_placeholders={"info": info_text},
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
         )
 
     async def async_step_advanced_settings(
@@ -632,9 +632,9 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         log_default = str(current_options.get("log_level", "info"))
 
         # Show advanced settings form
-        data_schema = vol.Schema(
+        data_schema = probatio.Schema(
             {
-                vol.Optional(
+                probatio.Optional(
                     "frontend_log_level",
                     default=frontend_log_default,
                 ): selector.SelectSelector(
@@ -648,7 +648,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
-                vol.Optional(
+                probatio.Optional(
                     "log_level",
                     default=log_default,
                 ): selector.SelectSelector(
@@ -662,7 +662,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
-                vol.Required("action", default="save"): selector.SelectSelector(
+                probatio.Required("action", default="save"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -709,12 +709,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
 
         yaml_content = export_config_to_yaml(raw_config)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional(
+                probatio.Optional(
                     "yaml_preview", default=yaml_content
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -864,12 +864,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                     except ValueError as e:
                         import_errors["yaml_content"] = str(e)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("yaml_content"): selector.TextSelector(
+                probatio.Required("yaml_content"): selector.TextSelector(
                     selector.TextSelectorConfig(multiline=True)
                 ),
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -1111,7 +1111,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
 
         return self.async_show_form(
             step_id="confirm",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders={"info": info_text},
         )
 
@@ -1208,9 +1208,9 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         # Create schema for device selection
         # Use LIST mode so the UI renders as a list of checkboxes instead of
         # a dropdown with multi-select chips.
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "enabled_devices", default=current_enabled
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
@@ -1340,9 +1340,9 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         current_enabled = [d for d in current_enabled if d in option_values]
 
         # Create schema for device selection
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "enabled_devices", default=current_enabled
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
@@ -1540,7 +1540,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         # existing step_id but with an empty schema.
         return self.async_show_form(
             step_id="feature_config",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders={"info": info_text},
         )
 
@@ -1858,7 +1858,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
 
         return self.async_show_form(
             step_id="matrix_confirm",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders={"info": info_text},
         )
 

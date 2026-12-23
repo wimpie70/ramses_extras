@@ -244,11 +244,50 @@ const batteryIcon = (r) => {
  * @param {string|null} edit "unassigned": can be put in a zone;
  *   "zoned": can be moved to another zone or taken out.
  */
-/** The orange M: changed by hand in the panel (moved, assigned, ...). */
-const manualMark = (node, what) =>
-  node?.manual
-    ? `<span class="manual" title="${what} was changed by hand in this panel">M</span>`
-    : "";
+// The shown name of each zone by its id, for the hint on the M mark; set
+// at every render of the home view.
+let zoneNames = new Map();
+const zoneNamesOf = (hass, tree) =>
+  new Map(
+    (tree?.systems ?? []).flatMap((sys) =>
+      sys.zones.map((z) => [z.id, zoneNameNow(hass, z)]),
+    ),
+  );
+
+/** A zone in the hint: `Kitchen (zone 02)`, or `zone 02` without a name. */
+const zoneText = (id, withController) => {
+  if (!id) return "no zone";
+  const [controller, index] = id.split("_");
+  const name = zoneNames.get(id);
+  const at = withController && controller ? ` of ${controller}` : "";
+  return name ? `${name} (zone ${index}${at})` : `zone ${index}${at}`;
+};
+
+const CHANGE_LABELS = { type: "Type", name: "Name", owner: "Owner" };
+
+/** One line of the hint: `Zone: Kitchen (zone 02) → Hall (zone 03)`. */
+const changeText = ({ field, from, to }) => {
+  if (field === "zone") {
+    // The controller is named only for a move to another one.
+    const other =
+      Boolean(from && to) && from.split("_")[0] !== to.split("_")[0];
+    return `Zone: ${zoneText(from, other)} → ${zoneText(to, other)}`;
+  }
+  return `${CHANGE_LABELS[field] ?? field}: ${from ?? "not set"} → ${to ?? "not set"}`;
+};
+
+/**
+ * The orange M: changed by hand in the panel (moved, assigned, ...). Its
+ * hint lists the changes; a mark from before they were kept has none.
+ */
+const manualMark = (node, what) => {
+  if (!node?.manual) return "";
+  const lines = (node.changes ?? []).map(changeText);
+  const hint = `${what} was changed by hand in this panel${
+    lines.length ? `:\n${lines.join("\n")}` : ""
+  }`;
+  return `<span class="manual" title="${esc(hint)}">M</span>`;
+};
 
 /** Learned: ramses_rf knows it, the schema does not (opt-in view). */
 const learnedMark = (node, what) =>
@@ -297,6 +336,31 @@ const climateName = (hass, node) =>
     "",
   );
 
+/**
+ * The devices of a zone that can be ordered: the actuators in the schema.
+ * The sensor is always first.
+ */
+export const sortableDevices = (zone) =>
+  zone.devices.filter((d) => d.role === "actuator" && !d.learned);
+
+/**
+ * The device right below one in its zone, when the two can be swapped:
+ * only devices of the same type, so valves stay with valves.
+ */
+const swapsWith = (zone, dev) => {
+  const sortable = sortableDevices(zone);
+  const at = sortable.indexOf(dev);
+  const below = at < 0 ? null : sortable[at + 1];
+  return below && dev.type && below.type === dev.type ? below : null;
+};
+
+/** The arrows on the line between two devices of a zone: swaps them. */
+const swapButton = (dev, below) =>
+  `<button class="swap" data-swap="${esc(dev.id)}|${esc(below.id)}"
+      title="Swap these two devices" aria-label="Swap ${esc(dev.id)} and ${esc(
+        below.id,
+      )}">⇅</button>`;
+
 /** A zone's name to start an edit from: the schema's, else HA's. */
 export const zoneNameNow = (hass, zone) =>
   zone.name || climateName(hass, zone);
@@ -334,7 +398,7 @@ export const findDeviceNode = (tree, id) => {
   );
 };
 
-const deviceRow = (hass, dev, editMode = null) => {
+const deviceRow = (hass, dev, editMode = null, below = null) => {
   // A name in the schema (`_name`) wins over the one from Home Assistant.
   const haOnly = haNameOf(hass, dev);
   const haName = dev.schema_name || haOnly;
@@ -387,6 +451,7 @@ const deviceRow = (hass, dev, editMode = null) => {
         ${batteryIcon(r)}
         ${assign}
       </span>
+      ${below ? swapButton(dev, below) : ""}
     </li>`;
 };
 
@@ -529,7 +594,14 @@ const zoneBox = (hass, zone, opts = {}) => {
       <ul class="devs">${
         zone.devices.length
           ? zone.devices
-              .map((d) => deviceRow(hass, d, opts.edit ? "zoned" : null))
+              .map((d) =>
+                deviceRow(
+                  hass,
+                  d,
+                  opts.edit ? "zoned" : null,
+                  opts.edit && !opts.arrange ? swapsWith(zone, d) : null,
+                ),
+              )
               .join("")
           : '<li class="muted">No devices</li>'
       }</ul>
@@ -1253,6 +1325,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (!hass || !Array.isArray(tree?.systems)) {
     return `<p class="empty">Loading…</p>`;
   }
+  zoneNames = zoneNamesOf(hass, tree);
   const others = tree.other_devices ?? [];
   const many = tree.systems.length > 1;
   const pick =
@@ -1494,6 +1567,28 @@ export const HOME_STYLE = `
   .devs li:has(> .dev-tail) { flex-wrap: nowrap; }
   .devs li:last-child { border-bottom: none; }
   .devs li.click:hover { background: var(--secondary-background-color); }
+  /* The swap arrows sit on the thin line between two rows; the area to
+     click or tap is larger than the arrows. */
+  .devs li:has(> .swap) {
+    position: relative; padding-bottom: 7px; border-bottom-color: transparent;
+  }
+  /* The line itself, with a gap for the arrows. */
+  .devs li:has(> .swap)::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
+    border-bottom: 1px dashed var(--divider-color); pointer-events: none;
+    mask: linear-gradient(90deg, #000 calc(50% - 11px), transparent 0 calc(50% + 11px), #000 0);
+  }
+  /* Not in the picture of the row under the mouse while it is dragged. */
+  .devs li.dragged > .swap { display: none; }
+  .devs li:has(> .swap) + li { padding-top: 7px; }
+  .swap {
+    position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
+    z-index: 1; padding: 0 5px; border: none; font: inherit; font-size: 12px;
+    line-height: 13px; cursor: pointer; color: var(--secondary-text-color);
+    background: none;
+  }
+  .swap::after { content: ""; position: absolute; inset: -5px -16px; }
+  .swap:hover { color: var(--primary-color); }
   .devs .role { font-size: 11px; color: var(--secondary-text-color); }
   .devs .vals {
     color: var(--primary-text-color); white-space: nowrap; flex: none;
@@ -1536,6 +1631,8 @@ export const HOME_STYLE = `
   .badge.bad { background: var(--error-color, #db4437); color: #fff; }
   .devs li .chip { flex: none; }
   [draggable="true"] { cursor: grab; }
+  /* What is being dragged stays in its place, faded, until it is dropped. */
+  .lifted { opacity: 0.35; }
   .assign-btn {
     flex: none; font: inherit; font-size: 12px; cursor: pointer;
     padding: 2px 8px; border-radius: 12px; border: 1px solid var(--primary-color);

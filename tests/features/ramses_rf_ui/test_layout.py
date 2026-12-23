@@ -7,6 +7,7 @@ from custom_components.ramses_extras.features.ramses_rf_ui import (
 )
 from custom_components.ramses_extras.features.ramses_rf_ui.layout import (
     PanelLayout,
+    sort_devices,
     sort_zones,
 )
 
@@ -20,6 +21,47 @@ def test_sort_zones_saved_order_first_then_by_index() -> None:
 
     # Assert: saved ones first, the others after by index
     assert [z["index"] for z in ordered] == ["02", "00", "01", "03"]
+
+
+def _device(dev_id: str, role: str = "actuator", learned: bool = False) -> dict:
+    return {"id": dev_id, "role": role, "learned": learned}
+
+
+def test_sort_devices_only_the_actuators_of_the_schema() -> None:
+    # Arrange: a new valve (04:4) is not in the saved order; 04:9 is gone
+    devices = [
+        _device("22:1", "sensor"),
+        *(_device(f"04:{n}") for n in (1, 2, 4, 3)),
+        _device("04:5", learned=True),
+    ]
+
+    # Act
+    ordered = sort_devices(devices, ["04:5", "04:3", "04:9", "04:1", "04:2"])
+
+    # Assert
+    ids = [d["id"] for d in ordered]
+    assert ids == ["22:1", "04:3", "04:1", "04:2", "04:4", "04:5"]
+    # Without a saved order: as in the schema.
+    assert sort_devices(devices, []) == devices
+
+
+async def test_layout_loads_and_saves_device_order() -> None:
+    # Arrange: an entry not in the expected shape is left out
+    store = MagicMock()
+    saved = {"device_order": {"01:1_00": ["04:2", "04:1"], "01:1_01": "x"}}
+    store.async_load = AsyncMock(return_value=saved)
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+    # Act
+    await layout.async_load()
+    await layout.async_set_device_order("01:1_02", ["04:3"])
+
+    # Assert
+    order = {"01:1_00": ["04:2", "04:1"], "01:1_02": ["04:3"]}
+    assert layout.device_order == order
+    assert store.async_save.await_args.args[0]["device_order"] == order
 
 
 async def test_layout_loads_and_saves_zone_order() -> None:
@@ -66,7 +108,7 @@ async def test_manual_marks_are_saved_loaded_and_shown() -> None:
 
     # Act
     await layout.async_mark_manual(["04:1"])
-    layout.mark_tree(tree)
+    layout.mark_tree(tree, {})
 
     # Assert: marked in the tree and saved; others are not marked, and
     # a zone carries no mark
@@ -304,3 +346,108 @@ async def test_move_without_a_comment_captures_the_before_zone() -> None:
     assert kept == set()
     assert cleared == {"04:1"}
     assert layout.manual_devices == set()
+
+
+def _layout() -> PanelLayout:
+    """Return an empty layout whose store saves nothing."""
+    store = MagicMock(async_save=AsyncMock())
+    with patch.object(layout_mod, "Store", return_value=store):
+        return PanelLayout(MagicMock())
+
+
+def _placed(zone: str | None, **traits: str) -> dict:
+    """Return a schema with 04:1 in a zone (or an orphan) and its traits."""
+    zones: dict = {"00": {}, "03": {}, "04": {}}
+    if zone is not None:
+        zones[zone] = {"actuators": ["04:1"]}
+    return {
+        "01:1": {"zones": zones},
+        "orphans_heat": [] if zone else ["04:1"],
+        "04:1": traits,
+    }
+
+
+def _changes(layout: PanelLayout, schema: dict) -> list:
+    """Return the changes the tree gives for 04:1."""
+    tree = {"other_devices": [{"id": "04:1", "role": "other"}]}
+    layout.mark_tree(tree, schema)
+    return tree["other_devices"][0]["changes"]
+
+
+async def test_the_mark_lists_what_was_changed() -> None:
+    # Arrange
+    layout = _layout()
+    first = _placed("00", _class="TRV", _owner="me")
+    moved = _placed("03", _class="BDR", _owner="me")
+    last = _placed("04", _class="BDR", _owner="me", _name="Hall")
+
+    # Act: moved with another type, then moved again and named
+    await layout.async_mark_manual(["04:1"], first, moved)
+    await layout.async_mark_manual(["04:1"], moved, last)
+
+    # Assert: each from its first value; the owner was not changed
+    assert _changes(layout, last) == [
+        {"field": "zone", "from": "01:1_00", "to": "01:1_04"},
+        {"field": "type", "from": "TRV", "to": "BDR"},
+        {"field": "name", "from": None, "to": "Hall"},
+    ]
+
+
+async def test_a_change_not_made_by_hand_or_undone_is_not_listed() -> None:
+    # Arrange: only the zone and name were changed in the panel
+    layout = _layout()
+    old = _placed("00", _owner="me")
+    new = _placed(None, _owner="me", _name="Hall")
+    await layout.async_mark_manual(["04:1"], old, new)
+
+    # Act: the name is gone again, and the owner followed a gateway
+    changes = _changes(layout, _placed(None, _owner="other"))
+
+    # Assert
+    assert changes == [{"field": "zone", "from": "01:1_00", "to": None}]
+
+
+async def test_an_old_mark_lists_only_its_origin() -> None:
+    # Arrange: marked and moved before the changes were kept
+    layout = _layout()
+    layout.manual_devices = {"04:1"}
+    now = _placed("03", _name="Hall")
+
+    # Act / Assert: nothing is known without an origin
+    assert _changes(layout, now) == []
+
+    # Act / Assert: with one, the zone it came from
+    layout.device_origin = {"04:1": "00"}
+    zone = {"field": "zone", "from": "01:1_00", "to": "01:1_03"}
+    assert _changes(layout, now) == [zone]
+    orphan = {"field": "zone", "from": "01:1_00", "to": None}
+    assert _changes(layout, _placed(None)) == [orphan]
+
+    # Act / Assert: a new move still counts from the origin
+    later = _placed("04", _name="Hall")
+    await layout.async_mark_manual(["04:1"], now, later)
+    assert _changes(layout, later) == [{**zone, "to": "01:1_04"}]
+
+
+async def test_changes_are_saved_loaded_and_dropped_with_the_mark() -> None:
+    # Arrange
+    layout = _layout()
+    old, new = _placed("00"), _placed("03")
+    await layout.async_mark_manual(["04:1"], old, new)
+    saved = layout._store.async_save.await_args.args[0]
+
+    # Act: a restart
+    again = _layout()
+    again._store.async_load = AsyncMock(return_value=saved)
+    await again.async_load()
+
+    # Assert
+    assert saved["device_changes"] == {"04:1": {"zone": "01:1_00"}}
+    assert again.device_changes == saved["device_changes"]
+
+    # Act: put back where it came from
+    cleared = again.autoclear_manual_devices(old)
+
+    # Assert
+    assert cleared == {"04:1"}
+    assert again.device_changes == {}

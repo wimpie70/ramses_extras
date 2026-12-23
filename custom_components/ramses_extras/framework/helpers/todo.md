@@ -31,7 +31,7 @@ Major areas:
   - `helpers/config/core.py` (`ExtrasConfigManager`) re-implements overlapping config checks (`enabled` boolean, `min_value/max_value` relationship) and also contains convenience validators (`get_numeric_validation`, `get_boolean_validation`, `get_string_validation`) that overlap with `ConfigValidator`.
   - Features currently mix approaches:
     - `humidity_control/config.py` uses `ConfigValidator` + `ExtrasConfigManager.validate_config()`.
-    - `hello_world/config.py` uses voluptuous schema + `ExtrasConfigManager.validate_config()`.
+    - `hello_world/config.py` uses probatio schema + `ExtrasConfigManager.validate_config()`.
 
 - Proposed consolidation direction (low-risk) — done:
   - Keep the split by responsibility:
@@ -48,16 +48,16 @@ Major areas:
   - Keep the current safety rule noted in `SimpleEntityManager.validate_entities_on_startup()` (do not create entity-registry-only entries that become permanently unavailable).
 
 - Config schema consistency findings:
-  - The integration options UI is built with `vol.Schema` + HA selectors in the central `config_flow.py` and `framework/helpers/config_flow.py`.
-  - Feature-specific options steps (e.g. `features/default/config_flow.py`, `features/sensor_control/config_flow.py`) also build `vol.Schema` directly and delegate to the central flow.
+  - The integration options UI is built with `probatio.Schema` + HA selectors in the central `config_flow.py` and `framework/helpers/config_flow.py`.
+  - Feature-specific options steps (e.g. `features/default/config_flow.py`, `features/sensor_control/config_flow.py`) also build `probatio.Schema` directly and delegate to the central flow.
   - `ExtrasConfigManager.get_config_schema()` returns a JSON-schema-like dict, but there are no call sites consuming `get_config_schema()` in the config flow/options flow.
   - Some feature config modules define additional schemas (e.g. `features/hello_world/config.py` has `FEATURE_CONFIG_SCHEMA` / `OPTIONS_SCHEMA`), but these are validated at runtime and are not integrated into the options flow UI.
-  - Net effect: we currently have two schema representations (voluptuous vs JSON-schema-like dicts), but only voluptuous is used for the HA UI.
+  - Net effect: we currently have two schema representations (probatio vs JSON-schema-like dicts), but only probatio is used for the HA UI.
 
 - Proposed consolidation direction (low-risk) — done:
-  - `vol.Schema` (with selectors) is the single UI schema representation for Home Assistant flows.
+  - `probatio.Schema` (with selectors) is the single UI schema representation for Home Assistant flows.
   - `get_config_schema()` / `get_config_schema_dict()` had no consumers (no HA UI, no card/websocket call sites) and were removed — from `ExtrasConfigManager` and the `humidity_control`/`hello_world` overrides.
-  - Feature runtime validation keeps its two established patterns: voluptuous (`hello_world`) or `ConfigValidator` rules (`humidity_control`).
+  - Feature runtime validation keeps its two established patterns: probatio (`hello_world`) or `ConfigValidator` rules (`humidity_control`).
 
 - Error handling patterns findings:
   - Setup/orchestration paths generally aim to be resilient and continue operating with reduced functionality:

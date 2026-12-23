@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.framework.helpers.config.import_full import (
     RAMSES_EXTRAS_CONFIG_SCHEMA,
@@ -99,40 +99,44 @@ def register_test_validators():
 @pytest.fixture
 def register_test_schemas():
     """Register test schemas for feature validation tests."""
-    import voluptuous as vol
+    import probatio
 
     # Unregister any existing zones schema to avoid conflicts
     unregister_config_schema("zones")
 
     # Schema for zones feature section
-    zone_entry_schema = vol.Schema(
+    zone_entry_schema = probatio.Schema(
         {
-            vol.Required("zone_id"): str,
-            vol.Required("type"): vol.In(
+            probatio.Required("zone_id"): str,
+            probatio.Required("type"): probatio.In(
                 ["orcon_native", "custom_valve", "shelly_2pm_gen3"]
             ),
-            vol.Optional("min_position"): vol.All(int, vol.Range(min=0, max=100)),
-            vol.Optional("max_position"): vol.All(int, vol.Range(min=0, max=100)),
+            probatio.Optional("min_position"): probatio.All(
+                int, probatio.Range(min=0, max=100)
+            ),
+            probatio.Optional("max_position"): probatio.All(
+                int, probatio.Range(min=0, max=100)
+            ),
             # Allow additional fields for different valve types
-            vol.Optional("native_zone_id"): str,
-            vol.Optional("open_entity"): str,
-            vol.Optional("close_entity"): str,
-            vol.Optional("position_entity"): str,
-            vol.Optional("inlet_valve_entity"): str,
-            vol.Optional("outlet_valve_entity"): str,
-            vol.Optional("enabled"): bool,
-            vol.Optional("fan_id"): str,
+            probatio.Optional("native_zone_id"): str,
+            probatio.Optional("open_entity"): str,
+            probatio.Optional("close_entity"): str,
+            probatio.Optional("position_entity"): str,
+            probatio.Optional("inlet_valve_entity"): str,
+            probatio.Optional("outlet_valve_entity"): str,
+            probatio.Optional("enabled"): bool,
+            probatio.Optional("fan_id"): str,
         },
-        extra=vol.ALLOW_EXTRA,  # Allow extra fields for different valve types
+        extra=probatio.ALLOW_EXTRA,  # Allow extra fields for different valve types
     )
 
-    zones_schema = vol.Schema(
+    zones_schema = probatio.Schema(
         {
-            vol.Optional("FANs"): vol.Schema(
-                {str: [zone_entry_schema]}, extra=vol.PREVENT_EXTRA
+            probatio.Optional("FANs"): probatio.Schema(
+                {str: [zone_entry_schema]}, extra=probatio.PREVENT_EXTRA
             ),
         },
-        extra=vol.PREVENT_EXTRA,
+        extra=probatio.PREVENT_EXTRA,
     )
 
     # Register a simple zones validator that checks min/max position
@@ -289,7 +293,7 @@ def test_schema_validation_invalid_schema_version() -> None:
             "features": {},
         }
     }
-    with pytest.raises(vol.MultipleInvalid):
+    with pytest.raises(probatio.MultipleInvalid):
         RAMSES_EXTRAS_CONFIG_SCHEMA(config)
 
 

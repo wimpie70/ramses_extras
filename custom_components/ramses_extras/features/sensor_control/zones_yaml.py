@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import voluptuous as vol
+import probatio
 import yaml
 
 from ...framework.helpers.config.import_validation import (
@@ -18,57 +18,63 @@ from ...framework.helpers.config.import_validation import (
 from .const import FEATURE_ID
 
 # Schema for validating zone entries on import
-ZONE_ENTRY_SCHEMA = vol.Schema(
+ZONE_ENTRY_SCHEMA = probatio.Schema(
     {
-        vol.Required("zone_id"): str,
-        vol.Required("type"): vol.In(
+        probatio.Required("zone_id"): str,
+        probatio.Required("type"): probatio.In(
             ["orcon_native", "custom_valve", "shelly_2pm_gen3", "paired_valves"]
         ),
-        vol.Optional("enabled", default=True): bool,
-        vol.Optional("fan_id"): str,
+        probatio.Optional("enabled", default=True): bool,
+        probatio.Optional("fan_id"): str,
         # orcon_native specific
-        vol.Optional("native_zone_id"): vol.Maybe(str),
+        probatio.Optional("native_zone_id"): probatio.Maybe(str),
         # custom_valve / shelly_2pm_gen3 specific
-        vol.Optional("open_entity"): vol.Maybe(str),
-        vol.Optional("close_entity"): vol.Maybe(str),
-        vol.Optional("position_entity"): vol.Maybe(str),
+        probatio.Optional("open_entity"): probatio.Maybe(str),
+        probatio.Optional("close_entity"): probatio.Maybe(str),
+        probatio.Optional("position_entity"): probatio.Maybe(str),
         # paired_valves specific (inlet/outlet valve pairs)
-        vol.Optional("inlet_valve_entity"): vol.Maybe(str),
-        vol.Optional("outlet_valve_entity"): vol.Maybe(str),
-        vol.Optional("min_position", default=0): vol.All(
-            int, vol.Range(min=0, max=100)
+        probatio.Optional("inlet_valve_entity"): probatio.Maybe(str),
+        probatio.Optional("outlet_valve_entity"): probatio.Maybe(str),
+        probatio.Optional("min_position", default=0): probatio.All(
+            int, probatio.Range(min=0, max=100)
         ),
-        vol.Optional("max_position", default=100): vol.All(
-            int, vol.Range(min=0, max=100)
+        probatio.Optional("max_position", default=100): probatio.All(
+            int, probatio.Range(min=0, max=100)
         ),
         # extra_config for valve homing and behavior
-        vol.Optional("extra_config"): vol.Schema(
+        probatio.Optional("extra_config"): probatio.Schema(
             {
-                vol.Optional("home_mode"): vol.In(["always", "on_demand", "never"]),
-                vol.Optional("home_position"): vol.All(int, vol.Range(min=0, max=100)),
-                vol.Optional("home_tolerance"): vol.All(int, vol.Range(min=0, max=100)),
-                vol.Optional("home_timeout_s"): vol.All(
-                    vol.Coerce(float), vol.Range(min=0)
+                probatio.Optional("home_mode"): probatio.In(
+                    ["always", "on_demand", "never"]
                 ),
-                vol.Optional("home_poll_s"): vol.All(
-                    vol.Coerce(float), vol.Range(min=0.1)
+                probatio.Optional("home_position"): probatio.All(
+                    int, probatio.Range(min=0, max=100)
                 ),
-                vol.Optional("home_interval_s"): vol.All(
-                    vol.Coerce(float), vol.Range(min=0)
+                probatio.Optional("home_tolerance"): probatio.All(
+                    int, probatio.Range(min=0, max=100)
                 ),
-                vol.Optional("invert_logic"): bool,
+                probatio.Optional("home_timeout_s"): probatio.All(
+                    probatio.Coerce(float), probatio.Range(min=0)
+                ),
+                probatio.Optional("home_poll_s"): probatio.All(
+                    probatio.Coerce(float), probatio.Range(min=0.1)
+                ),
+                probatio.Optional("home_interval_s"): probatio.All(
+                    probatio.Coerce(float), probatio.Range(min=0)
+                ),
+                probatio.Optional("invert_logic"): bool,
             },
-            extra=vol.ALLOW_EXTRA,
+            extra=probatio.ALLOW_EXTRA,
         ),
     },
-    extra=vol.PREVENT_EXTRA,
+    extra=probatio.PREVENT_EXTRA,
 )
 
-ZONES_CONFIG_SCHEMA = vol.Schema(
+ZONES_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("version", default=1): int,
-        vol.Optional("fan_id"): str,
-        vol.Required("zones"): [ZONE_ENTRY_SCHEMA],
+        probatio.Optional("version", default=1): int,
+        probatio.Optional("fan_id"): str,
+        probatio.Required("zones"): [ZONE_ENTRY_SCHEMA],
     }
 )
 
@@ -162,7 +168,7 @@ def parse_zones_yaml(yaml_content: str) -> dict[str, Any]:
     # Validate against schema
     try:
         validated: dict[str, Any] = ZONES_CONFIG_SCHEMA(parsed)
-    except vol.MultipleInvalid as e:
+    except probatio.MultipleInvalid as e:
         raise ValueError(f"Schema validation failed: {e}") from e
 
     return validated

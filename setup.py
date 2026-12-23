@@ -19,7 +19,7 @@ setup(
     extras_require={
         "test": [
             "pytest>=9.2.0",
-            "pytest-cov>=7.0.0",
+            "pytest-cov>=7.1.0",
             "pytest-asyncio>=1.3.0",
             "pytest-mock>=3.10.0",
             "mypy>=1.19.0",

@@ -2,8 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.features.default.config_flow import (
     async_step_default_config,
@@ -48,7 +48,7 @@ async def test_async_step_default_config_pre(flow, helper):
     flow.async_show_form.assert_called_once()
     args = flow.async_show_form.call_args[1]
     assert args["step_id"] == "feature_config"
-    assert isinstance(args["data_schema"], vol.Schema)
+    assert isinstance(args["data_schema"], probatio.Schema)
     assert "info" in args["description_placeholders"]
 
 

@@ -2,8 +2,8 @@
 
 from unittest.mock import MagicMock
 
+import probatio
 import pytest
-import voluptuous as vol
 from homeassistant.helpers import selector
 
 from custom_components.ramses_extras.features.sensor_control.device_types import (
@@ -160,7 +160,7 @@ class TestFanHandler:
             schema, text = fan.build_group_schema(
                 stage, sources, abs_in, kind_opts, kind_opts_none, sel
             )
-            assert isinstance(schema, vol.Schema)
+            assert isinstance(schema, probatio.Schema)
             assert isinstance(text, str)
 
         with pytest.raises(ValueError):
@@ -190,7 +190,7 @@ class TestCo2Handler:
     def test_build_group_schema(self):
         """Test build_group_schema."""
         schema, text = co2.build_group_schema("co2", {}, {}, [], [], MagicMock())
-        assert isinstance(schema, vol.Schema)
+        assert isinstance(schema, probatio.Schema)
         assert "preview" in text
 
         with pytest.raises(ValueError):

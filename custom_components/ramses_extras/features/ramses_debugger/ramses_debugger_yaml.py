@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from ...framework.helpers.config.import_validation import (
     register_config_validator,
@@ -17,13 +17,13 @@ from .const import FEATURE_ID
 
 # Ramses Debugger YAML Schema
 
-RAMSES_DEBUGGER_CONFIG_SCHEMA = vol.Schema(
+RAMSES_DEBUGGER_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=False): bool,
-        vol.Optional("debug_level", default="info"): vol.In(
+        probatio.Optional("enabled", default=False): bool,
+        probatio.Optional("debug_level", default="info"): probatio.In(
             ["debug", "info", "warning", "error"]
         ),
-        vol.Optional("log_packets", default=False): bool,
+        probatio.Optional("log_packets", default=False): bool,
     }
 )
 

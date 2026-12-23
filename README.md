@@ -293,8 +293,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     of a zone, and can be put in another zone again.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
-    shows an orange **M**. Devices that only follow a gateway's new owner
-    are not marked.
+    shows an orange **M**. Hover over it to see what was changed: the
+    zone, type, name or owner, before → now. Devices that only follow a
+    gateway's new owner are not marked.
     A zone has no M: a zone name set with `_name` is marked by the tag icon
     after the name. The marks are kept by Ramses Extras, not in the
     schema: ramses_cc's `_skipped` trait would put the device on its block
@@ -314,6 +315,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     deleted from the schema comes back there, because the controller still
     has it: a sign that the schema and the system differ. They cannot be
     edited, only shown. The choice is kept in the browser.
+  - **Order the devices of a zone**: the ⇅ on the line between two devices of
+    the same type, such as two valves, swaps them. The zone's sensor always
+    comes first. Only the display order changes, for every browser and the
+    dashboard card, not the schema, so `ramses_cc` does not reload.
   - **Main controller**: with several controllers, the one marked **main**
     is the one `ramses_cc` puts the devices it accepts under. **Make main
     controller** (edit mode) sets it as `main_tcs` in the schema, after a
@@ -329,7 +334,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that on its Home row; in edit mode a **Use
   controller name** button puts the controller's name in the schema. The table
-  shows the zone a device was seen in next to its controller.
+  shows the zone a device was seen in next to its controller. A controller has
+  no parent, so its own **Bound to** is always –.
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.
@@ -340,7 +346,13 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   owner of a gateway that had one gives the new name to every device (and the
   schema's own owner) that had the previous owner. Any other
   device takes the owner of an accepted gateway, by default the first one's;
-  with gateways of different owners there is a dropdown to choose from. An
+  with gateways of different owners there is a dropdown to choose from. The
+  dropdown also shows for a device in the schema, a controller too, whose owner is
+  missing or is not one of these; the owner it has stays in the list. After
+  that a note says that `ramses_cc` updates the status later: press **Sync
+  topology** on the gateway twice, or wait, and do not press Accept. **Dismiss**
+  hides the note, which is needed when `ramses_cc` never corrects the status; it
+  shows again when another device needs it. An
   owner that is not the schema's own marks the device as another owner's, and
   `ramses_cc` then blocks it.
   The panel asks first when a gateway would get an owner other than the

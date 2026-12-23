@@ -14,7 +14,7 @@ import logging
 from copy import deepcopy
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import selector
 
@@ -190,9 +190,9 @@ async def async_step_temp_control_config(
         fan_options.append(
             selector.SelectOptionDict(value="done", label="✔ Done — finish")
         )
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("fan", default="done"): selector.SelectSelector(
+                probatio.Required("fan", default="done"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=fan_options,
                         mode=selector.SelectSelectorMode.LIST,
@@ -265,31 +265,31 @@ async def async_step_temp_control_config(
         return await _finish()
 
     is_enabled = device_id in _enabled_fans()
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
-            vol.Required("enabled", default=is_enabled): bool,
-            vol.Required(
+            probatio.Required("enabled", default=is_enabled): bool,
+            probatio.Required(
                 "comfort_delta_activate", default=defaults["comfort_delta_activate"]
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "comfort_delta_deactivate", default=defaults["comfort_delta_deactivate"]
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "cooling_delta_activate",
                 default=defaults["cooling_delta_activate"],
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "cooling_delta_deactivate",
                 default=defaults["cooling_delta_deactivate"],
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "min_outdoor_temp", default=defaults["min_outdoor_temp"]
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "min_bypass_mode_interval_seconds",
                 default=defaults["min_bypass_mode_interval_seconds"],
-            ): vol.Coerce(int),
-            vol.Required(
+            ): probatio.Coerce(int),
+            probatio.Required(
                 "default_desired_speed",
                 default=defaults["default_desired_speed"],
             ): selector.SelectSelector(
@@ -302,23 +302,23 @@ async def async_step_temp_control_config(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 "dewpoint_guard_enabled", default=defaults["dewpoint_guard_enabled"]
             ): bool,
-            vol.Required(
+            probatio.Required(
                 "dewpoint_margin_c", default=defaults["dewpoint_margin_c"]
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "supply_cooler_delta_activate",
                 default=defaults["supply_cooler_delta_activate"],
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "supply_cooler_delta_deactivate",
                 default=defaults["supply_cooler_delta_deactivate"],
-            ): vol.Coerce(float),
-            vol.Required(
+            ): probatio.Coerce(float),
+            probatio.Required(
                 "min_supply_temp", default=defaults["min_supply_temp"]
-            ): vol.Coerce(float),
+            ): probatio.Coerce(float),
         }
     )
 
