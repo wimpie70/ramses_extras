@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -53,18 +52,13 @@ def get_device_entities(hass: HomeAssistant, device_id: str) -> list[dict[str, A
         return []
 
     matching_device_entry_ids: set[str] = set()
-    # Try different API versions for DeviceRegistry
-    devices_iter: Iterable[dr.DeviceEntry]
-    if hasattr(device_reg, "async_get_devices"):
-        devices_iter = device_reg.async_get_devices()
-    elif hasattr(device_reg, "devices"):
-        from ...framework.helpers.device.core import iter_registry_device_entries
+    # NOTE: do not use ``device_reg.async_get_devices()`` for iteration — in
+    # current HA core it is a filtered search API that returns an empty list
+    # when called without identifiers/connections.  The shared helper abstracts
+    # the iteration differences across HA versions (.devices mapping vs view).
+    from ...framework.helpers.device.core import iter_registry_device_entries
 
-        devices_iter = iter_registry_device_entries(device_reg)
-    else:
-        return []
-
-    for dev in devices_iter:
+    for dev in iter_registry_device_entries(device_reg):
         for domain, identifier in dev.identifiers:
             if domain != "ramses_cc":
                 continue
