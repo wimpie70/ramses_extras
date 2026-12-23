@@ -210,8 +210,9 @@ Every gateway (HGI) with:
 - type, name and id; ✎ to [name it](#name-a-controller-gateway-or-device);
 - its transport: **SERIAL** (USB) or **MQTT**;
 - **active**: the gateway `ramses_cc` sends through;
-- **connected** or **not connected**, its port or MQTT address, packets
-  received and the time of the last one;
+- **connected** or **not connected**, its port or MQTT address (a user name
+  and password in it show as `***`), packets received and the time of the last
+  one;
 - **OK** or **problem**: its status sensor.
 
 Three buttons act on the whole system. Home Assistant has the same ones on each
@@ -297,10 +298,15 @@ The cog button on a zone opens **Edit device** for the devices of that zone:
   sensor or an actuator.
 - **Take out of zone**: moves it to _Other devices_ (`orphans_heat`), out of
   every zone.
-- **Save** applies the zone and type and closes; **Cancel** closes. With a name
-  typed but not saved, the dialog asks you to save the name first.
+- **Save** applies the zone and type and closes. **Cancel**, Escape or a click
+  beside the dialog closes it without saving. With a name typed but not saved,
+  Save, Take out of zone and picking another device ask you to save the name
+  first.
 
-RAMSES RF reloads after each save. A save made while it reloads shows
+A radiator valve that is also the zone's sensor stays its sensor when you save.
+
+RAMSES RF reloads after each save that changes something. Meanwhile the zones
+stay on the screen, with a note above them. A save made while it reloads shows
 **Saving…** and goes through once it is back.
 
 On a computer you can also drag a device from one zone onto another, or onto
@@ -786,6 +792,11 @@ dashboard.
 - The panel reloads its data every **30 s**, and at once with ⟳ or after an
   edit; the dashboard card every **60 s**. Temperatures, demand and modes
   update live with the entity states.
+- The view is only drawn again when something on it changes, and not while you
+  click, drag a device, have a mode list or a dialog open, or type an owner.
+- While `ramses_cc` starts or reloads, the last known system stays on the
+  screen with a note, and updates as soon as `ramses_cc` is back. An error shows
+  when that takes more than a minute.
 - Home draws at once from the last known system (kept in the browser), then
   refreshes.
 - Each tab has its own browser history entry (`#home`, `#devices`,
