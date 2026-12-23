@@ -89,9 +89,14 @@ class RamsesRfUiHomeCard extends HTMLElement {
     else this._queue();
   }
 
+  /** Set by Home Assistant: "panel" when the card is a whole view. */
+  set layout(layout) {
+    this.toggleAttribute("page", layout === "panel");
+  }
+
   connectedCallback() {
     const again = Boolean(this._hass);
-    adoptEarlyProps(this, ["hass"]);
+    adoptEarlyProps(this, ["hass", "layout"]);
     this._timer = setInterval(() => this._fetch(), TREE_REFRESH_MS);
     // Back on the page: what changed meanwhile.
     if (again) this._fetch();
@@ -213,10 +218,26 @@ const CARD_STYLE = `
     margin: 0; padding: 16px 16px 0; font-size: 24px; font-weight: 400;
   }
   .content { padding: 12px; }
-  .system { border: none; padding: 4px; margin-bottom: 8px; }
-  .system + .system {
+  :host(:not([page])) .system {
+    border: none; padding: 4px; margin-bottom: 8px;
+  }
+  :host(:not([page])) .system + .system {
     border-top: 1px solid var(--divider-color); border-radius: 0;
     padding-top: 16px;
+  }
+  /* A whole view: as the Home tab of the panel, with its page padding and
+     no card around it. Home Assistant takes the round corners of all
+     cards in such a view away, and keeps them to restore. */
+  :host([page]) ha-card {
+    --ha-card-border-radius: var(--restore-card-border-radius, 12px);
+    background: none; border: none; box-shadow: none; overflow: visible;
+  }
+  :host([page]) .content { padding: 16px; }
+  @media (max-width: 600px) {
+    :host([page]) .content { padding: 10px; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    :host([page]) .content { padding: 8px 10px; }
   }
 `;
 
@@ -230,16 +251,17 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
       // An empty dashboard still shows the card's own error.
     }
     const card = (extra = {}) => ({ type: `custom:${CARD}`, ...extra });
-    const view = (title, path, cards, icon) => ({
+    // A panel view: the card over the whole page. In a sections view the one
+    // section would be a single column, as wide as a phone on any screen.
+    const view = (title, path, viewCard, icon) => ({
       title,
       path,
       icon,
-      type: "sections",
-      max_columns: 4,
-      sections: [{ type: "grid", cards }],
+      type: "panel",
+      cards: [viewCard],
     });
     const views = [
-      view("Home", "home", [card()], "ramses:logo"),
+      view("Home", "home", card(), "ramses:logo"),
     ];
     if (tree.systems.length > 1) {
       for (const sys of tree.systems) {
@@ -247,7 +269,7 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
           view(
             systemName(hass, sys),
             sys.id.replace(/[^0-9a-z]/gi, "_"),
-            [card({ controller: sys.id })],
+            card({ controller: sys.id }),
           ),
         );
       }

@@ -740,7 +740,7 @@ phone_columns: 2 # optional, zones per row on a phone: 1 or 2
 
 The card shows the controllers, zones, devices and hot water, the controller
 picker (with more than one controller), _Gateways_ and _Other devices_. It takes the full
-width of a sections view, and refreshes its data every 60 s; temperatures,
+width of its section, and refreshes its data every 60 s; temperatures,
 demand and modes update live.
 
 ### What it does not do
@@ -781,8 +781,9 @@ show_other_devices: false
 phone_columns: 1
 ```
 
-The card is wide: put it in a **sections** view, or a **panel** view to give
-it the whole screen.
+The card is wide. A **panel** view gives it the whole screen, without a box
+around it, just like the Home tab of the panel. In a **sections** view it is as
+wide as its section: make that one wider in the section's settings.
 
 ## The dashboard
 
@@ -813,6 +814,9 @@ _The view of the "Annex" controller._
 
 With one controller there is only the Home view.
 
+Every view fills the page and adapts to the screen as the Home tab of the panel
+does: more zones side by side on a wide screen, fewer on a phone.
+
 ### It keeps itself up to date
 
 The dashboard is not stored as cards: it is built from your system each time
@@ -826,7 +830,8 @@ dashboard**) and choose **Take control**. Home Assistant then turns it into a
 normal dashboard with the same views and cards, which you can edit as you
 like. From then on it is no longer built from your system: a new controller
 gets no view of its own until you add one (copy a view and set its card's
-`controller`). To get the automatic dashboard back, add a new **RAMSES RF UI**
+`controller`). The views are **panel** views, which hold one card each: add a
+view for other cards. To get the automatic dashboard back, add a new **RAMSES RF UI**
 dashboard.
 
 ---
