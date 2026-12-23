@@ -409,3 +409,20 @@ def test_controller_gateway_and_device_carry_their_schema_name() -> None:
         "04:157419": "Hall",
         "18:109940": "MQTT",
     }
+
+
+def test_a_controller_gets_no_zone_hint() -> None:
+    # Arrange: the scan has a TRV the controller controls in bound_to
+    seen = {"bound_to": "04:120170", "zone_index": "00"}
+
+    # Act
+    hints = scan_zone_hints(
+        [
+            {"device_id": "01:087800", **seen},
+            {"device_id": "23:087800", **seen},
+            {"device_id": "22:014440", "bound_to": "01:087800", "zone_index": "00"},
+        ]
+    )
+
+    # Assert
+    assert hints == {"22:014440": ("01:087800", "00")}
