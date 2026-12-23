@@ -3,8 +3,8 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.const import DOMAIN
 from custom_components.ramses_extras.features.sensor_control.config_flow import (

@@ -5,7 +5,7 @@ import re
 from copy import deepcopy
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import selector
 
@@ -422,9 +422,9 @@ async def async_step_sensor_control_config(
             flow._sensor_control_stage = "configure_device"
             return await async_step_sensor_control_config(flow, None)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("device_id"): selector.SelectSelector(
+                probatio.Required("device_id"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=device_options,
                         multiple=False,
@@ -617,9 +617,9 @@ async def async_step_sensor_control_config(
 
         group_options = handler.get_group_options(selected_device_id)
 
-        menu_schema = vol.Schema(
+        menu_schema = probatio.Schema(
             {
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=group_options,
                         multiple=False,
@@ -813,9 +813,9 @@ async def async_step_sensor_control_config(
             else info_texts.get("no_area_sensors", "No area sensors configured.")
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -841,7 +841,7 @@ async def async_step_sensor_control_config(
                         mode=selector.SelectSelectorMode.LIST,
                     )
                 ),
-                vol.Optional("area_id"): selector.SelectSelector(
+                probatio.Optional("area_id"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=area_sensor_select_options,
                         mode=selector.SelectSelectorMode.DROPDOWN,
@@ -1080,24 +1080,24 @@ async def async_step_sensor_control_config(
             selector.EntitySelectorConfig(domain=["sensor", "number", "input_number"])
         )
         temp_key = (
-            vol.Optional("temperature_entity")
+            probatio.Optional("temperature_entity")
             if not temp_default
-            else vol.Required("temperature_entity", default=temp_default)
+            else probatio.Required("temperature_entity", default=temp_default)
         )
         humidity_key = (
-            vol.Optional("humidity_entity")
+            probatio.Optional("humidity_entity")
             if not humidity_default
-            else vol.Required("humidity_entity", default=humidity_default)
+            else probatio.Required("humidity_entity", default=humidity_default)
         )
         co2_key = (
-            vol.Optional("co2_entity")
+            probatio.Optional("co2_entity")
             if co2_default is None
-            else vol.Optional("co2_entity", default=co2_default)
+            else probatio.Optional("co2_entity", default=co2_default)
         )
         comfort_temp_entity_key = (
-            vol.Optional("comfort_temperature_entity")
+            probatio.Optional("comfort_temperature_entity")
             if comfort_temp_entity_default is None
-            else vol.Optional(
+            else probatio.Optional(
                 "comfort_temperature_entity",
                 default=comfort_temp_entity_default,
             )
@@ -1116,17 +1116,17 @@ async def async_step_sensor_control_config(
         zone_options.insert(0, selector.SelectOptionDict(value="", label="(no zone)"))
 
         zone_key = (
-            vol.Optional("zone_id")
+            probatio.Optional("zone_id")
             if not zone_default
-            else vol.Optional("zone_id", default=zone_default)
+            else probatio.Optional("zone_id", default=zone_default)
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "area_id", default=area_id_default
                 ): selector.TextSelector(),
-                vol.Required(
+                probatio.Required(
                     "area_sensor_enabled",
                     default=bool(
                         selected_area_sensor.get("enabled", True)
@@ -1146,7 +1146,7 @@ async def async_step_sensor_control_config(
                         domain=["sensor", "number", "input_number", "climate"]
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     "trigger_on_high_humidity",
                     default=bool(
                         selected_area_sensor.get("trigger_on_high_humidity", False)
@@ -1154,7 +1154,7 @@ async def async_step_sensor_control_config(
                         else False
                     ),
                 ): bool,
-                vol.Required(
+                probatio.Required(
                     "weight",
                     default=float(
                         selected_area_sensor.get("weight", 1.0)
@@ -1169,15 +1169,15 @@ async def async_step_sensor_control_config(
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     "spike_rise_percent",
                     default=float(
                         selected_area_sensor.get("spike_rise_percent", 10.0)
                         if selected_area_sensor
                         else 10.0
                     ),
-                ): vol.All(vol.Coerce(float), vol.Range(min=1, max=100)),
-                vol.Required(
+                ): probatio.All(probatio.Coerce(float), probatio.Range(min=1, max=100)),
+                probatio.Required(
                     "spike_window_minutes",
                     default=int(
                         selected_area_sensor.get("spike_window_minutes", 3)
@@ -1192,7 +1192,7 @@ async def async_step_sensor_control_config(
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     "spike_ignore_outdoor",
                     default=bool(
                         selected_area_sensor.get("spike_ignore_outdoor", False)
@@ -1200,7 +1200,7 @@ async def async_step_sensor_control_config(
                         else False
                     ),
                 ): bool,
-                vol.Required(
+                probatio.Required(
                     "area_co2_enabled",
                     default=bool(
                         selected_area_sensor.get("area_co2_enabled", False)
@@ -1209,31 +1209,33 @@ async def async_step_sensor_control_config(
                     ),
                 ): bool,
                 co2_key: area_sensor_selector,
-                vol.Required(
+                probatio.Required(
                     "co2_threshold",
                     default=int(
                         selected_area_sensor.get("co2_threshold", 800)
                         if selected_area_sensor
                         else 800
                     ),
-                ): vol.All(vol.Coerce(int), vol.Range(min=400, max=2000)),
-                vol.Required(
+                ): probatio.All(
+                    probatio.Coerce(int), probatio.Range(min=400, max=2000)
+                ),
+                probatio.Required(
                     "co2_high_threshold",
                     default=int(
                         selected_area_sensor.get("co2_high_threshold", 0)
                         if selected_area_sensor
                         else 0
                     ),
-                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=2500)),
-                vol.Required(
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=2500)),
+                probatio.Required(
                     "overrun_minutes",
                     default=int(
                         selected_area_sensor.get("overrun_minutes", -1)
                         if selected_area_sensor
                         else -1
                     ),
-                ): vol.All(vol.Coerce(int), vol.Range(min=-1, max=120)),
-                vol.Required(
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=-1, max=120)),
+                probatio.Required(
                     "overrun_speed",
                     default=str(
                         selected_area_sensor.get("overrun_speed", "inherit")
@@ -1310,9 +1312,9 @@ async def async_step_sensor_control_config(
             "avg": "Average of all sensors",
             "weighted": "Weighted average",
         }
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     "aggregation_strategy",
                     default=current_strategy,
                 ): selector.SelectSelector(
@@ -1424,9 +1426,9 @@ async def async_step_sensor_control_config(
             else "No zones configured."
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(value="add", label="Add zone"),
@@ -1439,7 +1441,7 @@ async def async_step_sensor_control_config(
                         mode=selector.SelectSelectorMode.LIST,
                     )
                 ),
-                vol.Optional("zone_id"): selector.SelectSelector(
+                probatio.Optional("zone_id"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=zone_select_options,
                         mode=selector.SelectSelectorMode.DROPDOWN,
@@ -1593,13 +1595,17 @@ async def async_step_sensor_control_config(
         ]
 
         schema_fields: dict[Any, Any] = {
-            vol.Required("zone_id", default=zone_id_default): selector.TextSelector(),
-            vol.Required("type", default=zone_type_default): selector.SelectSelector(
+            probatio.Required(
+                "zone_id", default=zone_id_default
+            ): selector.TextSelector(),
+            probatio.Required(
+                "type", default=zone_type_default
+            ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=type_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 "enabled", default=enabled_default
             ): selector.BooleanSelector(),
         }
@@ -1615,25 +1621,25 @@ async def async_step_sensor_control_config(
         min_default = existing_zone.get("min_position", 0) if existing_zone else 0
         max_default = existing_zone.get("max_position", 100) if existing_zone else 100
 
-        schema_fields[vol.Optional("inlet_valve_entity", default=inlet_default)] = (
-            cover_selector
-        )
-        schema_fields[vol.Optional("outlet_valve_entity", default=outlet_default)] = (
-            cover_selector
-        )
-        schema_fields[vol.Optional("min_position", default=min_default)] = (
+        schema_fields[
+            probatio.Optional("inlet_valve_entity", default=inlet_default)
+        ] = cover_selector
+        schema_fields[
+            probatio.Optional("outlet_valve_entity", default=outlet_default)
+        ] = cover_selector
+        schema_fields[probatio.Optional("min_position", default=min_default)] = (
             selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0, max=100, step=1)
             )
         )
-        schema_fields[vol.Optional("max_position", default=max_default)] = (
+        schema_fields[probatio.Optional("max_position", default=max_default)] = (
             selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0, max=100, step=1)
             )
         )
 
         # Extra config fields for valve homing and behavior
-        schema_fields[vol.Optional("home_mode", default=home_mode_default)] = (
+        schema_fields[probatio.Optional("home_mode", default=home_mode_default)] = (
             selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=[
@@ -1645,36 +1651,36 @@ async def async_step_sensor_control_config(
                 )
             )
         )
-        schema_fields[vol.Optional("home_position", default=home_position_default)] = (
-            selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0, max=100, step=1)
-            )
-        )
         schema_fields[
-            vol.Optional("home_tolerance", default=home_tolerance_default)
+            probatio.Optional("home_position", default=home_position_default)
         ] = selector.NumberSelector(
             selector.NumberSelectorConfig(min=0, max=100, step=1)
         )
         schema_fields[
-            vol.Optional("home_timeout_s", default=home_timeout_s_default)
+            probatio.Optional("home_tolerance", default=home_tolerance_default)
+        ] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=0, max=100, step=1)
+        )
+        schema_fields[
+            probatio.Optional("home_timeout_s", default=home_timeout_s_default)
         ] = selector.NumberSelector(
             selector.NumberSelectorConfig(min=0, max=300, step=1)
         )
-        schema_fields[vol.Optional("home_poll_s", default=home_poll_s_default)] = (
+        schema_fields[probatio.Optional("home_poll_s", default=home_poll_s_default)] = (
             selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0.1, max=5, step=0.1)
             )
         )
         schema_fields[
-            vol.Optional("home_interval_s", default=home_interval_s_default)
+            probatio.Optional("home_interval_s", default=home_interval_s_default)
         ] = selector.NumberSelector(
             selector.NumberSelectorConfig(min=0, max=60, step=1)
         )
-        schema_fields[vol.Optional("invert_logic", default=invert_logic_default)] = (
-            selector.BooleanSelector()
-        )
+        schema_fields[
+            probatio.Optional("invert_logic", default=invert_logic_default)
+        ] = selector.BooleanSelector()
 
-        schema = vol.Schema(schema_fields)
+        schema = probatio.Schema(schema_fields)
 
         info_text = (
             f"{'Edit' if existing_zone else 'Add'} Zone\n\n"
@@ -1866,9 +1872,9 @@ async def async_step_sensor_control_config(
 
         zone_info = "\n".join(zone_info_lines)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("confirm"): selector.SelectSelector(
+                probatio.Required("confirm"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(value="save", label="Save zone"),
@@ -1912,12 +1918,12 @@ async def async_step_sensor_control_config(
         normalized_fan_id = normalize_device_id(selected_device_id)
         yaml_content = export_zones_to_yaml(fan_zones, normalized_fan_id)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional("yaml_preview"): selector.TextSelector(
+                probatio.Optional("yaml_preview"): selector.TextSelector(
                     selector.TextSelectorConfig(multiline=True)
                 ),
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -2014,15 +2020,15 @@ async def async_step_sensor_control_config(
                     except ValueError as e:
                         import_errors["yaml_content"] = str(e)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("yaml_content"): selector.TextSelector(
+                probatio.Required("yaml_content"): selector.TextSelector(
                     selector.TextSelectorConfig(multiline=True)
                 ),
-                vol.Required(
+                probatio.Required(
                     "overwrite_existing", default=False
                 ): selector.BooleanSelector(),
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(
@@ -2125,9 +2131,9 @@ async def async_step_sensor_control_config(
             "\n".join(rem_descriptions) if rem_descriptions else "No REMs configured."
         )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required("action"): selector.SelectSelector(
+                probatio.Required("action"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(value="add", label="Add REM"),
@@ -2140,7 +2146,7 @@ async def async_step_sensor_control_config(
                         mode=selector.SelectSelectorMode.LIST,
                     )
                 ),
-                vol.Optional("rem_id"): selector.SelectSelector(
+                probatio.Optional("rem_id"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=rem_select_options,
                         mode=selector.SelectSelectorMode.DROPDOWN,
@@ -2522,9 +2528,9 @@ async def _async_handle_rems_menu(
         selector.SelectOptionDict(value="back", label="⬅️ Back to groups")
     )
 
-    menu_schema = vol.Schema(
+    menu_schema = probatio.Schema(
         {
-            vol.Required("action"): selector.SelectSelector(
+            probatio.Required("action"): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=menu_options,
                     mode=selector.SelectSelectorMode.LIST,
@@ -2692,9 +2698,9 @@ async def _async_handle_rems_edit(
         ],
     ]
 
-    zone_key: Any = vol.Optional("zone_id")
+    zone_key: Any = probatio.Optional("zone_id")
     if zone_default:
-        zone_key = vol.Optional("zone_id", default=zone_default)
+        zone_key = probatio.Optional("zone_id", default=zone_default)
 
     # Get discovered REM options for the combobox
     rem_options = _get_rem_device_options(flow.hass)
@@ -2702,16 +2708,18 @@ async def _async_handle_rems_edit(
     # Get area_id options from configured area sensors
     area_id_options = _get_area_id_options(options, selected_device_id)
 
-    schema = vol.Schema(
+    schema = probatio.Schema(
         {
-            vol.Required("rem_id", default=rem_id_default): selector.SelectSelector(
+            probatio.Required(
+                "rem_id", default=rem_id_default
+            ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=rem_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                     custom_value=True,
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 "enabled",
                 default=enabled_default,
             ): selector.BooleanSelector(),
@@ -2720,14 +2728,14 @@ async def _async_handle_rems_edit(
                     options=zone_options, mode=selector.SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Optional("area_id", default=area_default): selector.SelectSelector(
+            probatio.Optional("area_id", default=area_default): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=area_id_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                     custom_value=True,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "manual_timeout",
                 default=manual_timeout_default,
             ): selector.NumberSelector(
@@ -2739,7 +2747,7 @@ async def _async_handle_rems_edit(
                     mode=selector.NumberSelectorMode.BOX,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "revert_mode",
                 default=revert_mode_default,
             ): selector.SelectSelector(
@@ -2755,7 +2763,7 @@ async def _async_handle_rems_edit(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(
+            probatio.Optional(
                 "revert_boost",
                 default=revert_boost_default,
             ): selector.SelectSelector(

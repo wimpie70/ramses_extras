@@ -2220,8 +2220,8 @@ class SimpleEntityManager:
 ```python
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/default/get_bound_rem",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "ramses_extras/default/get_bound_rem",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -2384,7 +2384,7 @@ async def validate_entities_on_startup(self) -> None:
 ## 13.3. Security Considerations
 
 ### Input Validation
-- Voluptuous schema validation for all WebSocket parameters
+- Probatio schema validation for all WebSocket parameters
 - Entity name validation with automatic format detection
 - Device ID validation and sanitization
 

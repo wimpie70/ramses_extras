@@ -36,7 +36,7 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Final
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -155,7 +155,7 @@ def _coordinator_for(
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): WS_DISCOVERY_DEVICES})
+@websocket_api.websocket_command({probatio.Required("type"): WS_DISCOVERY_DEVICES})
 @callback
 def ws_discovery_devices(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
@@ -214,8 +214,8 @@ def ws_discovery_devices(
 # this returns only the structure of the systems, no settings.
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_SYSTEMS_TREE,
-        vol.Optional("include_runtime", default=False): bool,
+        probatio.Required("type"): WS_SYSTEMS_TREE,
+        probatio.Optional("include_runtime", default=False): bool,
     }
 )
 @callback
@@ -396,9 +396,9 @@ def zone_name_mismatches(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_WEAK_SIGNAL,
-        vol.Required("device_id"): str,
-        vol.Required("action"): vol.In(WEAK_SIGNAL_ACTIONS),
+        probatio.Required("type"): WS_WEAK_SIGNAL,
+        probatio.Required("device_id"): str,
+        probatio.Required("action"): probatio.In(WEAK_SIGNAL_ACTIONS),
     }
 )
 @websocket_api.async_response
@@ -441,11 +441,11 @@ async def ws_weak_signal(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_ZONE_ASSIGN,
-        vol.Required("device_id"): str,
-        vol.Required("device_type"): vol.In(list(ZONE_DEVICE_TYPES)),
-        vol.Required("controller_id"): str,
-        vol.Required("zone_idx"): str,
+        probatio.Required("type"): WS_ZONE_ASSIGN,
+        probatio.Required("device_id"): str,
+        probatio.Required("device_type"): probatio.In(list(ZONE_DEVICE_TYPES)),
+        probatio.Required("controller_id"): str,
+        probatio.Required("zone_idx"): str,
     }
 )
 @websocket_api.async_response
@@ -538,11 +538,11 @@ async def _save_schema(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_ZONE_ADD,
-        vol.Required("controller_id"): str,
-        vol.Required("zone_idx"): str,
-        vol.Optional("zone_class"): vol.In(list(ZONE_CLASSES)),
-        vol.Optional("zone_name"): str,
+        probatio.Required("type"): WS_ZONE_ADD,
+        probatio.Required("controller_id"): str,
+        probatio.Required("zone_idx"): str,
+        probatio.Optional("zone_class"): probatio.In(list(ZONE_CLASSES)),
+        probatio.Optional("zone_name"): str,
     }
 )
 @websocket_api.async_response
@@ -588,9 +588,9 @@ async def ws_zone_add(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_ZONE_DELETE,
-        vol.Required("controller_id"): str,
-        vol.Required("zone_idx"): str,
+        probatio.Required("type"): WS_ZONE_DELETE,
+        probatio.Required("controller_id"): str,
+        probatio.Required("zone_idx"): str,
     }
 )
 @websocket_api.async_response
@@ -665,10 +665,10 @@ def _with_owner(devices: list[_Entry], schema: Any) -> list[_Entry]:
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_DEVICE_OWNER,
-        vol.Required("device_id"): str,
-        vol.Required("owner"): str,
-        vol.Optional("set_root", default=False): bool,
+        probatio.Required("type"): WS_DEVICE_OWNER,
+        probatio.Required("device_id"): str,
+        probatio.Required("owner"): str,
+        probatio.Optional("set_root", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -720,8 +720,8 @@ async def ws_device_owner(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_SET_MAIN_TCS,
-        vol.Required("controller_id"): str,
+        probatio.Required("type"): WS_SET_MAIN_TCS,
+        probatio.Required("controller_id"): str,
     }
 )
 @websocket_api.async_response
@@ -758,9 +758,9 @@ async def ws_set_main_tcs(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_ZONE_USE_NAME,
-        vol.Required("controller_id"): str,
-        vol.Required("zone_idx"): str,
+        probatio.Required("type"): WS_ZONE_USE_NAME,
+        probatio.Required("controller_id"): str,
+        probatio.Required("zone_idx"): str,
     }
 )
 @websocket_api.async_response
@@ -814,9 +814,9 @@ async def ws_zone_use_name(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_DEVICE_NAME,
-        vol.Required("device_id"): vol.Match(r"^\d\d:\d{6}$"),
-        vol.Required("name"): str,
+        probatio.Required("type"): WS_DEVICE_NAME,
+        probatio.Required("device_id"): probatio.Match(r"^\d\d:\d{6}$"),
+        probatio.Required("name"): str,
     }
 )
 @websocket_api.async_response
@@ -864,10 +864,10 @@ async def ws_device_name(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_ZONE_RENAME,
-        vol.Required("controller_id"): str,
-        vol.Required("zone_idx"): str,
-        vol.Required("name"): str,
+        probatio.Required("type"): WS_ZONE_RENAME,
+        probatio.Required("controller_id"): str,
+        probatio.Required("zone_idx"): str,
+        probatio.Required("name"): str,
     }
 )
 @websocket_api.async_response
@@ -908,7 +908,7 @@ async def ws_zone_rename(
 
 @websocket_api.require_admin
 @websocket_api.websocket_command(
-    {vol.Required("type"): WS_ZONE_REMOVE, vol.Required("device_id"): str}
+    {probatio.Required("type"): WS_ZONE_REMOVE, probatio.Required("device_id"): str}
 )
 @websocket_api.async_response
 async def ws_zone_remove(
@@ -946,9 +946,9 @@ async def ws_zone_remove(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_ZONE_ORDER,
-        vol.Required("controller_id"): str,
-        vol.Required("order"): [str],
+        probatio.Required("type"): WS_ZONE_ORDER,
+        probatio.Required("controller_id"): str,
+        probatio.Required("order"): [str],
     }
 )
 @websocket_api.async_response
@@ -983,9 +983,9 @@ async def ws_zone_order(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_DEVICE_ORDER,
-        vol.Required("zone_id"): str,
-        vol.Required("order"): [str],
+        probatio.Required("type"): WS_DEVICE_ORDER,
+        probatio.Required("zone_id"): str,
+        probatio.Required("order"): [str],
     }
 )
 @websocket_api.async_response
@@ -1026,8 +1026,7 @@ def _schema_problem(schema: dict[str, Any]) -> str | None:
     raw = {k: v for k, v in schema.items() if k != SZ_DEVICE_COMMENTS}
     try:
         SCH_GLOBAL_SCHEMAS(STRIP_TRAITS(raw))
-    # ramses_rf validates with probatio, whose errors are not
-    # voluptuous's.
+    # Whatever goes wrong, the schema is not saved.
     except Exception as err:  # noqa: BLE001
         return f"The new schema is not valid: {getattr(err, 'msg', err)}"
     return None

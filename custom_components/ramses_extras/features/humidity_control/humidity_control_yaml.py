@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from ...framework.helpers.config.import_validation import (
     register_config_schema,
@@ -19,27 +19,27 @@ from .const import FEATURE_ID
 
 # Humidity Control YAML Schemas
 
-HUMIDITY_FAN_CONFIG_SCHEMA = vol.Schema(
+HUMIDITY_FAN_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=True): bool,
-        vol.Optional("automation_enabled", default=False): bool,
-        vol.Optional("default_min_humidity", default=40.0): vol.All(
-            vol.Coerce(float), vol.Range(min=0, max=100)
+        probatio.Optional("enabled", default=True): bool,
+        probatio.Optional("automation_enabled", default=False): bool,
+        probatio.Optional("default_min_humidity", default=40.0): probatio.All(
+            probatio.Coerce(float), probatio.Range(min=0, max=100)
         ),
-        vol.Optional("default_max_humidity", default=60.0): vol.All(
-            vol.Coerce(float), vol.Range(min=0, max=100)
+        probatio.Optional("default_max_humidity", default=60.0): probatio.All(
+            probatio.Coerce(float), probatio.Range(min=0, max=100)
         ),
-        vol.Optional("indoor_sensor_entity"): str,
-        vol.Optional("outdoor_sensor_entity"): str,
-        vol.Optional("max_runtime_minutes", default=120): vol.All(
-            int, vol.Range(min=10, max=480)
+        probatio.Optional("indoor_sensor_entity"): str,
+        probatio.Optional("outdoor_sensor_entity"): str,
+        probatio.Optional("max_runtime_minutes", default=120): probatio.All(
+            int, probatio.Range(min=10, max=480)
         ),
-        vol.Optional("cooldown_period_minutes", default=15): int,
+        probatio.Optional("cooldown_period_minutes", default=15): int,
     }
 )
 
-HUMIDITY_CONTROL_CONFIG_SCHEMA = vol.Schema(
-    {vol.Required("FANs"): {str: HUMIDITY_FAN_CONFIG_SCHEMA}}
+HUMIDITY_CONTROL_CONFIG_SCHEMA = probatio.Schema(
+    {probatio.Required("FANs"): {str: HUMIDITY_FAN_CONFIG_SCHEMA}}
 )
 
 

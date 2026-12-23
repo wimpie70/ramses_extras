@@ -15,7 +15,7 @@ including toggle switch and get switch state commands for frontend integration.
 import logging
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
@@ -64,9 +64,9 @@ def _get_entities_manager(hass: HomeAssistant) -> Any:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/hello_world/toggle_switch",
-        vol.Required("device_id"): str,
-        vol.Required("state"): vol.In([True, False]),
+        probatio.Required("type"): "ramses_extras/hello_world/toggle_switch",
+        probatio.Required("device_id"): str,
+        probatio.Required("state"): probatio.In([True, False]),
     }
 )
 @websocket_api.async_response
@@ -210,8 +210,8 @@ async def ws_toggle_switch(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/hello_world/get_switch_state",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "ramses_extras/hello_world/get_switch_state",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response

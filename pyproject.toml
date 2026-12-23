@@ -6,10 +6,10 @@ authors = ["Willem (wimpie70)"]
 
 [tool.poetry.dependencies]
 python = ">=3.14.2,<4.0"
-homeassistant = ">=2026.10.0"
+homeassistant = ">=2026.12.2"
 
 [tool.poetry.group.dev.dependencies]
- pytest = ">=9.0.3"
+ pytest = ">=9.2.0"
  certifi = ">=2026.10.19"  # security floor: drops compromised emSign roots
  pillow = ">=13.0.0"  # security floor: CVEs in <=12.3.0 (transitive via homeassistant)
  mypy = "^1.19.0"
@@ -22,7 +22,8 @@ homeassistant = ">=2026.10.0"
 optional = true
 
 [tool.poetry.group.test.dependencies]
- pytest-homeassistant-custom-component = ">=0.13.371"
+ pytest-homeassistant = "==2026.12.2"
+ pytest-cov = ">=7.1.0"
 
 [build-system]
 requires = ["setuptools", "wheel"]

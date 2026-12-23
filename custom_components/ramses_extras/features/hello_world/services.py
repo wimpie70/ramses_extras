@@ -18,7 +18,7 @@ import logging
 from functools import partial
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
 
@@ -42,29 +42,29 @@ SERVICE_TOGGLE_SWITCH = "hello_world_toggle_switch"
 SERVICE_GET_SWITCH_STATE = "hello_world_get_switch_state"
 SERVICE_BULK_TOGGLE = "hello_world_bulk_toggle"
 
-SERVICE_SCHEMA_TOGGLE_SWITCH = vol.Schema(
+SERVICE_SCHEMA_TOGGLE_SWITCH = probatio.Schema(
     {
-        vol.Optional("device_id"): cv.string,
-        vol.Optional("entity_id"): cv.string,
-        vol.Required("state"): cv.boolean,
+        probatio.Optional("device_id"): cv.string,
+        probatio.Optional("entity_id"): cv.string,
+        probatio.Required("state"): cv.boolean,
     },
-    extra=vol.PREVENT_EXTRA,
+    extra=probatio.PREVENT_EXTRA,
 )
 
-SERVICE_SCHEMA_GET_SWITCH_STATE = vol.Schema(
+SERVICE_SCHEMA_GET_SWITCH_STATE = probatio.Schema(
     {
-        vol.Optional("device_id"): cv.string,
-        vol.Optional("entity_id"): cv.string,
+        probatio.Optional("device_id"): cv.string,
+        probatio.Optional("entity_id"): cv.string,
     },
-    extra=vol.PREVENT_EXTRA,
+    extra=probatio.PREVENT_EXTRA,
 )
 
-SERVICE_SCHEMA_BULK_TOGGLE = vol.Schema(
+SERVICE_SCHEMA_BULK_TOGGLE = probatio.Schema(
     {
-        vol.Required("entity_ids"): vol.All(cv.ensure_list, [cv.string]),
-        vol.Required("state"): cv.boolean,
+        probatio.Required("entity_ids"): probatio.All(cv.ensure_list, [cv.string]),
+        probatio.Required("state"): cv.boolean,
     },
-    extra=vol.PREVENT_EXTRA,
+    extra=probatio.PREVENT_EXTRA,
 )
 
 

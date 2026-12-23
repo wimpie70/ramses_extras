@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from ...framework.helpers.config.import_validation import (
     register_config_validator,
@@ -18,10 +18,10 @@ from .const import FEATURE_ID
 # Default feature YAML Schema
 # The default feature has minimal configuration since it's always enabled
 
-DEFAULT_FEATURE_CONFIG_SCHEMA = vol.Schema(
+DEFAULT_FEATURE_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=True): bool,
-        vol.Optional("entities", default={}): dict,
+        probatio.Optional("enabled", default=True): bool,
+        probatio.Optional("entities", default={}): dict,
     }
 )
 

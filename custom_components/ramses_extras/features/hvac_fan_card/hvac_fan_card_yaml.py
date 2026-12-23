@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from ...framework.helpers.config.import_validation import (
     register_config_validator,
@@ -18,11 +18,11 @@ from .const import FEATURE_ID
 # HVAC Fan Card YAML Schema
 # The HVAC Fan Card is a UI card feature with minimal configuration
 
-HVAC_FAN_CARD_CONFIG_SCHEMA = vol.Schema(
+HVAC_FAN_CARD_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=False): bool,
-        vol.Optional("fan_id"): str,
-        vol.Optional("card_config", default={}): dict,
+        probatio.Optional("enabled", default=False): bool,
+        probatio.Optional("fan_id"): str,
+        probatio.Optional("card_config", default={}): dict,
     }
 )
 

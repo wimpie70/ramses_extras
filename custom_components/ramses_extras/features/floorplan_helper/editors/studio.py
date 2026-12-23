@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 
 from ..importer import (
     backup_project,
@@ -109,7 +109,7 @@ class StudioAdapter(EditorAdapter):
     def parse(self, raw: str | dict[str, Any]) -> dict[str, Any]:
         plan = super().parse(raw)
         if not isinstance(plan.get("floors"), list):
-            raise vol.Invalid("project_json is not a studio project")
+            raise probatio.Invalid("project_json is not a studio project")
         return plan
 
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.core import ServiceCall
 
 from custom_components.ramses_extras.const import DOMAIN as INTEGRATION_DOMAIN
@@ -54,19 +54,19 @@ SERVICE_RESUME_ALL = "device_simulator_resume_all"
 SERVICE_IMPORT_USER_CONFIG = "device_simulator_import_user_config"
 SERVICE_IMPORT_USER_LOG = "device_simulator_import_user_log"
 
-SCHEMA_INJECT_MESSAGE = vol.Schema(
+SCHEMA_INJECT_MESSAGE = probatio.Schema(
     {
-        vol.Required("source_id"): str,
-        vol.Required("code"): str,
-        vol.Required("payload"): str,
-        vol.Optional("dst", default="--:------"): str,
-        vol.Optional("verb", default="I"): str,
+        probatio.Required("source_id"): str,
+        probatio.Required("code"): str,
+        probatio.Required("payload"): str,
+        probatio.Optional("dst", default="--:------"): str,
+        probatio.Optional("verb", default="I"): str,
     }
 )
 
-SCHEMA_RUN_SCENARIO = vol.Schema(
+SCHEMA_RUN_SCENARIO = probatio.Schema(
     {
-        vol.Required("scenario_type"): vol.In(
+        probatio.Required("scenario_type"): probatio.In(
             [
                 SCENARIO_MANUAL_DEVICE_INJECTION,
                 SCENARIO_LOAD_PROFILE_YAML,
@@ -79,57 +79,57 @@ SCHEMA_RUN_SCENARIO = vol.Schema(
                 SCENARIO_TIMEOUT_TEST,
             ]
         ),
-        vol.Optional("params", default={}): dict,
+        probatio.Optional("params", default={}): dict,
     }
 )
 
-SCHEMA_STOP_SCENARIO = vol.Schema(
+SCHEMA_STOP_SCENARIO = probatio.Schema(
     {
-        vol.Required("scenario_id"): str,
-        vol.Optional("device_id"): str,  # For stopping specific device emissions
+        probatio.Required("scenario_id"): str,
+        probatio.Optional("device_id"): str,  # For stopping specific device emissions
     }
 )
 
-SCHEMA_ACTIVATE_DEVICE = vol.Schema(
+SCHEMA_ACTIVATE_DEVICE = probatio.Schema(
     {
-        vol.Required("device_id"): str,
-        vol.Required("slug"): str,
-        vol.Optional("variant_id"): str,
-        vol.Optional("excluded_codes", default=[]): list,
-        vol.Optional("suppress_autonomous", default=False): bool,
-        vol.Optional("suppress_responses", default=False): bool,
-        vol.Optional("enabled", default=True): bool,
+        probatio.Required("device_id"): str,
+        probatio.Required("slug"): str,
+        probatio.Optional("variant_id"): str,
+        probatio.Optional("excluded_codes", default=[]): list,
+        probatio.Optional("suppress_autonomous", default=False): bool,
+        probatio.Optional("suppress_responses", default=False): bool,
+        probatio.Optional("enabled", default=True): bool,
     }
 )
 
-SCHEMA_SILENCE_DEVICE = vol.Schema(
+SCHEMA_SILENCE_DEVICE = probatio.Schema(
     {
-        vol.Required("device_id"): str,
+        probatio.Required("device_id"): str,
     }
 )
 
-SCHEMA_RESUME_DEVICE = vol.Schema(
+SCHEMA_RESUME_DEVICE = probatio.Schema(
     {
-        vol.Required("device_id"): str,
+        probatio.Required("device_id"): str,
     }
 )
 
-SCHEMA_RESUME_ALL = vol.Schema({})
+SCHEMA_RESUME_ALL = probatio.Schema({})
 
-SCHEMA_IMPORT_USER_CONFIG = vol.Schema(
+SCHEMA_IMPORT_USER_CONFIG = probatio.Schema(
     {
-        vol.Required("source"): str,
-        vol.Required("name"): str,
-        vol.Optional("attach_log"): str,
+        probatio.Required("source"): str,
+        probatio.Required("name"): str,
+        probatio.Optional("attach_log"): str,
     }
 )
 
-SCHEMA_IMPORT_USER_LOG = vol.Schema(
+SCHEMA_IMPORT_USER_LOG = probatio.Schema(
     {
-        vol.Optional("path"): str,
-        vol.Required("name"): str,
-        vol.Optional("content"): str,
-        vol.Optional("save_yaml", default=True): bool,
+        probatio.Optional("path"): str,
+        probatio.Required("name"): str,
+        probatio.Optional("content"): str,
+        probatio.Optional("save_yaml", default=True): bool,
     }
 )
 

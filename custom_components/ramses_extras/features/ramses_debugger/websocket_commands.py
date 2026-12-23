@@ -18,7 +18,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import Event, HomeAssistant
 
@@ -123,16 +123,18 @@ def _get_traffic_collector(hass: HomeAssistant) -> TrafficCollector | None:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/traffic/get_stats",
-        vol.Optional("traffic_source", default="live"): vol.In(
+        probatio.Required("type"): "ramses_extras/ramses_debugger/traffic/get_stats",
+        probatio.Optional("traffic_source", default="live"): probatio.In(
             ["live", "packet_log", "ha_log"]
         ),
-        vol.Optional("device_id"): str,
-        vol.Optional("src"): str,
-        vol.Optional("dst"): str,
-        vol.Optional("code"): str,
-        vol.Optional("verb"): str,
-        vol.Optional("limit", default=200): vol.All(int, vol.Range(min=0, max=5000)),
+        probatio.Optional("device_id"): str,
+        probatio.Optional("src"): str,
+        probatio.Optional("dst"): str,
+        probatio.Optional("code"): str,
+        probatio.Optional("verb"): str,
+        probatio.Optional("limit", default=200): probatio.All(
+            int, probatio.Range(min=0, max=5000)
+        ),
     }
 )
 @websocket_api.async_response
@@ -310,7 +312,7 @@ async def ws_traffic_get_stats(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/traffic/reset_stats",
+        probatio.Required("type"): "ramses_extras/ramses_debugger/traffic/reset_stats",
     }
 )
 @websocket_api.async_response
@@ -334,16 +336,20 @@ async def ws_traffic_reset_stats(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/traffic/subscribe_stats",
-        vol.Optional("device_id"): str,
-        vol.Optional("src"): str,
-        vol.Optional("dst"): str,
-        vol.Optional("code"): str,
-        vol.Optional("verb"): str,
-        vol.Optional("limit", default=200): vol.All(int, vol.Range(min=0, max=5000)),
-        vol.Optional("throttle_ms", default=1000): vol.All(
+        probatio.Required(
+            "type"
+        ): "ramses_extras/ramses_debugger/traffic/subscribe_stats",
+        probatio.Optional("device_id"): str,
+        probatio.Optional("src"): str,
+        probatio.Optional("dst"): str,
+        probatio.Optional("code"): str,
+        probatio.Optional("verb"): str,
+        probatio.Optional("limit", default=200): probatio.All(
+            int, probatio.Range(min=0, max=5000)
+        ),
+        probatio.Optional("throttle_ms", default=1000): probatio.All(
             int,
-            vol.Range(min=0, max=30000),
+            probatio.Range(min=0, max=30000),
         ),
     }
 )
@@ -429,7 +435,7 @@ async def ws_traffic_subscribe_stats(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/log/list_files",
+        probatio.Required("type"): "ramses_extras/ramses_debugger/log/list_files",
     }
 )
 @websocket_api.async_response
@@ -461,7 +467,9 @@ async def ws_log_list_files(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/packet_log/list_files",
+        probatio.Required(
+            "type"
+        ): "ramses_extras/ramses_debugger/packet_log/list_files",
     }
 )
 @websocket_api.async_response
@@ -498,16 +506,20 @@ async def ws_packet_log_list_files(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/packet_log/get_messages",
-        vol.Required("file_id"): str,
-        vol.Optional("src"): str,
-        vol.Optional("dst"): str,
-        vol.Optional("verb"): str,
-        vol.Optional("code"): str,
-        vol.Optional("since"): str,
-        vol.Optional("until"): str,
-        vol.Optional("limit", default=200): vol.All(int, vol.Range(min=0, max=5000)),
-        vol.Optional("decode", default=False): bool,
+        probatio.Required(
+            "type"
+        ): "ramses_extras/ramses_debugger/packet_log/get_messages",
+        probatio.Required("file_id"): str,
+        probatio.Optional("src"): str,
+        probatio.Optional("dst"): str,
+        probatio.Optional("verb"): str,
+        probatio.Optional("code"): str,
+        probatio.Optional("since"): str,
+        probatio.Optional("until"): str,
+        probatio.Optional("limit", default=200): probatio.All(
+            int, probatio.Range(min=0, max=5000)
+        ),
+        probatio.Optional("decode", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -600,19 +612,19 @@ async def ws_packet_log_get_messages(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/log/get_tail",
-        vol.Required("file_id"): str,
-        vol.Optional("max_lines", default=200): vol.All(
+        probatio.Required("type"): "ramses_extras/ramses_debugger/log/get_tail",
+        probatio.Required("file_id"): str,
+        probatio.Optional("max_lines", default=200): probatio.All(
             int,
-            vol.Range(min=0, max=10_000),
+            probatio.Range(min=0, max=10_000),
         ),
-        vol.Optional("offset_lines", default=0): vol.All(
+        probatio.Optional("offset_lines", default=0): probatio.All(
             int,
-            vol.Range(min=0, max=100_000),
+            probatio.Range(min=0, max=100_000),
         ),
-        vol.Optional("max_chars", default=200_000): vol.All(
+        probatio.Optional("max_chars", default=200_000): probatio.All(
             int,
-            vol.Range(min=0, max=2_000_000),
+            probatio.Range(min=0, max=2_000_000),
         ),
     }
 )
@@ -714,20 +726,24 @@ async def ws_log_get_tail(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/messages/get_messages",
-        vol.Optional(
+        probatio.Required(
+            "type"
+        ): "ramses_extras/ramses_debugger/messages/get_messages",
+        probatio.Optional(
             "sources",
             default=["traffic_buffer", "packet_log", "ha_log"],
         ): [str],
-        vol.Optional("src"): str,
-        vol.Optional("dst"): str,
-        vol.Optional("verb"): str,
-        vol.Optional("code"): str,
-        vol.Optional("since"): str,
-        vol.Optional("until"): str,
-        vol.Optional("limit", default=200): vol.All(int, vol.Range(min=0, max=5000)),
-        vol.Optional("dedupe", default=True): bool,
-        vol.Optional("decode", default=False): bool,
+        probatio.Optional("src"): str,
+        probatio.Optional("dst"): str,
+        probatio.Optional("verb"): str,
+        probatio.Optional("code"): str,
+        probatio.Optional("since"): str,
+        probatio.Optional("until"): str,
+        probatio.Optional("limit", default=200): probatio.All(
+            int, probatio.Range(min=0, max=5000)
+        ),
+        probatio.Optional("dedupe", default=True): bool,
+        probatio.Optional("decode", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -784,20 +800,24 @@ async def ws_messages_get_messages(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/log/search",
-        vol.Required("file_id"): str,
-        vol.Required("query"): str,
-        vol.Optional("before", default=3): vol.All(int, vol.Range(min=0, max=200)),
-        vol.Optional("after", default=3): vol.All(int, vol.Range(min=0, max=200)),
-        vol.Optional("max_matches", default=200): vol.All(
-            int,
-            vol.Range(min=0, max=5000),
+        probatio.Required("type"): "ramses_extras/ramses_debugger/log/search",
+        probatio.Required("file_id"): str,
+        probatio.Required("query"): str,
+        probatio.Optional("before", default=3): probatio.All(
+            int, probatio.Range(min=0, max=200)
         ),
-        vol.Optional("max_chars", default=400_000): vol.All(
-            int,
-            vol.Range(min=0, max=2_000_000),
+        probatio.Optional("after", default=3): probatio.All(
+            int, probatio.Range(min=0, max=200)
         ),
-        vol.Optional("case_sensitive", default=False): bool,
+        probatio.Optional("max_matches", default=200): probatio.All(
+            int,
+            probatio.Range(min=0, max=5000),
+        ),
+        probatio.Optional("max_chars", default=400_000): probatio.All(
+            int,
+            probatio.Range(min=0, max=2_000_000),
+        ),
+        probatio.Optional("case_sensitive", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -888,10 +908,10 @@ async def ws_log_search(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/log/get_lines",
-        vol.Required("file_id"): str,
-        vol.Required("start_line"): vol.All(int, vol.Range(min=1)),
-        vol.Required("end_line"): vol.All(int, vol.Range(min=1)),
+        probatio.Required("type"): "ramses_extras/ramses_debugger/log/get_lines",
+        probatio.Required("file_id"): str,
+        probatio.Required("start_line"): probatio.All(int, probatio.Range(min=1)),
+        probatio.Required("end_line"): probatio.All(int, probatio.Range(min=1)),
     }
 )
 @websocket_api.async_response
@@ -941,7 +961,7 @@ async def ws_log_get_lines(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/cache/get_stats",
+        probatio.Required("type"): "ramses_extras/ramses_debugger/cache/get_stats",
     }
 )
 @websocket_api.async_response
@@ -978,7 +998,7 @@ async def ws_cache_get_stats(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/cache/clear",
+        probatio.Required("type"): "ramses_extras/ramses_debugger/cache/clear",
     }
 )
 @websocket_api.async_response
@@ -1000,8 +1020,8 @@ async def ws_cache_clear(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/config/export",
-        vol.Optional("include_sensitive", default=False): bool,
+        probatio.Required("type"): "ramses_extras/ramses_debugger/config/export",
+        probatio.Optional("include_sensitive", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -1090,7 +1110,7 @@ async def ws_config_export(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/config/diagnostics",
+        probatio.Required("type"): "ramses_extras/ramses_debugger/config/diagnostics",
     }
 )
 @websocket_api.async_response
@@ -1227,9 +1247,9 @@ async def ws_config_diagnostics(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/ramses_debugger/config/import",
-        vol.Required("yaml_content"): str,
-        vol.Optional("dry_run", default=True): bool,
+        probatio.Required("type"): "ramses_extras/ramses_debugger/config/import",
+        probatio.Required("yaml_content"): str,
+        probatio.Optional("dry_run", default=True): bool,
     }
 )
 @websocket_api.async_response

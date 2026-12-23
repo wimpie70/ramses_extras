@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.helpers import selector
 
 
@@ -42,7 +42,7 @@ def build_group_schema(
     kind_options_with_none: list[selector.SelectOptionDict],
     sensor_selector: selector.EntitySelector,
     translate: Callable[[str, str], str] | None = None,
-) -> tuple[vol.Schema, str]:
+) -> tuple[probatio.Schema, str]:
     """Return a minimal schema and info text for CO2 devices.
 
     We intentionally do not expose any configurable fields yet; the schema is
@@ -53,7 +53,7 @@ def build_group_schema(
         # should be treated as unsupported.
         raise ValueError(f"Unsupported group_stage for CO2 handler: {group_stage}")
 
-    schema = vol.Schema({})
+    schema = probatio.Schema({})
     default_suffix = (
         "CO2 devices are detected, but sensor control for CO2 is not yet "
         "implemented. This section is prepared as a preview for future use."
