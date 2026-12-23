@@ -35,6 +35,7 @@ const {
   zoneHaName,
   GATEWAY_ACTIONS,
   Drawer,
+  PacketLights,
   ReloadWait,
   RELOAD_NOTE,
   RELOAD_RETRY_MS,
@@ -794,6 +795,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._treeError = null;
     this._queued = false;
     this._drawer = new Drawer(STYLE);
+    this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
     this._retry = null;
     // Taken off the page: nothing is loaded or drawn any more.
@@ -957,6 +959,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._timer = null;
     clearTimeout(this._retry);
     this._gone = true;
+    this._lights.stop();
     window.removeEventListener("popstate", this._onPop);
     window.removeEventListener("keydown", this._onKey);
     this._settings.close();
@@ -2228,7 +2231,9 @@ class RamsesRfUiPanel extends HTMLElement {
         ${this._renderList()}`
         }
       </main>`;
-    if (!this._drawer.draw(this.shadowRoot, html, onlyIfNew)) return;
+    const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
+    this._lights.update(this._hass);
+    if (!drawn) return;
 
     if (settings) {
       this.shadowRoot.getElementById("settings-slot").append(this._settings.el);

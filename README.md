@@ -243,8 +243,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   shows as an orange type badge.
   Controller mode and preset can be changed here. With several controllers,
   a picker selects one. Missing values show as `--`. A click opens the device
-  in Home Assistant. The gateways (HGI) are listed with their connection
-  (USB, MQTT, ...), the active one, and their status.
+  in Home Assistant. The gateways (HGI) are listed with their name,
+  connection (USB, MQTT, ...), the active one, and their status, which beats
+  like a heart when a gateway receives a packet.
 
   Home also edits the zones:
   - **Put a device in a zone**: drag a device from _Other devices_ onto its

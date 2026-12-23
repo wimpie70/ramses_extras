@@ -21,6 +21,8 @@
   of the devices of a zone (see ``layout.py``); the schema is not changed.
 - ``ramses_extras/ramses_rf_ui/zones/order``: the display order of the
   zones of a controller (see ``layout.py``); the schema is not changed.
+- ``ramses_extras/ramses_rf_ui/gateways/packets``: a subscription that
+  tells which gateways just received a packet.
 
 All read the coordinator of the loaded ramses_cc config entry.  Actions
 on devices (accept, discard, enable, ...) are not duplicated: the panel
@@ -34,12 +36,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
 import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
@@ -67,7 +71,12 @@ from .health import (
     async_resolve_weak_signal,
 )
 from .layout import get_layout, sort_devices, sort_zones
-from .system_tree import build_system_tree, placements, scan_zone_hints
+from .system_tree import (
+    build_system_tree,
+    packet_counts,
+    placements,
+    scan_zone_hints,
+)
 from .zone_assign import (
     ZONE_CLASSES,
     ZONE_DEVICE_TYPES,
@@ -102,6 +111,10 @@ WS_DEVICE_OWNER: Final = "ramses_extras/ramses_rf_ui/devices/owner"
 WS_ZONE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/order"
 WS_DEVICE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/device_order"
 WS_ZONE_ADD: Final = "ramses_extras/ramses_rf_ui/zones/add"
+WS_GATEWAY_PACKETS: Final = "ramses_extras/ramses_rf_ui/gateways/packets"
+
+# How often to look whether a gateway received packets, while a page asks.
+PACKET_CHECK: Final = timedelta(seconds=1)
 
 ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
@@ -124,6 +137,19 @@ def _send_edit_error(
     connection.send_error(msg["id"], code, str(err))
 
 
+def _loaded_coordinator(hass: HomeAssistant) -> CcCoordinator | None:
+    """Return the coordinator of the loaded ramses_cc entry, if any."""
+    for entry in hass.config_entries.async_loaded_entries(CC_DOMAIN):
+        coordinator: CcCoordinator | None = getattr(
+            entry,
+            "runtime_data",
+            None,
+        )
+        if coordinator is not None:
+            return coordinator
+    return None
+
+
 def _coordinator_for(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> CcCoordinator | None:
@@ -139,14 +165,8 @@ def _coordinator_for(
             "The RAMSES RF UI feature is not enabled",
         )
         return None
-    for entry in hass.config_entries.async_loaded_entries(CC_DOMAIN):
-        coordinator: CcCoordinator | None = getattr(
-            entry,
-            "runtime_data",
-            None,
-        )
-        if coordinator is not None:
-            return coordinator
+    if (coordinator := _loaded_coordinator(hass)) is not None:
+        return coordinator
     connection.send_error(
         msg["id"],
         ERR_NOT_LOADED,
@@ -288,6 +308,62 @@ def ws_systems_tree(
         for dev_type, (role, name) in ZONE_DEVICE_TYPES.items()
     ]
     connection.send_result(msg["id"], tree)
+
+
+# Not admin-only: the dashboard and card show the gateways to every user,
+# and this sends only their ids.
+@websocket_api.websocket_command({probatio.Required("type"): WS_GATEWAY_PACKETS})
+@callback
+def ws_gateway_packets(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Tell, until unsubscribed, which gateways just received packets.
+
+    Compares the packet counters of ramses_cc once a second.  It has no
+    signal per gateway: a packet heard by two is passed on only once.
+    The coordinator is looked up each time, so this goes on by itself
+    after ramses_cc reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; events with ``gateways`` are sent on the connection.
+    :rtype: None
+    """
+
+    def read() -> dict[str, int]:
+        coordinator = _loaded_coordinator(hass)
+        if coordinator is None:
+            return {}
+        return packet_counts(
+            _list_or_empty(_safe(lambda: coordinator.get_pool_child_status()))
+        )
+
+    last = read()
+
+    @callback
+    def check(_now: datetime) -> None:
+        nonlocal last
+        counts = read()
+        # Not one seen for the first time, nor a counter that restarted at 0.
+        received = [
+            gwy_id
+            for gwy_id, count in counts.items()
+            if count and count != last.get(gwy_id, count)
+        ]
+        last = counts
+        if received:
+            connection.send_message(
+                websocket_api.event_message(msg["id"], {"gateways": received})
+            )
+
+    connection.subscriptions[msg["id"]] = async_track_time_interval(
+        hass, check, PACKET_CHECK
+    )
+    connection.send_result(msg["id"])
 
 
 def _safe(read: Callable[[], Any]) -> Any:

@@ -123,6 +123,16 @@ def _pool_by_gateway(
     return found
 
 
+def packet_counts(pool_status: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """Return how many packets each gateway received, over all its links."""
+    counts: dict[str, int] = {}
+    for status in pool_status:
+        if isinstance(status, Mapping) and status.get("hgi_id"):
+            gwy_id = str(status["hgi_id"])
+            counts[gwy_id] = counts.get(gwy_id, 0) + (status.get("pkts_received") or 0)
+    return counts
+
+
 def _connection(status: Mapping[str, Any] | None, preferred: Any) -> str | None:
     """Return how a gateway is connected: ``mqtt``, ``usb``, ...
 

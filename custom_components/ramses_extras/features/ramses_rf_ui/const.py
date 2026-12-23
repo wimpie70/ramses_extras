@@ -81,6 +81,7 @@ RAMSES_RF_UI_WEBSOCKET_COMMANDS: dict[str, str] = {
     "device_owner": "ramses_extras/ramses_rf_ui/devices/owner",
     "device_order": "ramses_extras/ramses_rf_ui/zones/device_order",
     "zone_order": "ramses_extras/ramses_rf_ui/zones/order",
+    "gateway_packets": "ramses_extras/ramses_rf_ui/gateways/packets",
 }
 RAMSES_RF_UI_DEVICE_ENTITY_MAPPING: dict[str, dict[str, list[str]]] = {}
 RAMSES_RF_UI_CARD_CONFIGS: list[dict[str, Any]] = []

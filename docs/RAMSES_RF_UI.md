@@ -213,7 +213,8 @@ of a zone (`orphans_heat`).
 
 Every gateway (HGI) with:
 
-- type, name and id; ✎ to [name it](#name-a-controller-gateway-or-device);
+- type, name (as in Home Assistant, unless it has its own in the schema) and
+  id; ✎ to [name it](#name-a-controller-gateway-or-device);
 - a badge with how it is connected: **USB**, **MQTT**, **ZIGBEE** or
   **NETWORK** (a serial port over the network);
 - **active**: the gateway `ramses_cc` sends through;
@@ -223,7 +224,11 @@ Every gateway (HGI) with:
 - in the panel only, its port or MQTT address (a user name and password in it
   show as `***`). The card and the dashboard show just the badge, and Home
   Assistant users who are not administrators do not get the address at all;
-- **OK** or **problem**: its status sensor.
+- **OK** or **problem**: its status sensor. **OK** beats green, like a
+  heart, when the gateway receives a packet (at most once a second). This only
+  reads the counter `ramses_cc` already keeps: it sends nothing and opens no
+  connection to the gateway or the MQTT broker. It does not beat when your
+  device is set to reduce motion.
 
 Three buttons act on the whole system. Home Assistant has the same ones on each
 gateway's device page; here they are shown once:
