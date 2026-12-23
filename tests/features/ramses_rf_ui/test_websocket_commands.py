@@ -54,6 +54,7 @@ def _hass(coordinator: Any) -> MagicMock:
     # The feature is running: it has its layout in hass.data.
     layout = PanelLayout.__new__(PanelLayout)
     layout.zone_order = {}
+    layout.device_order = {}
     layout.manual_devices = set()
     layout.device_origin = {}
     layout._store = MagicMock(async_save=AsyncMock())
@@ -543,12 +544,14 @@ def test_systems_tree_in_saved_zone_order() -> None:
     layout = MagicMock(
         spec=[
             "zone_order",
+            "device_order",
             "mark_tree",
             "autoclear_manual_devices",
         ]
     )
     layout.autoclear_manual_devices.return_value = set()
     layout.zone_order = {"01:145038": ["01", "00"]}
+    layout.device_order = {}
     hass = _hass(coordinator)
     hass.data = {}
     conn = _FakeConnection()
@@ -1139,36 +1142,38 @@ async def test_commands_refuse_when_the_feature_is_off() -> None:
     hass.config_entries.async_update_entry.assert_not_called()
 
 
-async def test_device_order_writes_schema_without_marking() -> None:
+async def test_device_order_saved_in_layout_and_shown() -> None:
     # Arrange
     coordinator = _coordinator()
-    coordinator.entry.options = {
-        "schema": {
-            "01:145038": {"zones": {"00": {"actuators": ["04:000001", "04:000002"]}}}
-        }
-    }
+    valves = ["04:000001", "04:000002", "04:000003"]
+    zone = {"sensor": "03:000001", "actuators": valves}
+    coordinator.entry.options = {"schema": {"01:145038": {"zones": {"00": zone}}}}
     hass = _hass(coordinator)
     conn = _FakeConnection()
     ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
-    msg = {"id": 5, "controller_id": "01:145038", "zone_idx": "00"}
+    msg = {"id": 5, "zone_id": "01:145038_00"}
 
     # Act
-    await ws_device_order(hass, conn, {**msg, "order": ["04:000002", "04:000001"]})
+    await ws_device_order(hass, conn, {**msg, "order": valves[::-1]})
+    ws_systems_tree(hass, conn, {"id": 6})
 
-    # Assert
+    # Assert: the sensor first; the schema is not touched
     assert not conn.errors
-    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
-    zone = kwargs["options"]["schema"]["01:145038"]["zones"]["00"]
-    assert zone["actuators"] == ["04:000002", "04:000001"]
-    assert hass.data[LAYOUT_DATA_KEY].manual_devices == set()
-
-    # Act: an order that does not have the zone's devices
-    hass.config_entries.async_update_entry.reset_mock()
-    await ws_device_order(hass, conn, {**msg, "order": ["04:000001"]})
-
-    # Assert: refused, nothing written
-    assert len(conn.errors) == 1
+    (system,) = conn.results[1][1]["systems"]
+    shown = [d["id"] for d in system["zones"][0]["devices"]]
+    assert shown == ["03:000001", *valves[::-1]]
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_order_without_the_feature() -> None:
+    conn = _FakeConnection()
+    ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
+    msg = {"id": 5, "zone_id": "01:145038_00", "order": []}
+
+    with patch.object(websocket_commands, "get_layout", return_value=None):
+        await ws_device_order(MagicMock(), conn, msg)
+
+    assert conn.errors[0][1] == ERR_NOT_LOADED
 
 
 def test_every_command_is_registered() -> None:

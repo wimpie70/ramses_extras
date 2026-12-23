@@ -618,13 +618,6 @@ class SettingsView {
   }
 }
 
-// The order of the devices of a zone is saved this long after the last
-// swap, so RAMSES RF does not reload for each one.
-const ORDER_SAVE_MS = 1500;
-// RAMSES RF reloads after each write and refuses the next one meanwhile.
-const ORDER_RETRY_MS = 1000;
-const ORDER_TRIES = 15;
-
 const TREE_KEY = `${DOMAIN}.tree`;
 
 const readCachedTree = () => {
@@ -686,10 +679,6 @@ class RamsesRfUiPanel extends HTMLElement {
     this._renameZone = null;
     this._dragging = false;
     this._dragId = null;
-    // Device orders to save: the devices by "<controller>|<index>".
-    this._newOrders = new Map();
-    this._orderTimer = null;
-    this._savingOrders = false;
     // The controller whose zones are being ordered, and a note to show.
     this._arrange = null;
     this._treeNote = null;
@@ -805,8 +794,6 @@ class RamsesRfUiPanel extends HTMLElement {
       .then((t) => {
         // The toggle was flipped meanwhile: a newer load will follow.
         if (learned !== this._learned) return;
-        // A device order not saved yet: keep showing it.
-        if (this._newOrders.size) return;
         const changed = JSON.stringify(t) !== JSON.stringify(this._tree);
         const hadError = this._treeError !== null;
         this._tree = t;
@@ -1087,64 +1074,31 @@ class RamsesRfUiPanel extends HTMLElement {
     });
   }
 
-  /** Swap two devices of a zone: shown at once, saved a moment later. */
-  _swapDevices(id, belowId) {
-    for (const sys of this._tree?.systems ?? []) {
-      for (const zone of sys.zones) {
-        const a = zone.devices.findIndex((d) => d.id === id);
-        const b = zone.devices.findIndex((d) => d.id === belowId);
-        if (a < 0 || b < 0) continue;
-        const devices = [...zone.devices];
-        [devices[a], devices[b]] = [devices[b], devices[a]];
-        zone.devices = devices;
-        this._newOrders.set(`${sys.id}|${zone.index}`, sortableDevices(zone));
-        clearTimeout(this._orderTimer);
-        this._orderTimer = setTimeout(() => this._saveOrders(), ORDER_SAVE_MS);
-        this._render();
-        return;
-      }
-    }
-  }
-
-  /** Save the new device orders in the schema, one zone at a time. */
-  async _saveOrders() {
-    if (this._savingOrders) return;
-    this._savingOrders = true;
-    let failed = null;
-    while (this._newOrders.size) {
-      const [key, devices] = this._newOrders.entries().next().value;
-      const [controller, index] = key.split("|");
-      try {
-        await this._writeOrder({
-          type: "ramses_extras/ramses_rf_ui/zones/device_order",
-          controller_id: controller,
-          zone_idx: index,
-          order: devices.map((d) => d.id),
-        });
-      } catch (err) {
-        failed = `Could not save the device order: ${err?.message || err}`;
-      }
-      // Swapped again meanwhile: save that one too.
-      if (this._newOrders.get(key) === devices) this._newOrders.delete(key);
-    }
-    this._savingOrders = false;
-    // The tree as saved; after a failure that is the old order.
-    await this._load();
-    if (failed) {
-      this._treeNote = failed;
+  /** Swap two devices of a zone in its display order. */
+  async _swapDevices(id, belowId) {
+    const zone = (this._tree?.systems ?? [])
+      .flatMap((s) => s.zones)
+      .find((z) => z.devices.some((d) => d.id === id));
+    if (!zone) return;
+    const devices = [...zone.devices];
+    const a = devices.findIndex((d) => d.id === id);
+    const b = devices.findIndex((d) => d.id === belowId);
+    if (b < 0) return;
+    [devices[a], devices[b]] = [devices[b], devices[a]];
+    // Shown at once; saved in Ramses Extras for every browser.
+    zone.devices = devices;
+    writeCachedTree(this._tree);
+    this._render();
+    try {
+      await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/zones/device_order",
+        zone_id: zone.id,
+        order: sortableDevices(zone).map((d) => d.id),
+      });
+    } catch (err) {
+      await this._load();
+      this._treeNote = `Could not save the device order: ${err?.message || err}`;
       this._render();
-    } else setTimeout(() => this._load(), 3000);
-  }
-
-  /** Write a device order; wait while RAMSES RF reloads. */
-  async _writeOrder(msg) {
-    for (let left = ORDER_TRIES; ; left -= 1) {
-      try {
-        return await this._hass.callWS(msg);
-      } catch (err) {
-        if (err?.code !== "not_loaded" || left <= 1) throw err;
-        await new Promise((resolve) => setTimeout(resolve, ORDER_RETRY_MS));
-      }
     }
   }
 

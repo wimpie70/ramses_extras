@@ -8,7 +8,6 @@ from custom_components.ramses_extras.features.ramses_rf_ui.zone_assign import (
     add_zone,
     assign_to_zone,
     delete_zone,
-    order_devices,
     remove_from_zone,
     rename_zone,
     set_device_name,
@@ -56,58 +55,6 @@ def test_thermostat_becomes_zone_sensor() -> None:
     assert "zone 05" not in new["device_comments"]["22:014440"]
     # The given schema is not changed
     assert schema["orphans_heat"] == ["22:014440", "04:000009"]
-
-
-def _zone_schema(**zone: object) -> dict:
-    return {"01:087800": {"zones": {"00": zone}}}
-
-
-def test_order_devices_writes_the_actuators_in_that_order() -> None:
-    schema = _zone_schema(
-        sensor="22:014440", actuators=["04:000001", "04:000002", "04:000003"]
-    )
-    order = ["04:000003", "04:000001", "04:000002"]
-
-    new = order_devices(schema, "01:087800", "00", order)
-
-    zone = new["01:087800"]["zones"]["00"]
-    assert zone == {"sensor": "22:014440", "actuators": order}
-    # The given schema is not changed.
-    assert schema["01:087800"]["zones"]["00"]["actuators"][0] == "04:000001"
-
-
-def test_order_devices_keeps_the_place_of_a_stand_in_sensor() -> None:
-    schema = _zone_schema(
-        sensor="04:000002", actuators=["04:000001", "04:000002", "04:000003"]
-    )
-
-    new = order_devices(schema, "01:087800", "00", ["04:000003", "04:000001"])
-
-    assert new["01:087800"]["zones"]["00"] == {
-        "sensor": "04:000002",
-        "actuators": ["04:000003", "04:000002", "04:000001"],
-    }
-
-
-@pytest.mark.parametrize(
-    ("controller", "index", "order", "code"),
-    [
-        ("01:999999", "00", ["04:000001"], "unknown_controller"),
-        ("01:087800", "05", ["04:000001"], "no_such_zone"),
-        ("01:087800", "00", ["04:000001"], "zone_changed"),
-        ("01:087800", "00", ["04:000001", "04:000009"], "zone_changed"),
-        ("01:087800", "00", ["04:000001", "04:000001"], "zone_changed"),
-    ],
-)
-def test_order_devices_refuses(
-    controller: str, index: str, order: list[str], code: str
-) -> None:
-    schema = _zone_schema(actuators=["04:000001", "04:000002"])
-
-    with pytest.raises(ZoneAssignError) as err:
-        order_devices(schema, controller, index, order)
-
-    assert err.value.code == code
 
 
 def test_valve_becomes_actuator_and_moves_from_other_zone() -> None:

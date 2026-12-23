@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
@@ -511,49 +511,6 @@ def rename_zone(
         zone[SZ_ZONE_NAME] = name.strip()
     else:
         zone.pop(SZ_ZONE_NAME, None)
-    return new
-
-
-def order_devices(
-    schema: Mapping[str, Any],
-    controller_id: str,
-    index: Any,
-    order: Sequence[str],
-) -> dict[str, Any]:
-    """Return a copy of a schema with the actuators of a zone in an order.
-
-    Home shows them in the order of the schema, after the sensor.  A valve
-    that stands in as the sensor is shown first, so it is not in
-    ``order`` and keeps its place in the list.
-
-    :param schema: The ramses_cc system schema.
-    :type schema: Mapping[str, Any]
-    :param controller_id: The controller of the zone.
-    :type controller_id: str
-    :param index: The zone index (``07``).
-    :type index: Any
-    :param order: Every actuator of the zone but its sensor, in the new
-        order.
-    :type order: Sequence[str]
-    :returns: The new schema; the given one is not changed.
-    :rtype: dict[str, Any]
-    :raises ZoneAssignError: When there is no such zone, or ``order`` does
-        not have exactly its actuators.
-    """
-    new = copy.deepcopy(dict(schema))
-    zone = _zones_to_edit(new, controller_id).get(zone_index(index) or "")
-    if not isinstance(zone, dict):
-        msg = f"{controller_id} has no zone {index}."
-        raise ZoneAssignError("no_such_zone", msg)
-    sensor = zone.get(SZ_SENSOR)
-    actuators = zone.get(SZ_ACTUATORS) or []
-    if sorted(order) != sorted(d for d in actuators if d != sensor):
-        raise ZoneAssignError(
-            "zone_changed",
-            f"The devices of zone {index} have changed. Try again.",
-        )
-    ordered = iter(order)
-    zone[SZ_ACTUATORS] = [d if d == sensor else next(ordered) for d in actuators]
     return new
 
 

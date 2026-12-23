@@ -3,7 +3,7 @@
  * arrows between two devices of the same type, and saving the order.
  */
 
-import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
@@ -79,67 +79,29 @@ describe('Saving the order', () => {
   const shown = () => panel._tree.systems[0].zones[0].devices.map((d) => d.id);
 
   beforeEach(() => {
-    jest.useFakeTimers();
     const Panel = customElements.get('ramses-rf-ui-panel');
     panel = new Panel();
-    panel._tab = 'home';
     panel._hass = { ...hass, callWS: jest.fn().mockResolvedValue({}) };
     panel._tree = treeWith(valves());
     panel._render = jest.fn();
     panel._load = jest.fn().mockResolvedValue();
   });
 
-  afterEach(() => jest.useRealTimers());
-
-  test('shows each swap at once and saves once, after the last', async () => {
-    panel._swapDevices(A, B);
-    panel._swapDevices(A, C);
-    expect(shown()).toEqual([THM, B, C, A]);
-    expect(panel._hass.callWS).not.toHaveBeenCalled();
-
-    await jest.advanceTimersByTimeAsync(2000);
-
-    expect(panel._hass.callWS.mock.calls).toEqual([
-      [
-        {
-          type: 'ramses_extras/ramses_rf_ui/zones/device_order',
-          controller_id: CTL,
-          zone_idx: '00',
-          order: [B, C, A],
-        },
-      ],
-    ]);
-    expect(panel._newOrders.size).toBe(0);
-    expect(panel._load).toHaveBeenCalled();
-  });
-
-  test('waits while RAMSES RF reloads', async () => {
-    panel._hass.callWS.mockRejectedValueOnce({ code: 'not_loaded' });
-    panel._swapDevices(A, B);
-    await jest.advanceTimersByTimeAsync(4000);
-    expect(panel._hass.callWS).toHaveBeenCalledTimes(2);
+  test('shows the swap at once and saves it, without the sensor', async () => {
+    const saved = panel._swapDevices(A, B);
+    expect(shown()).toEqual([THM, B, A, C]);
+    await saved;
+    expect(panel._hass.callWS).toHaveBeenCalledWith({
+      type: 'ramses_extras/ramses_rf_ui/zones/device_order',
+      zone_id: `${CTL}_00`,
+      order: [B, A, C],
+    });
     expect(panel._treeNote).toBeNull();
   });
 
-  test('a swap during the save is saved too', async () => {
-    let done;
-    panel._hass.callWS.mockReturnValueOnce(new Promise((r) => (done = r)));
-    panel._swapDevices(A, B);
-    await jest.advanceTimersByTimeAsync(1600);
-    panel._swapDevices(A, C);
-    done({});
-    await jest.advanceTimersByTimeAsync(2000);
-    const orders = panel._hass.callWS.mock.calls.map(([m]) => m.order);
-    expect(orders).toEqual([
-      [B, A, C],
-      [B, C, A],
-    ]);
-  });
-
-  test('says so when it cannot be saved', async () => {
+  test('loads the old order and says so when it cannot be saved', async () => {
     panel._hass.callWS.mockRejectedValueOnce({ message: 'Try again.' });
-    panel._swapDevices(A, B);
-    await jest.advanceTimersByTimeAsync(2000);
+    await panel._swapDevices(A, B);
     expect(panel._load).toHaveBeenCalled();
     expect(panel._treeNote).toContain('Try again.');
   });

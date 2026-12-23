@@ -307,10 +307,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     has it: a sign that the schema and the system differ. They cannot be
     edited, only shown. The choice is kept in the browser.
   - **Order the devices of a zone**: the ⇅ on the line between two devices of
-    the same type, such as two valves, swaps them. The new order is saved in
-    the schema (the zone's `actuators`) a moment after the last click. The
-    zone's sensor always comes first. When `ramses_cc` adds a device to a zone
-    by itself, it sorts that zone's list by id again.
+    the same type, such as two valves, swaps them. The zone's sensor always
+    comes first. Only the display order changes, for every browser and the
+    dashboard card, not the schema, so `ramses_cc` does not reload.
   - **Main controller**: with several controllers, the one marked **main**
     is the one `ramses_cc` puts the devices it accepts under. **Make main
     controller** (edit mode) sets it as `main_tcs` in the schema, after a
