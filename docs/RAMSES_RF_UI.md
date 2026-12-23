@@ -475,7 +475,7 @@ _A search for "bathroom"._
 | **Device**    | Its Home Assistant name and its id.                                                                                                           |
 | **Type**      | The type the scan thinks it is, and how sure it is (high, medium, low). A battery icon for battery devices. Hover for the message codes seen. |
 | **Status**    | new, accepted, lost, discarded, removed; also **disabled**, **faked**, and health problems such as **Weak signal** or **Class mismatch**.     |
-| **Bound to**  | The controller the device talks to, and **· zone** _NN_ when it was seen in a zone.                                                           |
+| **Bound to**  | The controller the device talks to, and **· zone** _NN_ when it was seen in a zone. A controller shows –.                                     |
 | **Owner**     | See [Owners](#owners).                                                                                                                        |
 | **RSSI**      | Signal strength in dBm (closer to 0 is better).                                                                                               |
 | **Last seen** | How long ago it was heard. Hover for the packets sent and received.                                                                           |

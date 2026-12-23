@@ -256,6 +256,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
     the zone's **Edit device** button does the same, also on a phone: pick
     the device in its dialog, and the name, zone and type follow it.
+  - The dialog has a **Controller** list (accepted controllers only), and the
+    zones follow it. It starts on the controller the device is in, or where
+    the scan saw it, else on `main_tcs`.
   - These are saved in the `ramses_cc` system schema, as _Settings → System
     schema_ does (validated, the device's `_class` set, out of every other
     zone and orphan list), and `ramses_cc` reloads to apply them.
@@ -268,6 +271,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     `ramses_cc` detected it or you added it (`zones/rename`). A blank name
     removes the `_name`, so the zone goes back to the name read from the
     controller, as for a device.
+  - **Gateway actions**: **Discover known devices**, **Force update** and
+    **Sync topology** on the Gateways card run the `ramses_cc` actions of the
+    same name, which Home Assistant has as buttons on each gateway. They act
+    on the whole system, so they are shown once.
   - **Name a device**: a controller (**Rename**), a gateway (✎) or any
     other device (its zone's **Edit device**, or **Add to zone** for one in
     no zone, then the Name box in the dialog and **Save name**) gets
@@ -275,18 +282,20 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     as the device's name (`devices/name`). The panel then shows it instead of
     the Home Assistant name. It is better to rename the entity in Home
     Assistant than to set the name here; a blank name removes it. The name
-    box starts from the schema name, else the Home Assistant entity name, and
-    a note under it says that saving overwrites the entity name (rename it in
+    box starts from the schema name (the Home Assistant name is shown greyed),
+    and a note under it says that saving overwrites the entity name (rename it in
     Home Assistant and regenerate the entity ids instead). Zones work the same
-    way.
+    way. **Save name** saves only the name and leaves the dialog open, so the
+    zone or type can be changed next with **Save**.
   - **Delete a zone**: the **Delete** button on a zone (next to **Rename**),
     after a confirmation.
     Its devices are not lost: they go to `orphans_heat`, as when taken out
     of a zone, and can be put in another zone again.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
-    shows an orange **M**. Devices that only follow a gateway's new owner
-    are not marked.
+    shows an orange **M**. Hover over it to see what was changed: the
+    zone, type, name or owner, before → now. Devices that only follow a
+    gateway's new owner are not marked.
     A zone has no M: a zone name set with `_name` is marked by the tag icon
     after the name. The marks are kept by Ramses Extras, not in the
     schema: ramses_cc's `_skipped` trait would put the device on its block
@@ -321,7 +330,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that on its Home row; in edit mode a **Use
   controller name** button puts the controller's name in the schema. The table
-  shows the zone a device was seen in next to its controller.
+  shows the zone a device was seen in next to its controller. A controller has
+  no parent, so its own **Bound to** is always –.
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.

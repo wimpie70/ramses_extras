@@ -26,6 +26,7 @@ from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
+from .accept_gate import CONTROLLER_PREFIXES, accepted_in_schema
 from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
 from .zone_assign import zone_index
 
@@ -246,11 +247,16 @@ def build_system_tree(
             }
 
         placed.add(sys_id)
+        is_main = sys_id == schema.get(SZ_MAIN_TCS)
         systems.append(
             {
                 "id": sys_id,
                 "learned": sys_id not in schema_ids | controller_ids,
-                "main": sys_id == schema.get(SZ_MAIN_TCS),
+                "main": is_main,
+                # Whether devices can be put in its zones. The main one
+                # counts without an owner (a schema written by hand).
+                "accepted": accepted_in_schema(schema, sys_id)
+                or (is_main and bool(sys_schema)),
                 "type": device_types.get(sys_id) or "CTL",
                 "schema_name": _zone_name(sys_schema),
                 "entities": _entity_ids(sys_id, entities),
@@ -330,7 +336,9 @@ def scan_zone_hints(
 ) -> dict[str, tuple[str, str]]:
     """Return the zone the passive device scan saw each device in.
 
-    Only devices the scan saw bound to a controller, in a zone.
+    Only devices the scan saw bound to a controller, in a zone.  Not the
+    controllers: for one, the scan has a device it controls in
+    ``bound_to``, not a parent, and a controller is never in a zone.
 
     :param devices: The scan entries (``device_id``, ``bound_to``,
         ``zone_index``), as ramses_cc serializes them.
@@ -340,7 +348,9 @@ def scan_zone_hints(
     """
     hints: dict[str, tuple[str, str]] = {}
     for dev in devices:
-        dev_id, ctl = dev.get("device_id"), dev.get("bound_to")
+        dev_id, ctl = str(dev.get("device_id") or ""), dev.get("bound_to")
+        if dev_id.startswith(CONTROLLER_PREFIXES):
+            continue
         if dev_id and ctl and (idx := zone_index(dev.get("zone_index"))):
-            hints[str(dev_id)] = (str(ctl), idx)
+            hints[dev_id] = (str(ctl), idx)
     return hints
