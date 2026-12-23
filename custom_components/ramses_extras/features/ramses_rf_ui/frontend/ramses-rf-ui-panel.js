@@ -1276,9 +1276,14 @@ class RamsesRfUiPanel extends HTMLElement {
         e.dataTransfer.setData("text/plain", id);
         e.dataTransfer.effectAllowed = "move";
         el.classList.add("dragged");
+        // Faded a moment later: the browser first copies the row as it is
+        // for the picture under the mouse.
+        setTimeout(() => {
+          if (this._dragging) el.classList.add("lifted");
+        });
       });
       el.addEventListener("dragend", () => {
-        el.classList.remove("dragged");
+        el.classList.remove("dragged", "lifted");
         this._dragging = false;
         clearTargets();
       });

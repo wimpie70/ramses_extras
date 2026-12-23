@@ -146,7 +146,8 @@ describe('Saving the order', () => {
 });
 
 describe('Dragging a device to another zone', () => {
-  test('leaves the arrows out of the picture under the mouse', () => {
+  test('leaves the arrows out of the picture, then fades the row', () => {
+    jest.useFakeTimers();
     const Panel = customElements.get('ramses-rf-ui-panel');
     const panel = new Panel();
     const root = document.createElement('div');
@@ -163,8 +164,14 @@ describe('Dragging a device to another zone', () => {
 
     row.dispatchEvent(start);
     expect(row.classList.contains('dragged')).toBe(true);
+    // Not faded yet: the browser copies the row now.
+    expect(row.classList.contains('lifted')).toBe(false);
+    jest.runAllTimers();
+    expect(row.classList.contains('lifted')).toBe(true);
 
     row.dispatchEvent(new Event('dragend'));
     expect(row.classList.contains('dragged')).toBe(false);
+    expect(row.classList.contains('lifted')).toBe(false);
+    jest.useRealTimers();
   });
 });

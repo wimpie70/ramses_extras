@@ -1503,6 +1503,8 @@ export const HOME_STYLE = `
   .badge.bad { background: var(--error-color, #db4437); color: #fff; }
   .devs li .chip { flex: none; }
   [draggable="true"] { cursor: grab; }
+  /* What is being dragged stays in its place, faded, until it is dropped. */
+  .lifted { opacity: 0.35; }
   .assign-btn {
     flex: none; font: inherit; font-size: 12px; cursor: pointer;
     padding: 2px 8px; border-radius: 12px; border: 1px solid var(--primary-color);
