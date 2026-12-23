@@ -332,12 +332,16 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
 - **Device management**: the devices found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
+  An orange bell on the tab gives the number of new devices to accept.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that on its Home row; in edit mode a **Use
-  controller name** button puts the controller's name in the schema. The table
-  shows the zone a device was seen in next to its controller. A controller has
-  no parent, so its own **Bound to** is always –.
+  controller name** button puts the controller's name in the schema.
+  New devices come first in the table; all are in order of type and name.
+  **Bound to** shows the controller and zone the radio scan saw for a new device,
+  and those of the schema once it is accepted (in grey, after "seen:", what the
+  scan saw when the schema has none). A controller has no parent, so its own is
+  always –. The **RSSI** is green, orange (weak) or red (very weak).
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.

@@ -28,11 +28,12 @@ from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
 from .accept_gate import CONTROLLER_PREFIXES, accepted_in_schema
 from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
-from .zone_assign import zone_index
+from .zone_assign import SZ_ORPHANS, zone_index
 
 SZ_SYSTEM: Final = "system"
 SZ_APPLIANCE_CONTROL: Final = "appliance_control"
 SZ_DHW_SYSTEM: Final = "stored_hotwater"
+SZ_UFH_SYSTEM: Final = "underfloor_heating"
 SZ_DHW_VALVE: Final = "hotwater_valve"
 SZ_HTG_VALVE: Final = "heating_valve"
 # Device type of a controller: one is a system, even with no zones yet.
@@ -171,6 +172,38 @@ def _zone_device_ids(zone: Any) -> tuple[str | None, list[str]]:
         if (dev_id := getattr(dev, "id", None))
     ]
     return (str(sensor) if sensor else None, actuators)
+
+
+def placements(schema: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
+    """Return where the schema has each device of a heating system.
+
+    :param schema: The system schema of the config entry options.
+    :type schema: Mapping[str, Any]
+    :returns: (controller id, zone index) by device id.  The index is
+        None for a device of the controller that is in no zone: the
+        appliance control, the hot water, a UFH controller, an orphan.
+    :rtype: dict[str, tuple[str, str | None]]
+    """
+    placed: dict[str, tuple[str, str | None]] = {}
+    systems = [(str(k), v) for k, v in schema.items() if isinstance(v, dict)]
+    for ctl_id, system in systems:
+        for index, zone in (system.get(SZ_ZONES) or {}).items():
+            zone = zone or {}
+            for dev_id in (zone.get(SZ_SENSOR), *(zone.get(SZ_ACTUATORS) or [])):
+                if dev_id:
+                    placed.setdefault(dev_id, (ctl_id, str(index)))
+    # After all the zones: a zone says more than only the controller.
+    for ctl_id, system in systems:
+        dhw = system.get(SZ_DHW_SYSTEM) or {}
+        for dev_id in (
+            (system.get(SZ_SYSTEM) or {}).get(SZ_APPLIANCE_CONTROL),
+            *(dhw.get(key) for key in (SZ_SENSOR, SZ_DHW_VALVE, SZ_HTG_VALVE)),
+            *(system.get(SZ_UFH_SYSTEM) or {}),
+            *(system.get(SZ_ORPHANS) or []),
+        ):
+            if dev_id:
+                placed.setdefault(dev_id, (ctl_id, None))
+    return placed
 
 
 def build_system_tree(

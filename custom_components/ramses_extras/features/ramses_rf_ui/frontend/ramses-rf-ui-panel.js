@@ -59,6 +59,12 @@ const ACCEPT_NOTE = `<div class="note"><strong>Before you accept a device:</stro
   to column). If it is not, you will have to change it by hand in the
   schema. It is better to wait until the schema is detected
   automatically.</div>`;
+// Material "notifications": the bell of the badge on Device management.
+const BELL_PATH =
+  "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32" +
+  "V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 " +
+  "2v1h16v-1l-2-2z";
+
 const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
 
 const ACTIONS = {
@@ -101,6 +107,30 @@ const ago = (iso) => {
   if (secs < 129600) return `${Math.round(secs / 3600)} h ago`;
   return `${Math.round(secs / 86400)} d ago`;
 };
+
+// The signal limits of ramses_rf (in dBm, models/state_signal.py), so the
+// colours agree with its weak-signal warning.
+const RSSI_LEVELS = [
+  [-60, "good", "Strong signal"],
+  [-75, "good", "Normal signal"],
+  [-95, "weak", "Weak signal"],
+  [-Infinity, "bad", "Very weak signal: packets may be missed"],
+];
+
+/** The RSSI cell: green for a good signal, orange for weak, red below. */
+const rssiCell = (d) => {
+  if (typeof d.rssi !== "number") return '<td class="num">–</td>';
+  // The number as it is shown, so equal numbers have the same colour.
+  const dbm = Math.round(d.rssi);
+  const [, level, text] = RSSI_LEVELS.find(([from]) => dbm >= from);
+  return `<td class="num"><span class="rssi ${level}" title="${text} (${dbm} dBm)">${dbm}</span></td>`;
+};
+
+// "TRV 2" before "TRV 10", capitals make no difference.
+const byText = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+}).compare;
 
 /** The health problems of a device, as short labels. */
 const problems = (d) => {
@@ -163,11 +193,44 @@ const HEAT_PREFIXES = [
 const isController = (d) =>
   /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
 
+/** Accepted, and in the schema since: also when it is lost by now. */
+const isAccepted = (d) => d.in_schema && d.status !== "new";
+
 /**
- * The device a scan entry is bound to. Nothing for a controller: the
- * scan then has a device it controls there, not a parent.
+ * The controller and zone of a device: of an accepted one where the
+ * schema has it, else where the scan saw it (`seen`). Nothing for a
+ * controller: it is not bound to anything, the scan has a device it
+ * controls there.
  */
-const boundTo = (d) => (isController(d) ? null : d.bound_to);
+const boundTo = (d) => {
+  if (isController(d)) return {};
+  if (isAccepted(d) && d.schema_bound_to)
+    return { id: d.schema_bound_to, zone: d.schema_zone_index };
+  return { id: d.bound_to, zone: d.zone_index, seen: true };
+};
+
+const placeText = (id, zone) =>
+  [id, zone && `zone ${zone}`].filter(Boolean).join(" · ");
+
+/**
+ * The Bound to cell. A new device shows where the scan saw it; one in
+ * the schema where the schema has it, or what was "seen" when it has no
+ * controller there yet.
+ */
+const boundCell = (d) => {
+  const { id, zone, seen } = boundTo(d);
+  const place = placeText(id, zone);
+  if (!place) return '<td class="mono">–</td>';
+  if (seen && isAccepted(d))
+    return `<td class="mono muted" title="Seen in its packets. The schema has no controller for it.">seen: ${esc(place)}</td>`;
+  const packets = placeText(d.bound_to, d.zone_index);
+  const hint = seen
+    ? "Seen in its packets"
+    : `From the schema${packets ? `. Seen in its packets: ${packets}` : ""}`;
+  return `<td class="mono" title="${esc(hint)}">${esc(id || "–")}${
+    zone ? ` <span class="muted">· zone ${esc(zone)}</span>` : ""
+  }</td>`;
+};
 
 /**
  * Why a new device cannot be accepted yet, or null. ramses_cc does not
@@ -1804,12 +1867,33 @@ class RamsesRfUiPanel extends HTMLElement {
         d.device_id,
         this._nameOf(d.device_id),
         d.likely_type,
-        boundTo(d),
+        boundTo(d).id,
         d.owner,
       ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
+  }
+
+  /**
+   * The order on Device management and Health: the new devices first, as
+   * they wait for Accept, then the others, both by type and by name. One
+   * without a type or a name comes after those with one.
+   */
+  _inOrder(devices) {
+    const text = (a, b) => !a - !b || byText(a, b);
+    return devices
+      .map((d) => ({
+        d,
+        waits: d.status === "new",
+        type: d.likely_type || "",
+        name: this._nameOf(d.device_id) || "",
+      }))
+      .sort(
+        (a, b) =>
+          b.waits - a.waits || text(a.type, b.type) || text(a.name, b.name),
+      )
+      .map(({ d }) => d);
   }
 
   _counts() {
@@ -1819,6 +1903,23 @@ class RamsesRfUiPanel extends HTMLElement {
       counts[d.status] = (counts[d.status] || 0) + 1;
     }
     return counts;
+  }
+
+  /**
+   * The badge on Device management: how many new devices wait for Accept,
+   * or nothing. Not one whose owner was corrected here: ramses_cc accepts
+   * that one by itself (see _ownerFixedIds).
+   */
+  _acceptBadge() {
+    const n = (this._data?.devices ?? []).filter(
+      (d) =>
+        d.status === "new" &&
+        !(d.in_schema && this._ownerFixed.has(d.device_id)),
+    ).length;
+    if (!n) return "";
+    const text = `${n} new device${n === 1 ? "" : "s"} to accept`;
+    return ` <span class="to-accept" role="img" title="${text}" aria-label="${text}"><svg
+      viewBox="0 0 24 24" aria-hidden="true"><path d="${BELL_PATH}"/></svg>${n}</span>`;
   }
 
   /**
@@ -1977,7 +2078,6 @@ class RamsesRfUiPanel extends HTMLElement {
           `<span class="chip warn" title="${esc(detail)}">${esc(label)}</span>`,
       )
       .join("");
-    const rssi = typeof d.rssi === "number" ? `${Math.round(d.rssi)}` : "–";
     const name = this._nameOf(d.device_id);
     return `
       <tr>
@@ -2001,13 +2101,9 @@ class RamsesRfUiPanel extends HTMLElement {
           }
           ${d.faked ? '<span class="chip">faked</span>' : ""}
           ${health}</td>
-        <td class="mono">${esc(boundTo(d) || "–")}${
-          d.zone_index && !isController(d)
-            ? ` <span class="muted" title="Zone seen in its packets">· zone ${esc(d.zone_index)}</span>`
-            : ""
-        }</td>
+        ${boundCell(d)}
         <td>${this._ownerCell(d, block)}</td>
-        <td class="num">${rssi}</td>
+        ${rssiCell(d)}
         <td title="Packets: ${esc(d.source_count ?? 0)} sent, ${esc(
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
@@ -2022,7 +2118,7 @@ class RamsesRfUiPanel extends HTMLElement {
     if (!this._data.scan_enabled)
       return `<p class="empty">The passive device scan is off. Turn it on
         in the Settings tab → Advanced features.</p>`;
-    const devices = this._devices();
+    const devices = this._inOrder(this._devices());
     if (!devices.length)
       return `<p class="empty">${
         this._tab === "health" ? "No health problems. 🎉" : "No devices."
@@ -2078,7 +2174,7 @@ class RamsesRfUiPanel extends HTMLElement {
         <button class="tab ${home ? "on" : ""}" data-tab="home">Home</button>
         <button class="tab ${
           this._tab === "devices" ? "on" : ""
-        }" data-tab="devices">Device management <span>${counts.all}</span></button>
+        }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}</button>
         <button class="tab ${
           this._tab === "health" ? "on" : ""
         }" data-tab="health">Health <span>${healthCount}</span></button>
@@ -2316,6 +2412,11 @@ ${HOME_STYLE}
     font-size: 12px; padding: 0 6px; border-radius: 10px;
     background: var(--secondary-background-color);
   }
+  .tab .to-accept {
+    display: inline-flex; align-items: center; gap: 2px;
+    background: var(--warning-color, #ffa600); color: #000; font-weight: 600;
+  }
+  .to-accept svg { width: 12px; height: 12px; fill: currentColor; }
   input[type=search] {
     font: inherit; padding: 6px 10px; min-width: 180px;
     border: 1px solid var(--divider-color); border-radius: 6px;
@@ -2389,6 +2490,10 @@ ${HOME_STYLE}
     background: var(--secondary-background-color);
   }
   .chip.new { background: var(--info-color, #039be5); color: #fff; }
+  .rssi { font-weight: 600; }
+  .rssi.good { color: var(--success-color, #43a047); }
+  .rssi.weak { color: var(--warning-color, #ffa600); }
+  .rssi.bad { color: var(--error-color, #db4437); }
   .chip.accepted { background: var(--success-color, #43a047); color: #fff; }
   .chip.lost, .chip.warn {
     background: var(--warning-color, #ffa600); color: #000;

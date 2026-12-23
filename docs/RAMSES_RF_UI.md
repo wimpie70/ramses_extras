@@ -101,6 +101,12 @@ Open **RAMSES RF UI** in the sidebar.
 | **Settings**              | The `ramses_cc` options, inside the panel.                                        |
 | Search box                | On Device management and Health: filters on name, id, type, controller and owner. |
 
+An orange bell with a number on **Device management** means that so many new
+devices wait to be [accepted](#the-accept-order). It shows on every tab, and
+goes away once you have accepted or discarded them all.
+
+<a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="640" alt="The tabs of the panel: Device management with 24 devices and an orange bell with the number 2"/></a>
+
 ---
 
 ## Home
@@ -489,18 +495,31 @@ _A search for "bathroom"._
 
 ### The table
 
-| Column        | Shows                                                                                                                                         |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Device**    | Its Home Assistant name and its id.                                                                                                           |
-| **Type**      | The type the scan thinks it is, and how sure it is (high, medium, low). A battery icon for battery devices. Hover for the message codes seen. |
-| **Status**    | new, accepted, lost, discarded, removed; also **disabled**, **faked**, and health problems such as **Weak signal** or **Class mismatch**.     |
-| **Bound to**  | The controller the device talks to, and **· zone** _NN_ when it was seen in a zone. A controller shows –.                                     |
-| **Owner**     | See [Owners](#owners).                                                                                                                        |
-| **RSSI**      | Signal strength in dBm (closer to 0 is better).                                                                                               |
-| **Last seen** | How long ago it was heard. Hover for the packets sent and received.                                                                           |
+| Column        | Shows                                                                                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Device**    | Its Home Assistant name and its id.                                                                                                                                            |
+| **Type**      | The type the scan thinks it is, and how sure it is (high, medium, low). A battery icon for battery devices. Hover for the message codes seen.                                  |
+| **Status**    | new, accepted, lost, discarded, removed; also **disabled**, **faked**, and health problems such as **Weak signal** or **Class mismatch**.                                      |
+| **Bound to**  | The controller and **zone** of the device: see [Bound to](#bound-to).                                                                                                          |
+| **Owner**     | See [Owners](#owners).                                                                                                                                                         |
+| **RSSI**      | Signal strength in dBm (closer to 0 is better): **green** is good (-75 or better), **orange** is weak (-76 to -95), **red** is very weak. The limits are those of `ramses_rf`. |
+| **Last seen** | How long ago it was heard. Hover for the packets sent and received.                                                                                                            |
+
+New devices come first, as they wait for **Accept**. With every filter the
+devices are in order of type, then of name.
 
 The zone ids `ramses_cc` keeps notes under (`<controller>_<zone>`) are not
 devices and are not listed.
+
+#### Bound to
+
+- A **new** device shows the controller and zone the radio scan saw it with.
+- Once it is **accepted**, it shows the controller and zone it has in the
+  **schema**, also after you move it or put it in a zone. Hover over it to see
+  what the radio scan saw.
+- **seen:** _controller · zone_, in grey: the schema has no controller for the
+  device yet, and this is what the radio scan saw. Put it in a zone on Home.
+- A **controller** always shows –: it is not bound to anything.
 
 ### Accept, Discard, Enable, Disable, Remove
 
@@ -615,7 +634,7 @@ neighbour's: two controllers of your own need the same owner, the schema's own.
 
 ## Health
 
-The devices with a problem, with the same columns and buttons as Device
+The devices with a problem, with the same columns, buttons and order as Device
 management:
 
 <a href="ramses-rf-ui/health.png"><img src="ramses-rf-ui/health.png" width="900"/></a>

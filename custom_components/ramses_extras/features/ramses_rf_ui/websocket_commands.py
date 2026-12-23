@@ -67,7 +67,7 @@ from .health import (
     async_resolve_weak_signal,
 )
 from .layout import get_layout, sort_devices, sort_zones
-from .system_tree import build_system_tree, scan_zone_hints
+from .system_tree import build_system_tree, placements, scan_zone_hints
 from .zone_assign import (
     ZONE_CLASSES,
     ZONE_DEVICE_TYPES,
@@ -194,7 +194,7 @@ def ws_discovery_devices(
 
     schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
     devices = sorted(
-        _with_owner(_scan_devices(coordinator), schema),
+        _with_schema(_scan_devices(coordinator), schema),
         key=lambda device: str(device["device_id"]),
     )
     connection.send_result(
@@ -648,21 +648,27 @@ async def ws_zone_delete(
 _Entry = dict[str, Any]
 
 
-def _with_owner(devices: list[_Entry], schema: Any) -> list[_Entry]:
-    """Add ``in_schema`` and ``schema_owner`` to each scan entry.
+def _with_schema(devices: list[_Entry], schema: Any) -> list[_Entry]:
+    """Add what the schema has on each scan entry.
 
-    The scan data does not carry the ``_owner`` of the schema entry.
+    The scan data only has what was seen in the packets: not the
+    ``_owner`` of the schema entry, nor the controller and zone the
+    device was put in.
     """
     schema = schema if isinstance(schema, dict) else {}
+    placed = placements(schema)
     out = []
     for device in devices:
         entry = schema.get(device.get("device_id"))
         owner = entry.get("_owner") if isinstance(entry, dict) else None
+        ctl_id, index = placed.get(str(device.get("device_id")), (None, None))
         out.append(
             {
                 **device,
                 "in_schema": isinstance(entry, dict),
                 "schema_owner": owner if isinstance(owner, str) else None,
+                "schema_bound_to": ctl_id,
+                "schema_zone_index": index,
             }
         )
     return out

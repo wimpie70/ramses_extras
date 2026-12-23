@@ -584,6 +584,45 @@ async def test_zone_remove_writes_schema() -> None:
     assert schema["orphans_heat"] == ["03:000001"]
 
 
+async def test_discovery_place_follows_each_move() -> None:
+    # Arrange: two controllers; the scan never saw where the device is
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"]["01:000002"] = {"zones": {"05": {}}}
+    coordinator.discovery_manager.get_devices.return_value = [_scan_entry("04:000001")]
+    hass = _hass(coordinator)
+
+    def save(entry: Any, *, options: dict[str, Any]) -> None:
+        entry.options = options
+
+    hass.config_entries.async_update_entry.side_effect = save
+
+    async def place_after(handler: Any, msg: dict[str, Any]) -> tuple[Any, Any]:
+        conn = _FakeConnection()
+        await handler(hass, conn, msg)
+        assert not conn.errors
+        ws_discovery_devices(hass, conn, {"id": 20})
+        (device,) = conn.results[-1][1]["devices"]
+        return device["schema_bound_to"], device["schema_zone_index"]
+
+    def to(controller_id: str, zone_idx: str) -> dict[str, Any]:
+        return _assign_msg(
+            device_id="04:000001",
+            device_type="TRV",
+            controller_id=controller_id,
+            zone_idx=zone_idx,
+        )
+
+    # Act / Assert: put in a zone, another zone, another controller, out
+    place = await place_after(ws_zone_assign, to("01:145038", "00"))
+    assert place == ("01:145038", "00")
+    place = await place_after(ws_zone_assign, to("01:145038", "01"))
+    assert place == ("01:145038", "01")
+    place = await place_after(ws_zone_assign, to("01:000002", "05"))
+    assert place == ("01:000002", "05")
+    place = await place_after(ws_zone_remove, {"id": 3, "device_id": "04:000001"})
+    assert place == (None, None)
+
+
 async def test_zone_order_saved_in_layout() -> None:
     # Arrange
     layout = MagicMock()
@@ -1138,6 +1177,39 @@ async def test_device_owner_refused_for_a_device_not_in_the_schema() -> None:
     # Assert
     assert [e[1] for e in conn.errors] == [ERR_NOT_FOUND]
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_discovery_devices_carry_their_place_in_the_schema() -> None:
+    # Arrange: the scan saw nothing of the first two, as after an accept
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "01:145038": {
+            "system": {"appliance_control": "10:000001"},
+            "zones": {"02": {"actuators": ["04:000001"]}},
+        },
+        "orphans_heat": ["04:000002"],
+    }
+    ids = ["04:000001", "10:000001", "04:000002", "04:000003"]
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry(dev_id) for dev_id in ids
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 19})
+
+    # Assert
+    (_, result) = conn.results[0]
+    places = {
+        dev["device_id"]: (dev["schema_bound_to"], dev["schema_zone_index"])
+        for dev in result["devices"]
+    }
+    assert places == {
+        "04:000001": ("01:145038", "02"),
+        "10:000001": ("01:145038", None),
+        "04:000002": (None, None),
+        "04:000003": (None, None),
+    }
 
 
 def test_discovery_devices_carry_the_schema_owner() -> None:
