@@ -13,6 +13,9 @@ from custom_components.ramses_extras.features.ramses_rf_ui import (
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     websocket_commands,
 )
+from custom_components.ramses_extras.features.ramses_rf_ui.const import (
+    RAMSES_RF_UI_WEBSOCKET_COMMANDS,
+)
 
 LAYOUT_DATA_KEY = layout_mod.DATA_KEY
 PanelLayout = layout_mod.PanelLayout
@@ -51,6 +54,7 @@ def _hass(coordinator: Any) -> MagicMock:
     # The feature is running: it has its layout in hass.data.
     layout = PanelLayout.__new__(PanelLayout)
     layout.zone_order = {}
+    layout.device_order = {}
     layout.manual_devices = set()
     layout.device_origin = {}
     layout.device_changes = {}
@@ -541,12 +545,14 @@ def test_systems_tree_in_saved_zone_order() -> None:
     layout = MagicMock(
         spec=[
             "zone_order",
+            "device_order",
             "mark_tree",
             "autoclear_manual_devices",
         ]
     )
     layout.autoclear_manual_devices.return_value = set()
     layout.zone_order = {"01:145038": ["01", "00"]}
+    layout.device_order = {}
     hass = _hass(coordinator)
     hass.data = {}
     conn = _FakeConnection()
@@ -1135,3 +1141,46 @@ async def test_commands_refuse_when_the_feature_is_off() -> None:
     # Assert: refused, and the schema was not written
     assert [e[1] for e in conn.errors] == [ERR_NOT_LOADED, ERR_NOT_LOADED]
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_order_saved_in_layout_and_shown() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    valves = ["04:000001", "04:000002", "04:000003"]
+    zone = {"sensor": "03:000001", "actuators": valves}
+    coordinator.entry.options = {"schema": {"01:145038": {"zones": {"00": zone}}}}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
+    msg = {"id": 5, "zone_id": "01:145038_00"}
+
+    # Act
+    await ws_device_order(hass, conn, {**msg, "order": valves[::-1]})
+    ws_systems_tree(hass, conn, {"id": 6})
+
+    # Assert: the sensor first; the schema is not touched
+    assert not conn.errors
+    (system,) = conn.results[1][1]["systems"]
+    shown = [d["id"] for d in system["zones"][0]["devices"]]
+    assert shown == ["03:000001", *valves[::-1]]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_order_without_the_feature() -> None:
+    conn = _FakeConnection()
+    ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
+    msg = {"id": 5, "zone_id": "01:145038_00", "order": []}
+
+    with patch.object(websocket_commands, "get_layout", return_value=None):
+        await ws_device_order(MagicMock(), conn, msg)
+
+    assert conn.errors[0][1] == ERR_NOT_LOADED
+
+
+def test_every_command_is_registered() -> None:
+    names = {
+        value
+        for key, value in vars(websocket_commands).items()
+        if key.startswith("WS_")
+    }
+    assert names == set(RAMSES_RF_UI_WEBSOCKET_COMMANDS.values())
