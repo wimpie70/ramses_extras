@@ -49,6 +49,13 @@ POOL_STATUS_KEYS: Final = (
     "last_pkt_time",
 )
 _URL_LOGIN: Final = re.compile(r"://.*@", re.DOTALL)
+# How a gateway is connected, by the start of its port.
+_CONNECTIONS: Final = (
+    (("mqtt",), "mqtt"),
+    (("zigbee://",), "zigbee"),
+    (("rfc2217://", "socket://", "tcp://"), "network"),
+    (("/dev/", "COM"), "usb"),
+)
 
 
 def _entity_ids(node_id: str, entities: Mapping[str, Any]) -> list[str]:
@@ -81,11 +88,51 @@ def _without_login(port_name: Any) -> Any:
     return _URL_LOGIN.sub("://***@", port_name)
 
 
-def _pool_node(status: Mapping[str, Any]) -> _Node:
+def _pool_node(status: Mapping[str, Any], with_port: bool) -> _Node:
     """Return what the interface shows of a gateway's pool status."""
     node = {key: status.get(key) for key in POOL_STATUS_KEYS}
-    node["port_name"] = _without_login(node["port_name"])
+    port_name = node.pop("port_name")
+    if with_port:
+        node["port_name"] = _without_login(port_name)
     return node
+
+
+def _pool_by_gateway(
+    pool_status: Iterable[Mapping[str, Any]],
+) -> dict[str, Mapping[str, Any]]:
+    """Return the pool status by gateway id.
+
+    A gateway that can be reached in two ways is in the pool twice: the
+    one that is connected and online counts, else the first, as for the
+    status sensor of ramses_cc.
+    """
+    found: dict[str, Mapping[str, Any]] = {}
+    online: set[str] = set()
+    for status in pool_status:
+        if not isinstance(status, Mapping) or not status.get("hgi_id"):
+            continue
+        gwy_id = str(status["hgi_id"])
+        is_online = bool(
+            status.get("connected") and status.get("availability") == "ONLINE"
+        )
+        if gwy_id not in found or (is_online and gwy_id not in online):
+            found[gwy_id] = status
+        if is_online:
+            online.add(gwy_id)
+    return found
+
+
+def _connection(status: Mapping[str, Any] | None, preferred: Any) -> str | None:
+    """Return how a gateway is connected: ``mqtt``, ``usb``, ...
+
+    From the port it uses now, else the one preferred in the schema.
+    """
+    port_name = (status or {}).get("port_name")
+    if isinstance(port_name, str):
+        for starts, connection in _CONNECTIONS:
+            if port_name.startswith(starts):
+                return connection
+    return preferred if isinstance(preferred, str) and preferred else None
 
 
 def _is_system(value: Any) -> bool:
@@ -137,6 +184,7 @@ def build_system_tree(
     zone_hints: Mapping[str, tuple[str, str]] | None = None,
     include_runtime: bool = False,
     runtime_zones: Iterable[Any] = (),
+    with_port: bool = False,
 ) -> dict[str, Any]:
     """Return the heating systems and the other devices as a tree.
 
@@ -161,6 +209,9 @@ def build_system_tree(
     :param runtime_zones: The ramses_rf zones known at runtime; only
         used with ``include_runtime``.
     :type runtime_zones: Iterable[Any]
+    :param with_port: Also give the port or address of each gateway,
+        without its login.
+    :type with_port: bool
     :returns: ``systems``, ``gateways`` and ``other_devices``, each a
         list of nodes.
     :rtype: dict[str, Any]
@@ -286,11 +337,7 @@ def build_system_tree(
             }
         )
 
-    pool = {
-        str(status["hgi_id"]): status
-        for status in pool_status
-        if isinstance(status, Mapping) and status.get("hgi_id")
-    }
+    pool = _pool_by_gateway(pool_status)
     gateway_ids = sorted(
         {
             dev_id
@@ -312,8 +359,8 @@ def build_system_tree(
                 "schema_name": _zone_name(traits),
                 "entities": _entity_ids(gwy_id, entities),
                 "active": gwy_id == active_hgi,
-                "transport": traits.get(SZ_PREFERRED_TYPE),
-                "pool": _pool_node(status) if status else None,
+                "transport": _connection(status, traits.get(SZ_PREFERRED_TYPE)),
+                "pool": _pool_node(status, with_port) if status else None,
             }
         )
 

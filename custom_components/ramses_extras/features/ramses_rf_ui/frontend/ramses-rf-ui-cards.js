@@ -138,11 +138,13 @@ class RamsesRfUiHomeCard extends HTMLElement {
     const tree = this._tree;
     if (!tree) return null;
     const { controller, show_other_devices: other } = this._config;
+    const rest = other !== false && !controller;
     return {
       systems: controller
         ? tree.systems.filter((s) => s.id === controller)
         : tree.systems,
-      other_devices: other === false || controller ? [] : tree.other_devices,
+      gateways: rest ? tree.gateways : [],
+      other_devices: rest ? tree.other_devices : [],
     };
   }
 

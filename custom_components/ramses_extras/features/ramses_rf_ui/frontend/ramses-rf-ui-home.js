@@ -934,7 +934,10 @@ const lastPacket = (value) => {
   return Number.isNaN(t.getTime()) ? null : t.toLocaleTimeString();
 };
 
-/** A gateway (HGI): how it is connected and its status, as ramses_cc reports it. */
+/**
+ * A gateway (HGI): how it is connected and its status, as ramses_cc
+ * reports it. Its port or address only shows where it can be edited.
+ */
 const gatewayRow = (hass, gw, edit = false) => {
   const states = statesOf(hass, gw.entities);
   // The "Gateway status" sensor is a problem sensor: on means a problem.
@@ -947,7 +950,7 @@ const gatewayRow = (hass, gw, edit = false) => {
         : "OK";
   const p = gw.pool;
   const bits = [];
-  if (!isNone(p?.port_name)) bits.push(esc(p.port_name));
+  if (edit && !isNone(p?.port_name)) bits.push(esc(p.port_name));
   if (!isNone(p?.pkts_received)) bits.push(`${esc(p.pkts_received)} packets`);
   const last = lastPacket(p?.last_pkt_time);
   if (last) bits.push(`last ${esc(last)}`);

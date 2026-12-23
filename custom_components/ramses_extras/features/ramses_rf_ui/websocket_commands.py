@@ -255,6 +255,8 @@ def ws_systems_tree(
         zone_hints=scan_zone_hints(_scan_devices(coordinator)),
         include_runtime=bool(msg.get("include_runtime")),
         runtime_zones=coordinator.zones,
+        # The address of a gateway is not for every dashboard user.
+        with_port=connection.user.is_admin,
     )
     mismatches = zone_name_mismatches(coordinator)
     for system in tree["systems"]:

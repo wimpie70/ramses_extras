@@ -208,11 +208,14 @@ of a zone (`orphans_heat`).
 Every gateway (HGI) with:
 
 - type, name and id; ✎ to [name it](#name-a-controller-gateway-or-device);
-- its transport: **SERIAL** (USB) or **MQTT**;
+- a badge with how it is connected: **USB**, **MQTT**, **ZIGBEE** or
+  **NETWORK** (a serial port over the network);
 - **active**: the gateway `ramses_cc` sends through;
-- **connected** or **not connected**, its port or MQTT address (a user name
-  and password in it show as `***`), packets received and the time of the last
+- **connected** or **not connected**, packets received and the time of the last
   one;
+- in the panel only, its port or MQTT address (a user name and password in it
+  show as `***`). The card and the dashboard show just the badge, and Home
+  Assistant users who are not administrators do not get the address at all;
 - **OK** or **problem**: its status sensor.
 
 Three buttons act on the whole system. Home Assistant has the same ones on each
@@ -690,13 +693,13 @@ phone_columns: 2 # optional, zones per row on a phone: 1 or 2
 | -------------------- | ------- | ------------------------------------------------------------------------------------------------ |
 | `title`              | none    | A heading above the card.                                                                        |
 | `controller`         | all     | Show only this controller (its id). The controller picker and _Other devices_ are then left out. |
-| `show_other_devices` | `true`  | `false` hides _Other devices_.                                                                   |
+| `show_other_devices` | `true`  | `false` hides _Gateways_ and _Other devices_.                                                    |
 | `phone_columns`      | `2`     | Zones per row when the card is phone-width: `1` or `2`.                                          |
 
 <a href="ramses-rf-ui/card.png"><img src="ramses-rf-ui/card.png" width="800"/></a>
 
 The card shows the controllers, zones, devices and hot water, the controller
-picker (with more than one controller), and _Other devices_. It takes the full
+picker (with more than one controller), _Gateways_ and _Other devices_. It takes the full
 width of a sections view, and refreshes its data every 60 s; temperatures,
 demand and modes update live.
 
@@ -712,7 +715,8 @@ the panel, are used by the card too.
 
 Any user who can see the dashboard:
 
-- sees the controllers, zones, devices and their readings;
+- sees the controllers, zones, devices and their readings, and the gateways
+  with a badge for how each is connected, not its address;
 - can change a controller's **Mode** and **Preset** (they call the Home
   Assistant climate services, as a thermostat card does);
 - clicking a zone opens its climate entity; clicking a device opens its Home
@@ -755,7 +759,7 @@ A ready-made dashboard, built from your system (strategy
 ### Its views
 
 - **Home** (the RAMSES RF logo tab): the card for all controllers, with the
-  controller picker and _Other devices_.
+  controller picker, _Gateways_ and _Other devices_.
 - With more than one controller, **one view per controller**, named after it:
   the card with only that controller.
 

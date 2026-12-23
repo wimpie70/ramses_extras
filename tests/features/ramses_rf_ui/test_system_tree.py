@@ -449,8 +449,69 @@ def test_the_login_of_a_gateway_port_is_masked(
     pool = [{"hgi_id": "18:109940", "port_name": port, "connected": True}]
 
     # Act
-    tree = build_system_tree({}, [], {}, pool_status=pool)
+    tree = build_system_tree({}, [], {}, pool_status=pool, with_port=True)
 
-    # Assert: nothing of the login, for whoever gets the tree
+    # Assert: nothing of the login, also where the address is shown
     assert tree["gateways"][0]["pool"]["port_name"] == shown
     assert "secret" not in str(tree)
+
+
+@pytest.mark.parametrize(
+    ("port", "preferred", "connection"),
+    [
+        ("mqtt://me:secret@broker:1883", None, "mqtt"),
+        ("mqtt_ha", None, "mqtt"),
+        ("mqtt_ha://18:109940", "usb", "mqtt"),
+        ("zigbee://00:11/1/2/3/4/5/6", None, "zigbee"),
+        ("rfc2217://host:5000", None, "network"),
+        ("socket://host:5000", None, "network"),
+        ("/dev/ttyACM0", "mqtt", "usb"),
+        ("COM4", None, "usb"),
+        # Not known from the port: the one preferred in the schema
+        ("spy://x", "mqtt", "mqtt"),
+        (None, "zigbee", "zigbee"),
+        (None, "", None),
+        ("spy://x", None, None),
+    ],
+)
+def test_a_gateway_has_its_connection_and_no_address(
+    port: str | None, preferred: str | None, connection: str | None
+) -> None:
+    # Arrange
+    schema = {"18:109940": {"_class": "HGI", "_preferred_type": preferred}}
+    pool = [{"hgi_id": "18:109940", "port_name": port, "connected": True}]
+
+    # Act
+    tree = build_system_tree(schema, [], {}, pool_status=pool)
+
+    # Assert
+    (gwy,) = tree["gateways"]
+    assert gwy["transport"] == connection
+    assert "port_name" not in gwy["pool"]
+    assert port is None or port not in str(tree)
+
+
+@pytest.mark.parametrize("usb_first", [True, False])
+def test_a_gateway_in_the_pool_twice_shows_the_one_online(usb_first: bool) -> None:
+    # Arrange: the same gateway by USB (online) and MQTT (lost)
+    usb = {
+        "hgi_id": "18:109940",
+        "port_name": "/dev/ttyACM0",
+        "connected": True,
+        "availability": "ONLINE",
+    }
+    mqtt = {
+        "hgi_id": "18:109940",
+        "port_name": "mqtt_ha",
+        "connected": False,
+        "availability": "OFFLINE",
+    }
+    pool = [usb, mqtt] if usb_first else [mqtt, usb]
+
+    # Act
+    tree = build_system_tree({}, [], {}, pool_status=pool)
+
+    # Assert
+    (gwy,) = tree["gateways"]
+    assert gwy["transport"] == "usb"
+    assert gwy["pool"]["connected"] is True

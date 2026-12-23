@@ -81,6 +81,25 @@ def _coordinator() -> MagicMock:
     return coordinator
 
 
+@pytest.mark.parametrize("admin", [True, False])
+def test_systems_tree_gateway_address_only_for_administrators(admin: bool) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.get_pool_child_status.return_value = [
+        {"hgi_id": "18:109940", "port_name": "mqtt://me:secret@broker"}
+    ]
+    conn = _FakeConnection(admin=admin)
+
+    # Act
+    ws_systems_tree(_hass(coordinator), conn, {"id": 1})
+
+    # Assert
+    (gwy,) = conn.results[0][1]["gateways"]
+    assert gwy["transport"] == "mqtt"
+    assert ("broker" in str(gwy)) is admin
+    assert "secret" not in str(gwy)
+
+
 def test_systems_tree() -> None:
     # Arrange
     conn = _FakeConnection()
