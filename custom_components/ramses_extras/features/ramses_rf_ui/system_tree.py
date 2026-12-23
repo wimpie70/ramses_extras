@@ -26,7 +26,7 @@ from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
-from .accept_gate import CONTROLLER_PREFIXES
+from .accept_gate import CONTROLLER_PREFIXES, accepted_in_schema
 from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
 from .zone_assign import zone_index
 
@@ -247,11 +247,16 @@ def build_system_tree(
             }
 
         placed.add(sys_id)
+        is_main = sys_id == schema.get(SZ_MAIN_TCS)
         systems.append(
             {
                 "id": sys_id,
                 "learned": sys_id not in schema_ids | controller_ids,
-                "main": sys_id == schema.get(SZ_MAIN_TCS),
+                "main": is_main,
+                # Whether devices can be put in its zones. The main one
+                # counts without an owner (a schema written by hand).
+                "accepted": accepted_in_schema(schema, sys_id)
+                or (is_main and bool(sys_schema)),
                 "type": device_types.get(sys_id) or "CTL",
                 "schema_name": _zone_name(sys_schema),
                 "entities": _entity_ids(sys_id, entities),
