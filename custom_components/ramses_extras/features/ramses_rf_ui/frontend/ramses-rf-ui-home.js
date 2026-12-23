@@ -244,11 +244,50 @@ const batteryIcon = (r) => {
  * @param {string|null} edit "unassigned": can be put in a zone;
  *   "zoned": can be moved to another zone or taken out.
  */
-/** The orange M: changed by hand in the panel (moved, assigned, ...). */
-const manualMark = (node, what) =>
-  node?.manual
-    ? `<span class="manual" title="${what} was changed by hand in this panel">M</span>`
-    : "";
+// The shown name of each zone by its id, for the hint on the M mark; set
+// at every render of the home view.
+let zoneNames = new Map();
+const zoneNamesOf = (hass, tree) =>
+  new Map(
+    (tree?.systems ?? []).flatMap((sys) =>
+      sys.zones.map((z) => [z.id, zoneNameNow(hass, z)]),
+    ),
+  );
+
+/** A zone in the hint: `Kitchen (zone 02)`, or `zone 02` without a name. */
+const zoneText = (id, withController) => {
+  if (!id) return "no zone";
+  const [controller, index] = id.split("_");
+  const name = zoneNames.get(id);
+  const at = withController && controller ? ` of ${controller}` : "";
+  return name ? `${name} (zone ${index}${at})` : `zone ${index}${at}`;
+};
+
+const CHANGE_LABELS = { type: "Type", name: "Name", owner: "Owner" };
+
+/** One line of the hint: `Zone: Kitchen (zone 02) → Hall (zone 03)`. */
+const changeText = ({ field, from, to }) => {
+  if (field === "zone") {
+    // The controller is named only for a move to another one.
+    const other =
+      Boolean(from && to) && from.split("_")[0] !== to.split("_")[0];
+    return `Zone: ${zoneText(from, other)} → ${zoneText(to, other)}`;
+  }
+  return `${CHANGE_LABELS[field] ?? field}: ${from ?? "not set"} → ${to ?? "not set"}`;
+};
+
+/**
+ * The orange M: changed by hand in the panel (moved, assigned, ...). Its
+ * hint lists the changes; a mark from before they were kept has none.
+ */
+const manualMark = (node, what) => {
+  if (!node?.manual) return "";
+  const lines = (node.changes ?? []).map(changeText);
+  const hint = `${what} was changed by hand in this panel${
+    lines.length ? `:\n${lines.join("\n")}` : ""
+  }`;
+  return `<span class="manual" title="${esc(hint)}">M</span>`;
+};
 
 /** Learned: ramses_rf knows it, the schema does not (opt-in view). */
 const learnedMark = (node, what) =>
@@ -1253,6 +1292,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (!hass || !Array.isArray(tree?.systems)) {
     return `<p class="empty">Loading…</p>`;
   }
+  zoneNames = zoneNamesOf(hass, tree);
   const others = tree.other_devices ?? [];
   const many = tree.systems.length > 1;
   const pick =
