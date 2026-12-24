@@ -293,6 +293,19 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     Its devices are not lost: they go to `orphans_heat`, as when taken out
     of a zone, and can be put in another zone again. The zone's own device
     stays in Home Assistant until you delete it there.
+  - **Faked sensors**: **Add faked sensor** on a controller adds a virtual
+    room sensor (as a `THM`, `DTS`, `DT2` or `RND` thermostat: you pick
+    which) or hot water sensor (`DHW`) that takes its temperature from a
+    Home Assistant sensor. **Bind** binds it to the
+    controller that is waiting for a sensor, and puts it in the zone that
+    controller answered for. Its temperature is sent when it changes and at least every 15
+    minutes, and not while the Home Assistant sensor is unavailable. The
+    device has a **faked** mark: blue while it sends, orange while it does
+    not. After the system schema was cleared, **Restore faked** on the
+    device or its controller puts the sensor back in its zone, with the
+    Home Assistant sensor it had: no need to bind it again. Binding, sending and removing are the `ramses_cc` actions
+    `bind_device`, `put_room_temp`, `put_dhw_temp` and `remove_device`. The
+    gateway must be an evofw3 type: a Honeywell HGI80 cannot do this.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
     shows an orange **M**. Hover over it to see what was changed: the

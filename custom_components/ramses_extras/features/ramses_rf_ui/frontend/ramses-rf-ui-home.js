@@ -584,7 +584,8 @@ export const findDeviceNode = (tree, id) => {
   for (const sys of tree?.systems ?? []) {
     if (sys.id === id) return sys;
     const zoned = sys.zones.flatMap((z) => z.devices);
-    const hit = [...sys.devices, ...zoned].find((d) => d.id === id);
+    const dhw = sys.dhw?.devices ?? [];
+    const hit = [...sys.devices, ...dhw, ...zoned].find((d) => d.id === id);
     if (hit) return hit;
   }
   return (
@@ -594,16 +595,76 @@ export const findDeviceNode = (tree, id) => {
   );
 };
 
+/** The name of a Home Assistant sensor, else its entity id. */
+const sourceName = (hass, entityId) =>
+  hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
+
+/** What a faked sensor sends, in lines of text. */
+const feedLines = (hass, feed) => {
+  const lines = [
+    feed.source
+      ? `Temperature from: ${sourceName(hass, feed.source)}`
+      : "No Home Assistant sensor picked: nothing is sent",
+  ];
+  if (!feed.zone) lines.push("Not bound yet: nothing is sent");
+  else if (feed.source && feed.problem)
+    lines.push(`Nothing is sent now: ${feed.problem.replace(/\.$/, "")}`);
+  if (feed.sent_at)
+    lines.push(
+      `Last sent: ${feed.value} °C at ${new Date(feed.sent_at).toLocaleTimeString()}`,
+    );
+  return lines;
+};
+
+/** Whether a faked sensor sends the temperature it should. */
+const feedOk = (feed) => Boolean(feed.source && feed.zone && !feed.problem);
+
+/** A faked mark: the word, or just an F where there is no room. */
+const FAKED_WORD = '<span class="word">faked</span><span class="letter">F</span>';
+
+/**
+ * The mark of a faked device: a virtual one, that RAMSES RF sends for.
+ * For a faked sensor it is orange while it sends nothing, and a button
+ * that opens it where devices can be edited.
+ */
+export const fakedMark = (hass, dev, edit) => {
+  if (dev.was_faked && !edit)
+    return `<span class="chip faked idle" title="Was a faked sensor, but is no longer one in the system schema: nothing is sent.\nRestore it on the Home tab of the RAMSES RF panel." aria-label="Was faked">${FAKED_WORD}</span>`;
+  if (!dev.faked) return "";
+  const { feed } = dev;
+  const hint = [
+    feed
+      ? "Faked: a virtual sensor, RAMSES RF sends its temperature"
+      : "Faked: a virtual device, RAMSES RF sends for it",
+    ...(feed ? feedLines(hass, feed) : []),
+  ].join("\n");
+  const tag = feed && edit ? "button" : "span";
+  return `<${tag} class="chip faked ${feed && !feedOk(feed) ? "idle" : ""}" ${
+    tag === "button" ? `data-faked="${esc(dev.id)}"` : ""
+  } title="${esc(hint)}" aria-label="Faked">${FAKED_WORD}</${tag}>`;
+};
+
+/** The button to put back a device that was a faked sensor. */
+const restoreButton = (dev) =>
+  `<button class="assign-btn" data-restore-faked="${esc(dev.was_faked.split("_")[0])}"
+      data-restore-device="${esc(dev.id)}"
+      title="You added it as a faked sensor, but it is no longer one in the system schema: nothing is sent">Restore faked</button>`;
+
+/**
+ * @param {string|null} editMode "zoned" or "unassigned" for a device that
+ *   can be moved, "fixed" for one that cannot; null when not editing.
+ */
 const deviceRow = (hass, dev, editMode = null, below = null) => {
   // A learned device is not in the schema: nothing to move or take out.
   const edit = dev.learned ? null : editMode;
-  const assignable = edit !== null;
+  const assignable = edit === "zoned" || edit === "unassigned";
   const states = statesOf(hass, dev.entities);
   const r = readings(states);
   const bits = [];
   if (r.temperature !== null) bits.push(fmtTemp(r.temperature));
   if (r.heatDemand !== null) bits.push(`${r.heatDemand.toFixed(0)}%`);
   const hint = dev.suggested_zone;
+  const restore = dev.was_faked && editMode ? restoreButton(dev) : "";
   // A device in a zone is edited from the zone's "Edit device" button.
   const assign =
     edit === "zoned"
@@ -615,7 +676,13 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
                   hint.index,
                 )}</span>`
               : ""
-          }<button class="assign-btn" data-assign="${esc(dev.id)}">Add to zone</button>`
+          }${
+            // A faked sensor goes in the zone the controller binds it to.
+            restore ||
+            (dev.feed
+              ? `<button class="assign-btn" data-faked="${esc(dev.id)}">Bind</button>`
+              : `<button class="assign-btn" data-assign="${esc(dev.id)}">Add to zone</button>`)
+          }`
         : "";
   return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}" ${
     assignable
@@ -631,6 +698,7 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
       }>${esc(dev.type || "?")}</span>
       ${nameAndId(hass, dev)}
       ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
+      ${fakedMark(hass, dev, edit !== null)}
       ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
       <span class="spacer"></span>
       <span class="dev-tail">
@@ -638,6 +706,7 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
         ${batteryIcon(r)}
         ${assign}
       </span>
+      ${restore && edit !== "unassigned" ? `<span class="own-line">${restore}</span>` : ""}
       ${below ? swapButton(dev, below) : ""}
     </li>`;
 };
@@ -801,7 +870,7 @@ const zoneBox = (hass, zone, opts = {}) => {
     </div>`;
 };
 
-const dhwBox = (hass, dhw) => {
+const dhwBox = (hass, dhw, edit = false) => {
   const r = readings(statesOf(hass, dhw.entities));
   const w = r.waterHeater;
   return `<div class="zone dhw">
@@ -816,7 +885,9 @@ const dhwBox = (hass, dhw) => {
         <span class="big">${fmtTemp(r.temperature)}</span>
         <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
       </div>
-      <ul class="devs">${dhw.devices.map((d) => deviceRow(hass, d)).join("")}</ul>
+      <ul class="devs">${dhw.devices
+        .map((d) => deviceRow(hass, d, edit ? "fixed" : null))
+        .join("")}</ul>
     </div>`;
 };
 
@@ -966,6 +1037,15 @@ const systemCard = (hass, sys, opts = {}) => {
     edit && freeZoneIndexes(sys).length
       ? `<button class="assign-btn" data-add-zone="${esc(sys.id)}">Add zone</button>`
       : "";
+  const fakedBtn = edit
+    ? `<button class="assign-btn" data-add-faked="${esc(sys.id)}"
+        title="Add a virtual room or hot water sensor, that sends the temperature of a Home Assistant sensor">Add faked sensor</button>`
+    : "";
+  const restoreBtn =
+    edit && opts.restorable?.length
+      ? `<button class="assign-btn" data-restore-faked="${esc(sys.id)}"
+          title="Put back a faked sensor that is no longer in the system schema, for example after it was cleared">Restore faked</button>`
+      : "";
   // ramses_cc puts the devices it accepts under the main controller.
   const mainBtn =
     edit && !sys.main
@@ -1001,8 +1081,8 @@ const systemCard = (hass, sys, opts = {}) => {
         arranging
           ? `<p class="muted hint">Drag the zones, or use ◀ ▶, to order them as you like.
           Only how they are shown changes, not the zone numbers. ${arrangeBtn}</p>`
-          : arrangeBtn || addBtn || mainBtn || renameBtn
-            ? `<div class="arrange-row">${renameBtn}${mainBtn}${addBtn}${arrangeBtn}</div>`
+          : arrangeBtn || addBtn || mainBtn || renameBtn || fakedBtn
+            ? `<div class="arrange-row">${renameBtn}${mainBtn}${fakedBtn}${restoreBtn}${addBtn}${arrangeBtn}</div>`
             : ""
       }
       ${
@@ -1026,7 +1106,7 @@ const systemCard = (hass, sys, opts = {}) => {
             }),
           )
           .join("")}
-        ${sys.dhw ? dhwBox(hass, sys.dhw) : ""}
+        ${sys.dhw ? dhwBox(hass, sys.dhw, edit) : ""}
       </div>`
           : `<p class="muted no-zones">No zones yet.</p>`
       }
@@ -1460,6 +1540,291 @@ export const addZoneDialog = (hass, tree, a) => {
 };
 
 /**
+ * Where a faked sensor can go: the zones, and the hot water.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {object} a The dialog state: {device, kind} of a faked sensor,
+ *   or {controller} to add one to
+ * @returns {object[]} {id, kind, label, sensor (the real one there, if any)}
+ */
+export const fakedPlaces = (hass, tree, a) => {
+  const systems = a.device
+    ? zoneControllers(tree)
+    : (tree?.systems ?? []).filter((s) => s.id === a.controller);
+  const actuators = (tree?.zone_device_types ?? [])
+    .filter((t) => t.role === "actuator")
+    .map((t) => t.type);
+  // A radiator valve that stands in as the sensor makes way for one.
+  const sensorIn = (devices) =>
+    (devices ?? []).find(
+      (d) =>
+        d.role === "sensor" &&
+        !d.learned &&
+        d.id !== a.device &&
+        !actuators.includes(d.type),
+    )?.id ?? null;
+  return systems
+    .flatMap((sys) => {
+      const of = systems.length > 1 ? ` · ${systemName(hass, sys)}` : "";
+      return [
+        ...sys.zones
+          .filter((z) => !z.learned)
+          .map((z) => {
+            const name = zoneNameNow(hass, z);
+            return {
+              id: z.id,
+              kind: "room",
+              label: `${name ? `${name} (zone ${z.index})` : `Zone ${z.index}`}${of}`,
+              sensor: sensorIn(z.devices),
+            };
+          }),
+        {
+          id: `${sys.id}_HW`,
+          kind: "dhw",
+          label: `Hot water${of}`,
+          sensor: sensorIn(sys.dhw?.devices),
+        },
+      ];
+    })
+    .filter((p) => !a.device || p.kind === a.kind);
+};
+
+/** The faked sensors of a controller that are no longer in the schema. */
+export const restorableOf = (tree, controller) =>
+  (tree?.faked_restorable ?? []).filter((s) =>
+    s.zone.startsWith(`${controller}_`),
+  );
+
+/** The Home Assistant temperature sensors a faked sensor can repeat. */
+const temperatureSources = (hass, tree) => {
+  const own = new Set();
+  const was = (tree?.faked_restorable ?? []).map((s) => s.id);
+  const collect = (node) => {
+    if (Array.isArray(node)) node.forEach(collect);
+    else if (node && typeof node === "object") {
+      if (node.feed || was.includes(node.id))
+        (node.entities ?? []).forEach((e) => own.add(e));
+      Object.values(node).forEach(collect);
+    }
+  };
+  collect([tree?.systems, tree?.other_devices]);
+  return Object.values(hass?.states ?? {})
+    .filter(
+      (s) =>
+        domainOf(s) === "sensor" &&
+        dclass(s) === "temperature" &&
+        !own.has(s.entity_id),
+    )
+    .map((s) => ({ id: s.entity_id, name: sourceName(hass, s.entity_id), state: s }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+};
+
+/** The list to pick the Home Assistant sensor of a faked sensor from. */
+const sourceSelect = (hass, tree, a) => {
+  const sources = temperatureSources(hass, tree);
+  const gone =
+    a.source && !sources.some((s) => s.id === a.source)
+      ? `<option value="${esc(a.source)}" selected>${esc(a.source)} · not found</option>`
+      : "";
+  return `<select id="faked-source" ${a.busy ? "disabled" : ""}>
+            <option value="" ${a.source ? "" : "selected"}>None: nothing is sent</option>
+            ${gone}${sources
+              .map(
+                (s) =>
+                  `<option value="${esc(s.id)}" ${s.id === a.source ? "selected" : ""}>${esc(
+                    s.name,
+                  )} · ${
+                    isNone(s.state.state)
+                      ? NONE
+                      : esc(`${s.state.state} ${s.state.attributes.unit_of_measurement ?? ""}`)
+                  }</option>`,
+              )
+              .join("")}
+          </select>`;
+};
+
+/** The list to pick the zone (or hot water) of a faked sensor from. */
+const placeSelect = (places, a) =>
+  `<select id="faked-zone" ${a.busy ? "disabled" : ""}>${
+    a.zone ? "" : '<option value="" selected disabled>Pick one…</option>'
+  }${places
+    .map(
+      (p) =>
+        `<option value="${esc(p.id)}" ${p.id === a.zone ? "selected" : ""} ${
+          p.sensor ? "disabled" : ""
+        }>${esc(p.label)}${p.sensor ? ` · has a sensor, ${esc(p.sensor)}` : ""}</option>`,
+    )
+    .join("")}</select>`;
+
+/** The device types a faked sensor can be, for the zone or hot water picked. */
+export const fakedTypes = (hass, tree, a) => {
+  const kind = fakedPlaces(hass, tree, a).find((p) => p.id === a.zone)?.kind;
+  return (tree?.faked_types ?? []).filter((t) => t.kind === kind);
+};
+
+/** The list to pick the device type of a new faked sensor from. */
+const fakedTypeSelect = (types, a) =>
+  `<select id="faked-type" ${a.busy || !types.length ? "disabled" : ""}>${
+    types.length
+      ? ""
+      : '<option value="">Pick a zone or the hot water first</option>'
+  }${types
+    .map(
+      (t) =>
+        `<option value="${esc(t.type)}" ${t.type === a.type ? "selected" : ""}>${esc(
+          `${t.name} · ${t.type}, ${t.prefix}:`,
+        )}</option>`,
+    )
+    .join("")}</select>`;
+
+/** What the faked sensor of the open dialog sends now. */
+export const fakedStatus = (hass, tree, a) => {
+  const feed = findDeviceNode(tree, a?.device)?.feed;
+  return feed ? feedLines(hass, feed).join(". ") : "";
+};
+
+/** The dialog to put a faked sensor back; see `fakedDialog`. */
+const restoreDialog = (hass, tree, a, places, notes) => {
+  const dis = a.busy ? "disabled" : "";
+  const type = (tree?.faked_types ?? []).find((t) => t.type === a.type);
+  const label = (s) => (s.name ? `${s.name} · ${s.id}` : s.id);
+  return `<div class="overlay" data-faked-cancel>
+      <div class="dialog" role="dialog" aria-label="Restore faked sensor">
+        <h2>Restore a faked sensor of <span class="mono">${esc(a.controller)}</span></h2>
+        <p class="muted">You added this faked sensor before, but it is no longer
+          in the system schema as one, for example because that was cleared.</p>
+        <label>Faked sensor
+          <select id="faked-device" ${dis}>${restorableOf(tree, a.controller)
+            .map(
+              (s) =>
+                `<option value="${esc(s.id)}" ${s.id === a.device ? "selected" : ""}>${esc(label(s))}</option>`,
+            )
+            .join("")}</select>
+        </label>
+        <p class="muted">Device type: ${esc(type ? `${type.name}, ${type.type}` : a.type)}</p>
+        <label>For
+          ${placeSelect(places, a)}
+        </label>
+        ${
+          a.zone
+            ? ""
+            : `<p class="warn-note">It was in ${esc(a.was)}. That is not in the
+                system schema now, or has another sensor.</p>`
+        }
+        <label>Temperature from
+          ${sourceSelect(hass, tree, a)}
+        </label>
+        <p class="muted">Restore puts it back in the system schema with the same
+          id, and RAMSES RF reloads. A controller that still has it knows it: no
+          need to bind it again.</p>
+        ${notes}
+        <div class="dialog-actions">
+          <button class="danger" data-faked-forget title="Do not offer to restore it any more" ${dis}>Forget</button>
+          <span class="spacer"></span>
+          <button data-faked-cancel ${dis}>Cancel</button>
+          <button class="primary" data-faked-restore ${a.busy || !a.zone ? "disabled" : ""}>${
+            a.busy ? "Restoring…" : "Restore"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+/**
+ * The dialog to add a faked sensor and, once it is there, to bind it and
+ * to pick the Home Assistant sensor it takes its temperature from.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {object} a {controller, zone, type, name, source, busy, note, error} to
+ *   add one; with {device, kind, bound, canRemove} for one that is there;
+ *   with {restore, was} for one to put back, that `was` in a zone
+ */
+export const fakedDialog = (hass, tree, a) => {
+  const places = fakedPlaces(hass, tree, a);
+  const dis = a.busy ? "disabled" : "";
+  const free = places.some((p) => p.id === a.zone && !p.sensor);
+  const full = places.some((p) => !p.sensor)
+    ? ""
+    : `<p class="warn-note">There is a sensor everywhere. Take the old one
+          out of its zone first (Edit device).</p>`;
+  const notes = `${a.note ? `<p class="ok-note" role="status">${esc(a.note)}</p>` : ""}${dialogError(a)}`;
+  if (a.restore) return restoreDialog(hass, tree, a, places, notes);
+  if (!a.device)
+    return `<div class="overlay" data-faked-cancel>
+      <div class="dialog" role="dialog" aria-label="Add faked sensor">
+        <h2>Add a faked sensor to <span class="mono">${esc(a.controller)}</span></h2>
+        <p class="muted">A faked sensor is virtual: RAMSES RF sends the
+          temperature of a Home Assistant sensor to the controller, as a real
+          room sensor or hot water sensor does.</p>
+        <label>For
+          ${placeSelect(places, a)}
+        </label>
+        ${full}
+        <label>Device type
+          ${fakedTypeSelect(fakedTypes(hass, tree, a), a)}
+        </label>
+        <label>Temperature from
+          ${sourceSelect(hass, tree, a)}
+        </label>
+        <label>Name (optional)
+          <input id="faked-name" type="text" maxlength="40" value="${esc(a.name ?? "")}" ${dis}>
+        </label>
+        <p class="muted">This adds a virtual device to the system schema, and
+          RAMSES RF reloads. The controller does not know it yet: you bind it
+          in the next step.</p>
+        ${notes}
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button data-faked-cancel ${dis}>Cancel</button>
+          <button class="primary" data-faked-add ${a.busy || !free ? "disabled" : ""}>${
+            a.busy ? "Adding…" : "Add sensor"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+  const node = findDeviceNode(tree, a.device);
+  const name = node?.schema_name || (node && deviceHaName(hass, node));
+  const bound = Boolean(a.bound ?? node?.feed?.zone);
+  return `<div class="overlay" data-faked-cancel>
+      <div class="dialog" role="dialog" aria-label="Faked sensor">
+        <h2>Faked sensor ${name && name !== a.device ? `${esc(name)} ` : ""}<span class="mono">${esc(a.device)}</span></h2>
+        <p class="muted" id="faked-status">${esc(fakedStatus(hass, tree, a))}</p>
+        <label>Temperature from
+          ${sourceSelect(hass, tree, a)}
+        </label>
+        <label>${a.kind === "dhw" ? "Bind to the hot water of" : "Bind to zone"}
+          ${placeSelect(places, a)}
+        </label>
+        ${full}
+        <p class="muted">${
+          bound ? "A controller answered for it before: bind it again only when the controller does not show it. " : ""
+        }First start binding on the controller: in its installer menu, let it
+          look for ${
+            a.kind === "dhw" ? "the hot water sensor" : "the sensor of this zone"
+          }. Then press <b>Bind</b>. Every controller in range hears this, the
+          one that is binding answers. The sensor is put ${
+            a.kind === "dhw" ? "under its hot water" : "in the zone it answers for"
+          }, and RAMSES RF reloads.</p>
+        ${notes}
+        <div class="dialog-actions">
+          ${
+            a.canRemove
+              ? `<button class="danger" data-faked-remove ${dis}>Remove</button>`
+              : ""
+          }
+          <span class="spacer"></span>
+          <button data-faked-cancel ${dis}>Close</button>
+          <button class="primary" data-faked-bind ${a.busy || !free ? "disabled" : ""}>${
+            a.busy === "bind" ? "Binding…" : bound ? "Bind again" : "Bind"
+          }</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+/**
  * The dialog to set the name of a controller or gateway.
  *
  * @param {object} a {device, name, busy, error}
@@ -1542,7 +1907,9 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     many && tree.systems.some((s) => s.id === selected) ? selected : "all";
   const shown =
     pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
-  const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
+  const parts = shown.map((s) =>
+    systemCard(hass, s, { ...opts, many, restorable: restorableOf(tree, s.id) }),
+  );
   if (many && opts.controllerButtons !== false)
     parts.unshift(systemPicker(hass, tree.systems, pick));
   // Only where the caller offers them (the panel, not the dashboard card).
@@ -1591,7 +1958,9 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
       ? addZoneDialog(hass, tree, opts.addZone)
       : opts.renameZone
         ? renameZoneDialog(tree, opts.renameZone)
-        : "";
+        : opts.faked
+          ? fakedDialog(hass, tree, opts.faked)
+          : "";
   return parts.length
     ? `<div class="home">${parts.join("")}</div>${dialog}`
     : `<p class="empty">No heating system found yet. Configure one in
@@ -1781,6 +2150,11 @@ export const HOME_STYLE = `
   /* A device row stays on one line: the name is cut short with "…" so
      the id, reading and battery always fit in the box. */
   .devs li:has(> .dev-tail) { flex-wrap: nowrap; }
+  /* In the box of a zone the Restore button is below the device. */
+  .devs li:has(> .own-line) { flex-wrap: wrap; }
+  .devs li:has(> .own-line) > .dev-names { flex: 1 1 0; }
+  .devs li:has(> .own-line) > .spacer { display: none; }
+  .own-line { flex: 1 0 100%; text-align: right; }
   .devs li:last-child { border-bottom: none; }
   .devs li.click:hover { background: var(--secondary-background-color); }
   /* The swap arrows sit on the thin line between two rows; the area to
@@ -1852,6 +2226,15 @@ export const HOME_STYLE = `
   .badge.bad, .chip.bad { background: var(--error-color, #db4437); color: #fff; }
   .chip.good { background: var(--success-color, #43a047); color: #fff; }
   .devs li .chip { flex: none; }
+  /* A faked (virtual) device; orange while a faked sensor sends nothing. */
+  .chip.faked {
+    font: inherit; font-size: 11px; padding: 0 6px; background: none;
+    border: 1px dashed currentColor; color: var(--info-color, #039be5);
+  }
+  button.chip.faked { cursor: pointer; }
+  button.chip.faked:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+  .chip.faked.idle { color: var(--warning-color, #ffa600); }
+  .chip.faked .letter { display: none; }
   [draggable="true"] { cursor: grab; }
   /* What is being dragged stays in its place, faded, until it is dropped. */
   .lifted { opacity: 0.35; }
@@ -1870,7 +2253,8 @@ export const HOME_STYLE = `
   .chip.main { background: var(--primary-color); color: #fff; }
   .use-name { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
   .arrange-row {
-    display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;
+    display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
+    margin-top: 8px;
   }
   .zone.arranging { cursor: grab; }
   .arrange-bar {
@@ -1945,6 +2329,7 @@ export const HOME_STYLE = `
     .devs li:has(.assign-btn) > .dev-tail {
       flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end;
     }
+    .devs li:has(> .own-line) > .dev-tail { flex: none; }
   }
   /* Edit device, Rename and Delete as icons only when the box is too
      narrow for their names (title and aria-label keep them). */
@@ -1960,12 +2345,16 @@ export const HOME_STYLE = `
     .devs .dev-names { flex-direction: column; align-items: stretch; gap: 0; }
     .devs .dev-names .dev-id { font-size: 11px; }
     .devs .role { display: none; }
+    .devs .chip.faked { padding: 0 4px; margin: 0; font-size: 10px; }
     .devs .dtype { padding: 1px 3px; font-size: 10px; }
     .devs .dev-tail { gap: 4px; }
     .devs .icon-btn { padding: 2px 4px; }
   }
   @container zone (max-width: 200px) {
     .devs .vals { font-size: 11px; }
+    /* No room for the word: the mark is an F. */
+    .chip.faked .word { display: none; }
+    .chip.faked .letter { display: inline; }
   }
   /* Small tablet, or a half-width dashboard column: two zones per row. */
   @container home (min-width: 561px) and (max-width: 900px) {

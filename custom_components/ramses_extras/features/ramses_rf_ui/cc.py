@@ -102,6 +102,8 @@ class CcCoordinator(Protocol):
     devices: Iterable[Any]
     entities: Mapping[str, Any]
     discovery_manager: CcDiscoveryManager | None
+    removed_devices: set[str]
+    client: Any
 
     @property
     def active_hgi_id(self) -> str | None:
@@ -131,3 +133,18 @@ class CcCoordinator(Protocol):
 
         :rtype: None
         """
+
+
+def loaded_coordinator(hass: HomeAssistant) -> CcCoordinator | None:
+    """Return the coordinator of the loaded ramses_cc entry, if any.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :returns: The coordinator, or None when ramses_cc is not loaded.
+    :rtype: CcCoordinator | None
+    """
+    for entry in hass.config_entries.async_loaded_entries(CC_DOMAIN):
+        coordinator: CcCoordinator | None = getattr(entry, "runtime_data", None)
+        if coordinator is not None:
+            return coordinator
+    return None
