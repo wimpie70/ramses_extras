@@ -164,7 +164,7 @@ async def async_get_integration_version(hass: HomeAssistant) -> str:
         integration = await async_get_integration(hass, DOMAIN)
         version = integration.manifest.get("version")
         if isinstance(version, str) and version:
-            version = f"{version}-{_frontend_assets_hash()}"
+            version = f"{version}-{await asyncio.to_thread(_frontend_assets_hash)}"
             data["_integration_version"] = version
             return version
     except Exception:
