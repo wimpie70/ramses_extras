@@ -504,15 +504,16 @@ every faked sensor that was in a zone: its id, device type, name and zone, and
 
 <a href="ramses-rf-ui/dialog-restore.png"><img src="ramses-rf-ui/dialog-restore.png" width="460" alt="The dialog to restore a faked sensor"/></a>
 
-1. Wait until the controller and its zones are back in the panel.
-2. Click **Restore faked** next to the sensor (picture below). RAMSES RF may have
-   found the sensor again by itself, as a real one: in its zone, or under _Other
-   devices_. If it is not in the panel at all, use **Restore faked** on the
-   controller. The buttons are only there when there is something to restore.
+1. Wait until the controller reports the sensor again: RAMSES RF then lists it as
+   a real one, in its zone or under _Other devices_. **Sync topology** on the
+   gateway (HGI) speeds that up.
+2. Click **Restore faked** on the sensor: the orange icon at the right in its zone
+   (picture below), or the button under _Other devices_, in Device management and
+   in Health. Whether it is new, accepted or removed there does not matter.
 3. The zone and the Home Assistant sensor are filled in as they were; you can
    change them. Click **Restore**.
 
-<a href="ramses-rf-ui/restore-faked.png"><img src="ramses-rf-ui/restore-faked.png" width="900" alt="Restore faked next to a sensor in its zone, and next to one under Other devices"/></a>
+<a href="ramses-rf-ui/restore-faked.png"><img src="ramses-rf-ui/restore-faked.png" width="900" alt="The Restore faked icon on a sensor in its zone, and the button on one under Other devices"/></a>
 
 The sensor gets the same id as before, so you do not have to bind it again: its
 temperature is sent again within a minute or two. If the controller no longer has
@@ -522,8 +523,27 @@ it, bind it again.
 If the **faked** mark stays orange for longer than two minutes, reload the RAMSES
 RF integration once in Home Assistant.
 
-**Forget** takes a sensor off this list. One that you removed with **Remove** is
-not on it. A new faked sensor is remembered within a minute after it is bound.
+A sensor that you removed with **Remove** is not offered. A new faked sensor is
+remembered within a minute after it is bound.
+
+##### Lost, and forgotten
+
+When nothing reports the sensor for **one month**, it is **lost**. Home, Device
+management and Health then show an alert with the zone it was last seen in, and it
+is in Device management with the status **lost**.
+
+<a href="ramses-rf-ui/faked-lost.png"><img src="ramses-rf-ui/faked-lost.png" width="900" alt="The alert about a lost faked sensor, and its row in Device management"/></a>
+
+- If the controller still has it, press **Sync topology** on the gateway (HGI).
+  As soon as it is reported, it is not lost any more and you can restore it.
+- **Dismiss** only hides the alert, in this browser. The sensor stays remembered.
+- **Forget**, on its row in Device management, gets rid of it, after a warning. If
+  the controller still has it, unbind it there.
+
+A forgotten sensor is kept for one month, out of sight. If it is reported again in
+that time, **Restore faked** is back, with its zone and Home Assistant sensor.
+After that month it is gone for good, and shows as a new, real device. The dialog
+of Restore faked has the same **Forget**.
 
 Adding, binding, sending and removing use the `ramses_cc` actions `bind_device`,
 `put_room_temp`, `put_dhw_temp` and `remove_device`. Do not also send temperatures
@@ -630,6 +650,9 @@ devices and are not listed.
   what the radio scan saw.
 - **seen:** _controller · zone_, in grey: the schema has no controller for the
   device yet, and this is what the radio scan saw. Put it in a zone on Home.
+- **last seen in:** _controller · zone_, in grey: a device that was a
+  [faked sensor](#restore-a-faked-sensor), and this is the zone it had. The
+  controller has not said yet where it is now.
 - A **controller** always shows –: it is not bound to anything.
 
 ### Accept, Discard, Enable, Disable, Remove
@@ -640,7 +663,8 @@ devices and are not listed.
 | accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation).           |
 
 **Accept** and **Discard** are next to the status, the other buttons at the end of
-the row.
+the row. A device that was a [faked sensor](#restore-a-faked-sensor) also has
+**Restore faked** next to its status, or only **Forget** when it is **lost**.
 
 These call the `ramses_cc` services, as its _Review discovered devices_ does. An
 accepted device that `ramses_cc` keeps no record of, such as a faked sensor, only

@@ -70,10 +70,12 @@ from .cc import (
     STRIP_TRAITS,
     CcApiError,
     CcCoordinator,
-    CcDiscoveryManager,
+    devices_left,
     loaded_coordinator,
+    scan_entries,
+    scan_manager,
 )
-from .const import SZ_DEVICE_COMMENTS
+from .const import LOST, SZ_DEVICE_COMMENTS
 from .faking import (
     DHW_INDEX,
     KINDS,
@@ -223,7 +225,7 @@ def ws_discovery_devices(
     if (coordinator := _coordinator_for(hass, connection, msg)) is None:
         return
 
-    manager = _scan_manager(coordinator)
+    manager = scan_manager(coordinator)
     if manager is None:
         connection.send_result(
             msg["id"],
@@ -232,8 +234,12 @@ def ws_discovery_devices(
         return
 
     schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    feed = get_feed(hass)
     devices = sorted(
-        _with_schema(_scan_devices(coordinator), schema),
+        _with_restorable(
+            _with_schema(_scan_devices(coordinator), schema),
+            feed.restorable(schema) if feed else [],
+        ),
         key=lambda device: str(device["device_id"]),
     )
     connection.send_result(
@@ -289,7 +295,7 @@ def ws_systems_tree(
     restorable = feed.restorable(schema) if feed else []
     tree = build_system_tree(
         schema if isinstance(schema, dict) else {},
-        _devices_left(coordinator, schema),
+        devices_left(coordinator, schema),
         coordinator.entities,
         active_weak_signals(coordinator),
         active_hgi=_str_or_none(_safe(lambda: coordinator.active_hgi_id)),
@@ -403,21 +409,6 @@ def _safe(read: Callable[[], Any]) -> Any:
         return None
 
 
-def _devices_left(coordinator: CcCoordinator, schema: Any) -> list[Any]:
-    """Return the devices of ramses_rf without those that were removed.
-
-    ramses_rf cannot forget a device: one removed with the ramses_cc
-    action ``remove_device`` stays in its memory until it restarts.
-    """
-    removed = getattr(coordinator, "removed_devices", ())
-    in_schema = str(schema)
-    return [
-        dev
-        for dev in coordinator.devices
-        if (dev_id := str(getattr(dev, "id", ""))) not in removed or dev_id in in_schema
-    ]
-
-
 def _str_or_none(value: Any) -> str | None:
     """Return a value if it is a non-empty string, else None."""
     return value if isinstance(value, str) and value else None
@@ -426,26 +417,6 @@ def _str_or_none(value: Any) -> str | None:
 def _list_or_empty(value: Any) -> list[Any]:
     """Return a value if it is a list, else an empty list."""
     return value if isinstance(value, list) else []
-
-
-def _scan_manager(coordinator: CcCoordinator) -> CcDiscoveryManager | None:
-    """Return the passive device scan; None when it is off or absent."""
-    # getattr: older ramses_cc versions have no discovery_manager.
-    manager: CcDiscoveryManager | None = getattr(
-        coordinator,
-        "discovery_manager",
-        None,
-    )
-    return manager
-
-
-def _all_scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
-    """Return every scan entry, devices and zone-id carriers alike."""
-    manager = _scan_manager(coordinator)
-    if manager is None:
-        return []
-    entries = [entry.to_dict() for entry in manager.get_devices()]
-    return [entry for entry in entries if isinstance(entry, dict)]
 
 
 def _is_child_id(device_id: Any) -> bool:
@@ -467,11 +438,11 @@ def _scan_devices(coordinator: CcCoordinator) -> list[dict[str, Any]]:
     the schema counts as accepted.  ``recorded`` is False for a device
     without a record: ramses_cc cannot disable it.
     """
-    manager = _scan_manager(coordinator)
+    manager = scan_manager(coordinator)
     recorded = manager.metadata if manager else {}
     schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
     devices = []
-    for entry in _all_scan_entries(coordinator):
+    for entry in scan_entries(coordinator):
         dev_id = str(entry.get("device_id"))
         if _is_child_id(dev_id):
             continue
@@ -522,7 +493,7 @@ def zone_name_mismatches(
     :rtype: dict[str, dict[str, str]]
     """
     found: dict[str, dict[str, str]] = {}
-    for entry in _all_scan_entries(coordinator):
+    for entry in scan_entries(coordinator):
         zone_id, note = entry.get("device_id"), entry.get("name_mismatch")
         if not (_is_child_id(zone_id) and isinstance(note, str) and note):
             continue
@@ -811,6 +782,41 @@ def _with_schema(devices: list[_Entry], schema: Any) -> list[_Entry]:
             }
         )
     return out
+
+
+def _with_restorable(
+    devices: list[_Entry], restorable: list[dict[str, Any]]
+) -> list[_Entry]:
+    """Mark the devices that were faked sensors, and add the lost ones.
+
+    ``restorable`` is whether one was seen since it was gone: before that
+    there is nothing to restore it for.
+    """
+    left = {sensor["id"]: sensor for sensor in restorable}
+    out = []
+    for device in devices:
+        if was := left.pop(device["device_id"], None):
+            device = {**device, "was_faked": was["zone"], "restorable": was["seen"]}
+            if was["lost"]:
+                device.update(status=LOST, enabled=True)
+        out.append(device)
+    return out + [
+        {
+            "device_id": was["id"],
+            "name": was["name"],
+            "likely_type": was["type"],
+            "status": LOST,
+            "enabled": True,
+            "recorded": False,
+            "in_schema": False,
+            "faked": False,
+            "was_faked": was["zone"],
+            "restorable": False,
+            "last_seen": was["since"],
+        }
+        for was in left.values()
+        if was["lost"]
+    ]
 
 
 @websocket_api.require_admin

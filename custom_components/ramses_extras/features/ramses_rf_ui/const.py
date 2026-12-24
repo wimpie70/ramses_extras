@@ -34,6 +34,9 @@ FEATURE_DESCRIPTION: Final = (
 # Keys of the ramses_cc schema, shared by the modules of this feature.
 SZ_CLASS_TRAIT: Final = "_class"
 SZ_DEVICE_COMMENTS: Final = "device_comments"
+
+# The status of a device that is not reported any more, as in ramses_cc.
+LOST: Final = "lost"
 SZ_MAIN_TCS: Final = "main_tcs"
 
 # The ramses_cc integration to talk to.

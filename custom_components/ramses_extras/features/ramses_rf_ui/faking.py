@@ -15,7 +15,9 @@ Which Home Assistant sensor each one takes its temperature from is saved
 in Home Assistant's storage
 (``.storage/ramses_extras_ramses_rf_ui_faked``).  So are the type, name
 and zone of each: a controller keeps a sensor that was bound when the
-schema is cleared, so :func:`restore_sensor` can put it back as it was.
+schema is cleared, so :func:`restore_sensor` can put it back as it was,
+once the controller reports it.  One that nothing reports for
+``LOST_AFTER`` is lost.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import random
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfTemperature
@@ -39,8 +41,14 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from ramses_rf.const import SZ_SENSOR
 
 from .accept_gate import SZ_DISABLED, SZ_OWNER, SZ_SKIPPED, root_owner
-from .cc import CC_DOMAIN, CcCoordinator, loaded_coordinator
-from .const import SZ_CLASS_TRAIT
+from .cc import (
+    CC_DOMAIN,
+    CcCoordinator,
+    devices_left,
+    loaded_coordinator,
+    scan_entries,
+)
+from .const import SZ_CLASS_TRAIT, SZ_DEVICE_COMMENTS
 from .health import CONF_SCHEMA
 from .system_tree import SZ_DHW_SYSTEM, is_faked
 from .zone_assign import (
@@ -66,6 +74,10 @@ SZ_TYPE: Final = "type"
 SZ_NAME: Final = "name"
 SZ_ZONE: Final = "zone"
 SZ_FAKED: Final = "_faked"
+# Of a remembered sensor: since when it is in no list, and when the user
+# forgot it.  Neither is there for one that is in the schema.
+SZ_GONE: Final = "gone"
+SZ_FORGOTTEN: Final = "forgotten"
 
 ACTION_BIND: Final = "bind_device"
 CODE_BIND: Final = "1FC9"
@@ -83,6 +95,13 @@ FEED_CHECK: Final = timedelta(minutes=1)
 FEED_REPEAT: Final = timedelta(minutes=15)
 # A smaller change waits for the repeat.
 FEED_CHANGE: Final = 0.1
+
+# Not reported for this long: lost.
+LOST_AFTER: Final = timedelta(days=30)
+# How long one that the user forgot is kept, for when it is reported again.
+KEEP_FORGOTTEN: Final = timedelta(days=30)
+# Gone for less is not gone: ramses_cc starts with an empty list.
+RESTART: Final = timedelta(hours=1)
 
 _DEVICE_ID: Final = re.compile(r"\b\d\d:\d{6}\b")
 
@@ -430,6 +449,16 @@ def read_source(hass: HomeAssistant, entity_id: str) -> float:
     return round(celsius, 2)
 
 
+def _time(known: Mapping[str, str], key: str) -> datetime | None:
+    """Return a time that is remembered of a faked sensor, if any."""
+    return dt_util.parse_datetime(known.get(key, ""))
+
+
+def _is_heard(last: datetime | None, *after: datetime | None) -> bool:
+    """Return whether a device was heard after it was gone and forgotten."""
+    return last is not None and after[0] is not None and last > max(filter(None, after))
+
+
 class FakedSensorFeed:
     """Sends Home Assistant temperatures as the faked sensors do."""
 
@@ -467,8 +496,15 @@ class FakedSensorFeed:
         if isinstance(sensors, dict):
             self.sensors = {
                 str(dev_id): {
-                    key: str(known.get(key) or "")
-                    for key in (SZ_TYPE, SZ_NAME, SZ_ZONE)
+                    **{
+                        key: str(known.get(key) or "")
+                        for key in (SZ_TYPE, SZ_NAME, SZ_ZONE)
+                    },
+                    **{
+                        key: str(known[key])
+                        for key in (SZ_GONE, SZ_FORGOTTEN)
+                        if known.get(key)
+                    },
                 }
                 for dev_id, known in sensors.items()
                 if isinstance(known, dict) and known.get(SZ_TYPE)
@@ -511,14 +547,20 @@ class FakedSensorFeed:
         await self.async_check()
 
     async def async_forget(self, dev_id: str) -> None:
-        """Forget a faked sensor that was removed.
+        """Do not offer to restore a faked sensor any more.
+
+        It is kept for ``KEEP_FORGOTTEN``: when it is reported again after
+        it was gone, it is offered again.
 
         :param dev_id: The faked sensor.
         :type dev_id: str
         :rtype: None
         """
-        for known in (self.sources, self.sensors, self._sent, self._problems):
+        for known in (self._sent, self._problems):
             known.pop(dev_id, None)
+        if dev_id in self.sensors:
+            now = dt_util.utcnow().isoformat()
+            self.sensors[dev_id] = {**self.sensors[dev_id], SZ_FORGOTTEN: now}
         await self._async_save()
 
     async def _async_save(self) -> None:
@@ -536,6 +578,21 @@ class FakedSensorFeed:
         One that is no longer there, or no longer faked there, is kept.
         So is the zone of one that is in no zone now.
         """
+        now = dt_util.utcnow()
+        listed, heard = self._reports(schema)
+        kept = {}
+        for dev_id, known in self.sensors.items():
+            gone, forgotten = _time(known, SZ_GONE), _time(known, SZ_FORGOTTEN)
+            if forgotten and now - forgotten >= KEEP_FORGOTTEN:
+                self.sources.pop(dev_id, None)
+                continue
+            known = {k: v for k, v in known.items() if k != SZ_GONE}
+            back = dev_id in listed and gone and now - gone >= RESTART
+            if back or _is_heard(heard.get(dev_id), gone, forgotten):
+                known.pop(SZ_FORGOTTEN, None)
+            if dev_id not in listed:
+                known[SZ_GONE] = (gone or now).isoformat()
+            kept[dev_id] = known
         found = {
             dev_id: {
                 SZ_TYPE: _device_type(traits),
@@ -546,9 +603,33 @@ class FakedSensorFeed:
             for dev_id, traits in schema.items()
             if sensor_kind(schema, dev_id)
         }
-        if (sensors := {**self.sensors, **found}) != self.sensors:
+        if (sensors := {**kept, **found}) != self.sensors:
             self.sensors = sensors
             await self._async_save()
+
+    def _reports(
+        self, schema: Mapping[str, Any]
+    ) -> tuple[set[str], dict[str, datetime]]:
+        """Return the remembered sensors in a list, and when they were heard.
+
+        In a list are those in the schema, and those ramses_rf has: the
+        controller reported them.  Heard by the passive device scan.
+        """
+        if not self.sensors:
+            return set(), {}
+        listed = str({k: v for k, v in schema.items() if k != SZ_DEVICE_COMMENTS})
+        heard = {}
+        if (coordinator := loaded_coordinator(self._hass)) is not None:
+            for dev in devices_left(coordinator, schema):
+                listed += f" {getattr(dev, 'id', '')}"
+            for entry in scan_entries(coordinator):
+                try:
+                    last = datetime.fromisoformat(str(entry.get("last_seen")))
+                except ValueError:
+                    continue
+                # The scan has the local time, without a time zone.
+                heard[str(entry.get("device_id"))] = last.astimezone(UTC)
+        return {dev_id for dev_id in self.sensors if dev_id in listed}, heard
 
     async def async_check(self, _now: datetime | None = None) -> None:
         """Send the temperatures that changed, or are due for a repeat.
@@ -650,24 +731,43 @@ class FakedSensorFeed:
 
         Also one that is there, but not as a faked sensor: a controller
         can report it, and RAMSES RF then takes it for a real one.  Not
-        one that never was in a zone: no controller has it.
+        one that never was in a zone: no controller has it.  Nor one that
+        the user forgot.
 
         :param schema: The ramses_cc system schema.
         :type schema: Mapping[str, Any]
         :returns: Of each its ``id``, ``kind``, ``type``, ``name``, the
-            ``zone`` it was in, and the ``source`` it had.
+            ``zone`` it was in, and the ``source`` it had; whether it was
+            ``seen`` since it was gone, whether it is ``lost``, and
+            ``since`` when nothing reported it (None while it is in a
+            list).
         :rtype: list[dict[str, Any]]
         """
-        return [
-            {
-                "id": dev_id,
-                "kind": _kind_of_type(was[SZ_TYPE]),
-                **was,
-                "source": self.sources.get(dev_id),
-            }
-            for dev_id, was in self.sensors.items()
-            if was[SZ_ZONE] and sensor_kind(schema, dev_id) is None
-        ]
+        now = dt_util.utcnow()
+        listed, heard = self._reports(schema)
+        found = []
+        for dev_id, was in self.sensors.items():
+            if not was[SZ_ZONE] or SZ_FORGOTTEN in was or sensor_kind(schema, dev_id):
+                continue
+            seen, lost, since = True, False, None
+            if dev_id not in listed:
+                since = _time(was, SZ_GONE) or now
+                if seen := _is_heard(last := heard.get(dev_id), since):
+                    since = last
+                if lost := now - since >= LOST_AFTER:
+                    seen = False
+            found.append(
+                {
+                    "id": dev_id,
+                    "kind": _kind_of_type(was[SZ_TYPE]),
+                    **{key: was[key] for key in (SZ_TYPE, SZ_NAME, SZ_ZONE)},
+                    "source": self.sources.get(dev_id),
+                    "seen": seen,
+                    "lost": lost,
+                    "since": since.isoformat() if since else None,
+                }
+            )
+        return found
 
 
 def get_feed(hass: HomeAssistant) -> FakedSensorFeed | None:

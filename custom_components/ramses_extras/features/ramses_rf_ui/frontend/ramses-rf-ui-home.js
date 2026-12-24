@@ -628,8 +628,12 @@ const FAKED_WORD = '<span class="word">faked</span><span class="letter">F</span>
  * that opens it where devices can be edited.
  */
 export const fakedMark = (hass, dev, edit) => {
-  if (dev.was_faked && !edit)
-    return `<span class="chip faked idle" title="Was a faked sensor, but is no longer one in the system schema: nothing is sent.\nRestore it on the Home tab of the RAMSES RF panel." aria-label="Was faked">${FAKED_WORD}</span>`;
+  if (dev.was_faked)
+    return `<span class="chip faked idle" title="Was a faked sensor, but is no longer one in the system schema: nothing is sent.\n${
+      dev.restorable === false
+        ? "It can be restored when the controller reports it."
+        : "Restore it in the RAMSES RF panel."
+    }" aria-label="Was faked">${FAKED_WORD}</span>`;
   if (!dev.faked) return "";
   const { feed } = dev;
   const hint = [
@@ -644,11 +648,22 @@ export const fakedMark = (hass, dev, edit) => {
   } title="${esc(hint)}" aria-label="Faked">${FAKED_WORD}</${tag}>`;
 };
 
-/** The button to put back a device that was a faked sensor. */
-const restoreButton = (dev) =>
-  `<button class="assign-btn" data-restore-faked="${esc(dev.was_faked.split("_")[0])}"
-      data-restore-device="${esc(dev.id)}"
-      title="You added it as a faked sensor, but it is no longer one in the system schema: nothing is sent">Restore faked</button>`;
+/** Material "restore": an arrow back around a clock. */
+const RESTORE_PATH =
+  "M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 7 7 6.96 6.96 0 0 1-4.94-2.06l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z";
+
+/**
+ * The button to put back a device that was a faked sensor.
+ * @param {object} dev The device; `was_faked` is the zone it was in.
+ * @param {string} look The CSS class; "restore-btn" shows an icon only.
+ */
+export const restoreButton = (dev, look) =>
+  `<button class="${look}" data-restore-faked="${esc(dev.id)}" aria-label="Restore faked"
+      title="Restore faked: you added it as a faked sensor, but it is no longer one in the system schema, and nothing is sent">${
+        look === "restore-btn"
+          ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${RESTORE_PATH}"/></svg>`
+          : "Restore faked"
+      }</button>`;
 
 /**
  * @param {string|null} editMode "zoned" or "unassigned" for a device that
@@ -664,7 +679,11 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
   if (r.temperature !== null) bits.push(fmtTemp(r.temperature));
   if (r.heatDemand !== null) bits.push(`${r.heatDemand.toFixed(0)}%`);
   const hint = dev.suggested_zone;
-  const restore = dev.was_faked && editMode ? restoreButton(dev) : "";
+  // In the small box of a zone it is an icon.
+  const restore =
+    dev.was_faked && editMode
+      ? restoreButton(dev, editMode === "unassigned" ? "assign-btn" : "restore-btn")
+      : "";
   // A device in a zone is edited from the zone's "Edit device" button.
   const assign =
     edit === "zoned"
@@ -704,9 +723,8 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
       <span class="dev-tail">
         <span class="vals">${bits.join(" · ") || NONE}</span>
         ${batteryIcon(r)}
-        ${assign}
+        ${assign || restore}
       </span>
-      ${restore && edit !== "unassigned" ? `<span class="own-line">${restore}</span>` : ""}
       ${below ? swapButton(dev, below) : ""}
     </li>`;
 };
@@ -1041,11 +1059,6 @@ const systemCard = (hass, sys, opts = {}) => {
     ? `<button class="assign-btn" data-add-faked="${esc(sys.id)}"
         title="Add a virtual room or hot water sensor, that sends the temperature of a Home Assistant sensor">Add faked sensor</button>`
     : "";
-  const restoreBtn =
-    edit && opts.restorable?.length
-      ? `<button class="assign-btn" data-restore-faked="${esc(sys.id)}"
-          title="Put back a faked sensor that is no longer in the system schema, for example after it was cleared">Restore faked</button>`
-      : "";
   // ramses_cc puts the devices it accepts under the main controller.
   const mainBtn =
     edit && !sys.main
@@ -1082,7 +1095,7 @@ const systemCard = (hass, sys, opts = {}) => {
           ? `<p class="muted hint">Drag the zones, or use ◀ ▶, to order them as you like.
           Only how they are shown changes, not the zone numbers. ${arrangeBtn}</p>`
           : arrangeBtn || addBtn || mainBtn || renameBtn || fakedBtn
-            ? `<div class="arrange-row">${renameBtn}${mainBtn}${fakedBtn}${restoreBtn}${addBtn}${arrangeBtn}</div>`
+            ? `<div class="arrange-row">${renameBtn}${mainBtn}${fakedBtn}${addBtn}${arrangeBtn}</div>`
             : ""
       }
       ${
@@ -1590,12 +1603,6 @@ export const fakedPlaces = (hass, tree, a) => {
     .filter((p) => !a.device || p.kind === a.kind);
 };
 
-/** The faked sensors of a controller that are no longer in the schema. */
-export const restorableOf = (tree, controller) =>
-  (tree?.faked_restorable ?? []).filter((s) =>
-    s.zone.startsWith(`${controller}_`),
-  );
-
 /** The Home Assistant temperature sensors a faked sensor can repeat. */
 const temperatureSources = (hass, tree) => {
   const own = new Set();
@@ -1688,21 +1695,14 @@ export const fakedStatus = (hass, tree, a) => {
 const restoreDialog = (hass, tree, a, places, notes) => {
   const dis = a.busy ? "disabled" : "";
   const type = (tree?.faked_types ?? []).find((t) => t.type === a.type);
-  const label = (s) => (s.name ? `${s.name} · ${s.id}` : s.id);
   return `<div class="overlay" data-faked-cancel>
       <div class="dialog" role="dialog" aria-label="Restore faked sensor">
-        <h2>Restore a faked sensor of <span class="mono">${esc(a.controller)}</span></h2>
+        <h2>Restore faked sensor <span class="mono">${esc(a.device)}</span></h2>
         <p class="muted">You added this faked sensor before, but it is no longer
           in the system schema as one, for example because that was cleared.</p>
-        <label>Faked sensor
-          <select id="faked-device" ${dis}>${restorableOf(tree, a.controller)
-            .map(
-              (s) =>
-                `<option value="${esc(s.id)}" ${s.id === a.device ? "selected" : ""}>${esc(label(s))}</option>`,
-            )
-            .join("")}</select>
-        </label>
-        <p class="muted">Device type: ${esc(type ? `${type.name}, ${type.type}` : a.type)}</p>
+        <p class="muted">${a.name ? `Name: ${esc(a.name)} · ` : ""}Device type: ${esc(
+          type ? `${type.name}, ${type.type}` : a.type,
+        )}</p>
         <label>For
           ${placeSelect(places, a)}
         </label>
@@ -1907,9 +1907,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     many && tree.systems.some((s) => s.id === selected) ? selected : "all";
   const shown =
     pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
-  const parts = shown.map((s) =>
-    systemCard(hass, s, { ...opts, many, restorable: restorableOf(tree, s.id) }),
-  );
+  const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
   if (many && opts.controllerButtons !== false)
     parts.unshift(systemPicker(hass, tree.systems, pick));
   // Only where the caller offers them (the panel, not the dashboard card).
@@ -2150,11 +2148,6 @@ export const HOME_STYLE = `
   /* A device row stays on one line: the name is cut short with "…" so
      the id, reading and battery always fit in the box. */
   .devs li:has(> .dev-tail) { flex-wrap: nowrap; }
-  /* In the box of a zone the Restore button is below the device. */
-  .devs li:has(> .own-line) { flex-wrap: wrap; }
-  .devs li:has(> .own-line) > .dev-names { flex: 1 1 0; }
-  .devs li:has(> .own-line) > .spacer { display: none; }
-  .own-line { flex: 1 0 100%; text-align: right; }
   .devs li:last-child { border-bottom: none; }
   .devs li.click:hover { background: var(--secondary-background-color); }
   /* The swap arrows sit on the thin line between two rows; the area to
@@ -2250,6 +2243,14 @@ export const HOME_STYLE = `
   }
   .icon-btn:hover { color: var(--primary-color); border-color: var(--primary-color); }
   .icon-btn:disabled { opacity: 0.35; cursor: default; }
+  /* The colour of the mark of what it restores. */
+  .restore-btn {
+    flex: none; display: inline-flex; padding: 3px; cursor: pointer;
+    border: 1px solid currentColor; border-radius: 50%; background: none;
+    color: var(--warning-color, #ffa600);
+  }
+  .restore-btn svg { width: 16px; height: 16px; fill: currentColor; }
+  .restore-btn:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .chip.main { background: var(--primary-color); color: #fff; }
   .use-name { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
   .arrange-row {
@@ -2329,7 +2330,6 @@ export const HOME_STYLE = `
     .devs li:has(.assign-btn) > .dev-tail {
       flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end;
     }
-    .devs li:has(> .own-line) > .dev-tail { flex: none; }
   }
   /* Edit device, Rename and Delete as icons only when the box is too
      narrow for their names (title and aria-label keep them). */

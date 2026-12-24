@@ -80,6 +80,7 @@ const sensor = (entity_id, state, friendly_name, device_class = 'temperature') =
 });
 
 let tree;
+let found;
 let answers;
 let sent;
 let hass;
@@ -127,6 +128,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   window.localStorage?.clear?.();
   tree = makeTree();
+  found = [];
   answers = {};
   sent = [];
   hass = {
@@ -147,7 +149,7 @@ beforeEach(() => {
     callWS: jest.fn(async (msg) => {
       if (msg.type === `${WS}/systems/tree`) return structuredCopy(tree);
       if (msg.type === `${WS}/discovery/devices`)
-        return { scan_enabled: true, accepted: {}, owners: ['me'], devices: [] };
+        return { scan_enabled: true, accepted: {}, owners: ['me'], devices: found };
       sent.push(msg);
       const answer = answers[msg.type.replace(`${WS}/`, '')];
       return answer ? answer(msg) : {};
@@ -472,20 +474,23 @@ describe('a faked sensor that is no longer in the schema', () => {
     zone: `${CTL}_HW`,
     source: null,
   };
-  const openRestore = async (sensors, inTree = {}) => {
-    tree = { ...makeTree(inTree), faked_restorable: sensors };
+  const wasFaked = (sensor, role, extra = {}) =>
+    device(sensor.id, sensor.type, role, { was_faked: sensor.zone, ...extra });
+  const openRestore = async (sensor, inTree = { others: [wasFaked(sensor, 'other')] }) => {
+    tree = { ...makeTree(inTree), faked_restorable: [sensor] };
     await openPanel();
-    await click(`[data-restore-faked="${CTL}"]`);
+    await click(`[data-restore-faked="${sensor.id}"]`);
   };
   const value = (selector) => root.querySelector(selector).value;
+  const title = () => dialog().querySelector('h2').textContent;
 
   test('is restored with the zone and Home Assistant sensor it had', async () => {
-    await openRestore([bath]);
+    await openRestore(bath);
     expect(root.querySelector('[data-restore-faked]').textContent).toBe('Restore faked');
-    expect(value('#faked-device')).toBe(ROOM);
+    expect(title()).toBe(`Restore faked sensor ${ROOM}`);
     expect(value('#faked-zone')).toBe(`${CTL}_02`);
     expect(value('#faked-source')).toBe('sensor.hall');
-    expect(dialog().textContent).toContain('Device type: Thermostat, THM');
+    expect(dialog().textContent).toContain('Name: Bath · Device type: Thermostat, THM');
     expect(warning()).toBeNull();
     expect(sent).toEqual([]);
 
@@ -507,15 +512,8 @@ describe('a faked sensor that is no longer in the schema', () => {
     expect(root.querySelector('[data-faked-remove]')).not.toBeNull();
   });
 
-  test('can be another one, in another place, without a Home Assistant sensor', async () => {
-    await openRestore([bath, water]);
-    expect(options('#faked-device').map((o) => o.text)).toEqual([`Bath · ${ROOM}`, WATER]);
-    choose('#faked-device', WATER);
-    expect(value('#faked-device')).toBe(WATER);
-    expect(value('#faked-zone')).toBe(`${CTL}_HW`);
-    expect(value('#faked-source')).toBe('');
-
-    choose('#faked-device', ROOM);
+  test('can go in another place, without a Home Assistant sensor', async () => {
+    await openRestore(bath);
     choose('#faked-zone', `${CTL}_01`);
     choose('#faked-source', '');
     await jest.advanceTimersByTimeAsync(10);
@@ -532,7 +530,7 @@ describe('a faked sensor that is no longer in the schema', () => {
     ['has another sensor', `${CTL}_00`, 'zone 00'],
     ['is not in the schema', `${CTL}_07`, 'zone 07'],
   ])('needs a zone when its own %s', async (_, zoneId, was) => {
-    await openRestore([{ ...bath, zone: zoneId }]);
+    await openRestore({ ...bath, zone: zoneId });
     expect(value('#faked-zone')).toBe('');
     expect(warning().replace(/\s+/g, ' ')).toBe(
       `It was in ${was} of ${CTL}. That is not in the system schema now, or has another sensor.`
@@ -546,22 +544,25 @@ describe('a faked sensor that is no longer in the schema', () => {
 
   test('can be in its zone as a real one, and cannot follow itself', async () => {
     hass.states['sensor.own'] = sensor('sensor.own', '21', 'Its own');
-    await openRestore([bath], {
-      extra: [device(ROOM, 'THM', 'sensor', { entities: ['sensor.own'] })],
+    await openRestore(bath, {
+      extra: [wasFaked(bath, 'sensor', { entities: ['sensor.own'] })],
     });
     expect(value('#faked-zone')).toBe(`${CTL}_02`);
     expect(options('#faked-source').map((o) => o.value)).not.toContain('sensor.own');
   });
 
-  const wasFaked = (sensor, role, extra = {}) =>
-    device(sensor.id, sensor.type, role, { was_faked: sensor.zone, ...extra });
-
+  // An icon in the small box of a zone, the word where there is room.
   test.each([
-    ['its zone', bath, { extra: [wasFaked(bath, 'sensor')] }],
-    ['the hot water', water, { water: [wasFaked(water, 'sensor')] }],
-    ['Other devices', bath, { others: [wasFaked(bath, 'other')] }],
-    ['its zone, not in the schema', bath, { extra: [wasFaked(bath, 'sensor', { learned: true })] }],
-  ])('is restored from its own row, in %s', async (_where, sensor, inTree) => {
+    ['its zone', bath, { extra: [wasFaked(bath, 'sensor')] }, true],
+    ['the hot water', water, { water: [wasFaked(water, 'sensor')] }, true],
+    ['Other devices', bath, { others: [wasFaked(bath, 'other')] }, false],
+    [
+      'its zone, not in the schema',
+      bath,
+      { extra: [wasFaked(bath, 'sensor', { learned: true })] },
+      true,
+    ],
+  ])('is restored from its own row, in %s', async (_where, sensor, inTree, icon) => {
     // The other one is first in the list: the row picks the right one.
     tree = {
       ...makeTree(inTree),
@@ -569,16 +570,40 @@ describe('a faked sensor that is no longer in the schema', () => {
     };
     await openPanel();
     const buttons = root.querySelectorAll('.devs [data-restore-faked]');
-    expect([...buttons].map((b) => b.textContent)).toEqual(['Restore faked']);
+    expect([...buttons].map((b) => [b.getAttribute('aria-label'), b.textContent.trim()])).toEqual([
+      ['Restore faked', icon ? '' : 'Restore faked'],
+    ]);
+    expect(Boolean(buttons[0].querySelector('svg path'))).toBe(icon);
+    // At the right end of the row, and the mark says why.
+    expect(buttons[0].parentElement.className).toBe('dev-tail');
+    expect(buttons[0].closest('li').querySelector('.chip.faked.idle').title).toContain(
+      'nothing is sent'
+    );
     // It goes back as a faked one, not in a zone as a real one.
     expect(root.querySelector(`[data-assign="${sensor.id}"]`)).toBeNull();
 
     await click('.devs [data-restore-faked]');
-    expect(value('#faked-device')).toBe(sensor.id);
+    expect(title()).toContain(sensor.id);
     expect(value('#faked-zone')).toBe(sensor.zone);
     expect(value('#faked-source')).toBe(sensor.source ?? '');
     await click('[data-faked-restore]');
     expect(sent.map((msg) => [msg.device_id, msg.zone_id])).toEqual([[sensor.id, sensor.zone]]);
+  });
+
+  test('is not offered before it is in a list, nor on the controller', async () => {
+    tree = { ...makeTree(), faked_restorable: [bath, water] };
+    await openPanel();
+    expect(root.querySelector('[data-add-faked]')).not.toBeNull();
+    expect(root.querySelector('[data-restore-faked]')).toBeNull();
+    expect(root.textContent).not.toContain('Restore faked');
+
+    // The controller reports one of them.
+    tree = { ...makeTree({ extra: [wasFaked(bath, 'sensor')] }), faked_restorable: [bath, water] };
+    await panel._load();
+    const buttons = [...root.querySelectorAll('[data-restore-faked]')];
+    expect(buttons.map((b) => [b.dataset.restoreFaked, b.closest('.arrange-row')])).toEqual([
+      [ROOM, null],
+    ]);
   });
 
   test('has its row in a zone of another controller than it was in', async () => {
@@ -589,8 +614,10 @@ describe('a faked sensor that is no longer in the schema', () => {
     };
     await openPanel();
     await click('.devs [data-restore-faked]');
-    expect(dialog().querySelector('h2').textContent).toContain('01:200000');
-    expect(value('#faked-device')).toBe(ROOM);
+    // Its own controller is not there any more: a place is picked by hand.
+    expect(title()).toContain(ROOM);
+    expect(value('#faked-zone')).toBe('');
+    expect(warning()).toContain('zone 00 of 01:200000');
   });
 
   test('is orange where it cannot be edited, without a button', () => {
@@ -608,35 +635,24 @@ describe('a faked sensor that is no longer in the schema', () => {
     answers['faked/restore'] = () => {
       throw { code: 'invalid_schema', message: 'The new schema is not valid' };
     };
-    await openRestore([bath]);
+    await openRestore(bath);
     await click('[data-faked-restore]');
     expect(error()).toBe('The new schema is not valid');
     expect(root.querySelector('[data-faked-restore]').disabled).toBe(false);
   });
 
   test('can be forgotten, after a confirmation', async () => {
-    await openRestore([bath]);
+    await openRestore(bath);
     const confirmed = jest.spyOn(globalThis, 'confirm').mockReturnValue(false);
     await click('[data-faked-forget]');
     expect(sent).toEqual([]);
+    // With what it means, and for how long it is kept.
+    expect(confirmed.mock.calls[0][0]).toContain('kept for one month');
     confirmed.mockReturnValue(true);
     await click('[data-faked-forget]');
     expect(sent).toEqual([{ type: `${WS}/faked/forget`, device_id: ROOM }]);
     expect(dialog()).toBeNull();
     confirmed.mockRestore();
-  });
-
-  test('is only offered on its own controller, where it can be edited', async () => {
-    tree = { ...makeTree(), faked_restorable: [bath] };
-    const card = document.createElement('div');
-    card.innerHTML = renderHome(hass, tree, null);
-    expect(card.querySelector('.system')).not.toBeNull();
-    expect(card.querySelector('[data-restore-faked]')).toBeNull();
-
-    tree.faked_restorable = [{ ...bath, zone: '01:200000_02' }];
-    await openPanel();
-    expect(root.querySelector('[data-add-faked]')).not.toBeNull();
-    expect(root.querySelector('[data-restore-faked]')).toBeNull();
   });
 });
 
@@ -691,6 +707,206 @@ describe('Device management', () => {
       faked: Boolean(extra.faked),
     });
     expect(body.querySelector('.chip.faked').outerHTML).toBe(onHome.outerHTML);
+  });
+
+  const was = {
+    id: ROOM,
+    kind: 'room',
+    type: 'THM',
+    name: 'Bath',
+    zone: `${CTL}_02`,
+    source: 'sensor.hall',
+  };
+  const seen = (device_id, extra = {}) => ({
+    device_id,
+    status: 'accepted',
+    enabled: true,
+    in_schema: true,
+    recorded: true,
+    faked: false,
+    ...extra,
+  });
+  const openTab = async (tab) => {
+    await openPanel();
+    await click(`[data-tab="${tab}"]`);
+  };
+  const restoreIn = () => [...root.querySelectorAll('tbody [data-restore-faked]')];
+
+  /** As Home Assistant gives it: `restorable` once it was reported. */
+  const wasSeen = (status, extra = {}) =>
+    seen(ROOM, { status, was_faked: was.zone, restorable: true, ...extra });
+
+  test.each([
+    ['devices', 'new', ['Restore faked', 'Accept', 'Discard']],
+    ['devices', 'accepted', ['Restore faked']],
+    ['devices', 'removed', ['Restore faked']],
+    ['devices', 'discarded', ['Restore faked']],
+    ['health', 'accepted', ['Restore faked']],
+  ])('restores one that was faked, in the %s tab, when %s', async (tab, status, buttons) => {
+    tree = { ...makeTree(), faked_restorable: [{ ...was, id: WATER }, was] };
+    const orphaned = tab === 'health' ? 'no controller' : null;
+    found = [seen('34:000001', { status, orphaned }), wasSeen(status, { orphaned })];
+    await openTab(tab);
+    // Next to its status, with the mark, and not for the other device.
+    expect(restoreIn()).toHaveLength(1);
+    const cell = restoreIn()[0].closest('td');
+    expect(cell.closest('tr').textContent).toContain(ROOM);
+    expect(cell.querySelector('.chip.faked').classList.contains('idle')).toBe(true);
+    expect([...cell.querySelectorAll('button')].map((b) => b.textContent)).toEqual(buttons);
+    expect(root.querySelectorAll('.chip.faked')).toHaveLength(1);
+
+    // The dialog opens there, for this sensor.
+    await click('tbody [data-restore-faked]');
+    expect(root.querySelector(`[data-tab="${tab}"]`).className).toContain('on');
+    expect(dialog().querySelector('h2').textContent).toBe(`Restore faked sensor ${ROOM}`);
+    expect(root.querySelector('#faked-zone').value).toBe(`${CTL}_02`);
+    await click('[data-faked-restore]');
+    expect(sent).toEqual([
+      {
+        type: `${WS}/faked/restore`,
+        device_id: ROOM,
+        zone_id: `${CTL}_02`,
+        source: 'sensor.hall',
+      },
+    ]);
+    expect(note()).toContain('Restored.');
+    await click('button[data-faked-cancel]');
+    expect(dialog()).toBeNull();
+  });
+
+  test('has only the mark before the controller reports it', async () => {
+    tree = { ...makeTree(), faked_restorable: [was] };
+    found = [wasSeen('accepted', { restorable: false })];
+    await openTab('devices');
+    expect(restoreIn()).toEqual([]);
+    const mark = root.querySelector('tbody .chip.faked.idle');
+    expect(mark.title).toContain('It can be restored when the controller reports it.');
+  });
+
+  test.each([
+    ['nothing is known', {}, 'last seen in: 01:145038 · zone 02'],
+    ['only the controller is known', { bound_to: CTL }, 'last seen in: 01:145038 · zone 02'],
+    ['it was the hot water', { was_faked: `${CTL}_HW` }, 'last seen in: 01:145038 · hot water'],
+    [
+      'it is seen somewhere',
+      { status: 'new', bound_to: CTL, zone_index: '04' },
+      `${CTL} · zone 04`,
+    ],
+    ['it is in the schema', { schema_bound_to: CTL, schema_zone_index: '05' }, `${CTL} · zone 05`],
+    ['it was never faked', { was_faked: undefined, restorable: undefined }, '–'],
+  ])('says where it was, when %s', async (_what, extra, text) => {
+    found = [wasSeen('accepted', extra)];
+    await openTab('devices');
+    expect(root.querySelector('tbody td:nth-child(4)').textContent.trim()).toBe(text);
+  });
+
+  describe('a faked sensor that is lost', () => {
+    const lost = { ...was, seen: false, lost: true, since: '2026-01-01T12:00:00+00:00' };
+    const row = {
+      device_id: ROOM,
+      name: 'Bath',
+      status: 'lost',
+      enabled: true,
+      recorded: false,
+      was_faked: was.zone,
+      restorable: false,
+    };
+    const alert = () => root.querySelector('[role="alert"]');
+
+    beforeEach(() => {
+      tree = {
+        ...makeTree(),
+        faked_restorable: [lost, { ...was, id: WATER, zone: `${CTL}_HW`, lost: false }],
+      };
+      found = [row, seen('34:000001')];
+    });
+
+    test('has an alert on every tab with devices, that can be dismissed', async () => {
+      await openPanel();
+      for (const tab of ['devices', 'health', 'home']) {
+        await click(`[data-tab="${tab}"]`);
+        expect(alert().querySelectorAll('li')).toHaveLength(1);
+        expect(alert().querySelector('li').textContent).toBe(
+          `Bath ${ROOM}, last seen in zone 02 of ${CTL}`
+        );
+      }
+      await click('[data-dismiss-lost-note]');
+      expect(alert()).toBeNull();
+      // Not forgotten, and still dismissed after a reload of the page.
+      expect(sent).toEqual([]);
+      panel.disconnectedCallback();
+      await openPanel();
+      expect(alert()).toBeNull();
+
+      // It is back, and then lost again.
+      tree.faked_restorable[0] = { ...lost, lost: false };
+      await panel._load();
+      tree.faked_restorable[0] = lost;
+      await panel._load();
+      expect(alert()).not.toBeNull();
+    });
+
+    test('alerts for another one after one was dismissed', async () => {
+      await openPanel();
+      await click('[data-dismiss-lost-note]');
+      tree.faked_restorable[1] = { ...tree.faked_restorable[1], name: '', lost: true };
+      await panel._load();
+      expect([...alert().querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+        `${WATER}, last seen in the hot water of ${CTL}`,
+      ]);
+    });
+
+    test('is in the list as lost, and can only be forgotten, after a warning', async () => {
+      await openTab('health');
+      const cells = root.querySelector('tbody tr').cells;
+      expect(root.querySelectorAll('tbody tr')).toHaveLength(1);
+      expect(cells[0].textContent).toContain('Bath');
+      expect(cells[2].querySelector('.chip.lost')).not.toBeNull();
+      expect([...root.querySelectorAll('tbody button')].map((b) => b.textContent)).toEqual([
+        'Forget',
+      ]);
+      const confirmed = jest.spyOn(globalThis, 'confirm').mockReturnValue(false);
+      await click('[data-action="forget"]');
+      expect(sent).toEqual([]);
+      expect(confirmed.mock.calls[0][0]).toContain(`Forget the faked sensor ${ROOM}?`);
+      expect(confirmed.mock.calls[0][0]).toContain('kept for one month');
+      confirmed.mockReturnValue(true);
+      await click('[data-action="forget"]');
+      expect(sent).toEqual([{ type: `${WS}/faked/forget`, device_id: ROOM }]);
+      // Not a device of ramses_cc: none of its actions.
+      expect(hass.callService).not.toHaveBeenCalled();
+      confirmed.mockRestore();
+    });
+  });
+
+  test('says that it was not restored, also on the tab opened meanwhile', async () => {
+    tree = { ...makeTree(), faked_restorable: [was] };
+    found = [wasSeen('accepted')];
+    let refuse;
+    answers['faked/restore'] = () =>
+      new Promise((_, reject) => {
+        refuse = () => reject({ message: 'The new schema is not valid' });
+      });
+    await openTab('devices');
+    await click('tbody [data-restore-faked]');
+    await click('[data-faked-restore]');
+    await click('[data-tab="health"]');
+    expect(root.querySelector('main .error')).toBeNull();
+    refuse();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(dialog()).toBeNull();
+    expect(root.querySelector('main .error').textContent).toBe('The new schema is not valid');
+  });
+
+  test('has no Restore for a faked sensor, or once it is restored', async () => {
+    tree = {
+      ...makeTree({ extra: [device(ROOM, 'THM', 'sensor', { faked: true, feed: feed('room') })] }),
+      faked_restorable: [],
+    };
+    found = [seen(ROOM, { faked: true })];
+    await openTab('devices');
+    expect(root.querySelectorAll('tbody .chip.faked')).toHaveLength(1);
+    expect(restoreIn()).toEqual([]);
   });
 
   test('has the mark of a faked device that sends no temperature, and no other', () => {

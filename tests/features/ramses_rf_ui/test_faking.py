@@ -1039,8 +1039,33 @@ def test_restore_sensor_without_a_name() -> None:
 def _tree(house: _House) -> dict[str, Any]:
     """Return the tree the panel gets."""
     conn = _Connection()
-    websocket_commands.ws_systems_tree(house.hass, conn, {"id": 1})
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        websocket_commands.ws_systems_tree(house.hass, conn, {"id": 1})
     return conn.results[0]
+
+
+def _rows(house: _House, *entries: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return the rows of Device management, with these in the scan."""
+    house.coordinator.discovery_manager.get_devices.return_value = [
+        MagicMock(to_dict=MagicMock(return_value=entry)) for entry in entries
+    ]
+    conn = _Connection()
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        websocket_commands.ws_discovery_devices(house.hass, conn, {"id": 1})
+    return {row["device_id"]: row for row in conn.results[0]["devices"]}
+
+
+def _state_of(house: _House, dev_id: str = ROOM) -> tuple[bool, bool] | None:
+    """Return whether a sensor to restore was seen, and is lost."""
+    for sensor in _tree(house)["faked_restorable"]:
+        if sensor["id"] == dev_id:
+            return sensor["seen"], sensor["lost"]
+    return None
+
+
+# Still remembered, but not reported (yet); there to restore; lost.
+WAITING, SEEN, IS_LOST = (False, False), (True, False), (False, True)
+DAYS = 24 * 60
 
 
 async def test_a_faked_sensor_is_restored_after_the_schema_was_cleared() -> None:
@@ -1071,6 +1096,10 @@ async def test_a_faked_sensor_is_restored_after_the_schema_was_cleared() -> None
         "name": "Hall",
         "zone": f"{CTL}_00",
         "source": HALL,
+        # Not reported since the first check without it.
+        "seen": False,
+        "lost": False,
+        "since": (house.now - timedelta(minutes=1)).isoformat(),
     }
     assert (water["id"], water["kind"]) == (WATER, "dhw")
     conn = _Connection()
@@ -1181,14 +1210,185 @@ async def test_ws_faked_forget() -> None:
     conn = _Connection()
 
     # Act
-    await ws_faked_forget(house.hass, conn, {"id": 1, "device_id": ROOM})
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        await ws_faked_forget(house.hass, conn, {"id": 1, "device_id": ROOM})
 
-    # Assert: the other one is still remembered
+    # Assert: only the other one is offered; both are still saved
     assert conn.results == [None]
     assert [s["id"] for s in feed.restorable(house.schema)] == [WATER]
+    forgotten = {**REMEMBERED[ROOM], "forgotten": house.now.isoformat()}
     assert house.store.async_save.await_args.args == (
-        {"sources": {WATER: HALL}, "sensors": {WATER: REMEMBERED[WATER]}},
+        {
+            "sources": {ROOM: HALL, WATER: HALL},
+            "sensors": {**REMEMBERED, ROOM: forgotten},
+        },
     )
+
+
+async def _gone(sources: dict[str, str] | None = None) -> tuple[_House, Any]:
+    """Return a house whose schema was cleared a minute ago."""
+    house = _House(_placed())
+    _with_layout(house)
+    feed = house.feed(sources or {ROOM: HALL})
+    await house.check(feed)
+    house.entry.options = {"schema": _cleared()}
+    await house.check(feed)
+    return house, feed
+
+
+async def test_a_sensor_is_lost_when_nothing_reports_it_for_a_month() -> None:
+    # Arrange
+    house, feed = await _gone()
+    gone = house.now
+    assert _state_of(house) == WAITING
+
+    # Act / Assert: just before, and also over a restart
+    await house.check(feed, 30 * DAYS - 1)
+    assert _state_of(house) == WAITING
+    house.store.async_load.return_value = house.store.async_save.await_args.args[0]
+    feed = house.feed({})
+    with patch.object(faking, "async_track_time_interval"):
+        await feed.async_start()
+    await house.check(feed)
+    assert _state_of(house) == IS_LOST
+    [room, _] = _tree(house)["faked_restorable"]
+    assert room["since"] == gone.isoformat()
+
+    # The controller reports it after all: it can be restored, as it was
+    house.entry.options = {"schema": _cleared(ROOM, _class="THM")}
+    assert _state_of(house) == SEEN
+    await house.check(feed)
+    [room, _] = _tree(house)["faked_restorable"]
+    assert (room["since"], room["source"]) == (None, HALL)
+    # Gone again: a month from now
+    house.entry.options = {"schema": _cleared()}
+    await house.check(feed, 30 * DAYS)
+    assert _state_of(house) == WAITING
+
+
+async def test_what_counts_as_a_report() -> None:
+    # Arrange
+    house, feed = await _gone()
+
+    def scan(minutes: float) -> tuple[bool, bool] | None:
+        """Return the state with a packet heard then, in local time."""
+        last = (house.now + timedelta(minutes=minutes)).astimezone()
+        heard = last.replace(tzinfo=None).isoformat(timespec="seconds")
+        _rows(house, {"device_id": ROOM, "status": "new", "last_seen": heard})
+        return _state_of(house)
+
+    # Act / Assert: a note about it, and a packet from before, do not
+    house.entry.options = {"schema": _cleared() | {"device_comments": {ROOM: "x"}}}
+    assert _state_of(house) == WAITING
+    assert scan(-10) == WAITING
+    # A packet since then does, until a month after it
+    house.now += timedelta(days=20)
+    assert scan(-1) == SEEN
+    house.now += timedelta(days=29)
+    assert _state_of(house) == SEEN
+    house.now += timedelta(days=1)
+    assert _state_of(house) == IS_LOST
+    _rows(house, {"device_id": ROOM, "status": "new", "last_seen": ""})
+    assert _state_of(house) == IS_LOST
+    # So does ramses_rf, but not for one that was removed
+    house.entry.options = {"schema": _cleared()}
+    house.coordinator.devices = [SimpleNamespace(id=ROOM, _SLUG="THM")]
+    assert _state_of(house) == SEEN
+    house.coordinator.removed_devices = {ROOM}
+    assert _state_of(house) == IS_LOST
+
+
+@pytest.mark.parametrize(
+    ("away", "offered"),
+    [
+        # A restart of ramses_cc is not the controller that reports it again.
+        (30, False),
+        (60, True),
+        (29 * DAYS, True),
+        (30 * DAYS, False),
+    ],
+)
+async def test_a_forgotten_sensor_is_offered_when_it_is_reported_again(
+    away: float, offered: bool
+) -> None:
+    # Arrange: forgotten while it is in its zone as a real one
+    house = _House(_placed())
+    _with_layout(house)
+    feed = house.feed({ROOM: HALL})
+    await house.check(feed)
+    house.entry.options = {"schema": _cleared(ROOM, _class="THM")}
+    await house.check(feed)
+    assert _state_of(house) == SEEN
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        await ws_faked_forget(house.hass, _Connection(), {"id": 1, "device_id": ROOM})
+    await house.check(feed, 2 * 60)
+    assert _state_of(house) is None
+
+    # Act: gone for a while, then reported again
+    house.now -= timedelta(hours=2)
+    house.entry.options = {"schema": _cleared()}
+    await house.check(feed, 0)
+    await house.check(feed, away)
+    assert _state_of(house) is None
+    house.entry.options = {"schema": _cleared(ROOM, _class="THM")}
+    await house.check(feed, 0)
+
+    # Assert: with the Home Assistant sensor it had, or a real one
+    assert _state_of(house) == (SEEN if offered else None)
+    assert feed.sources == ({ROOM: HALL} if away < 30 * DAYS else {})
+    assert (ROOM in feed.sensors) is (away < 30 * DAYS)
+
+
+async def test_a_forgotten_sensor_is_offered_when_it_is_heard_again() -> None:
+    # Arrange: lost, and then forgotten
+    house, feed = await _gone()
+    await house.check(feed, 30 * DAYS)
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        await ws_faked_forget(house.hass, _Connection(), {"id": 1, "device_id": ROOM})
+
+    # Act / Assert: heard before that does not count
+    heard = {"device_id": ROOM, "status": "new"}
+    before = (house.now - timedelta(days=1)).isoformat()
+    _rows(house, {**heard, "last_seen": before})
+    await house.check(feed)
+    assert _state_of(house) is None
+    _rows(house, {**heard, "last_seen": house.now.isoformat()})
+    await house.check(feed)
+    assert _state_of(house) == SEEN
+
+
+async def test_ws_discovery_devices_with_what_was_faked() -> None:
+    # Arrange: the room sensor is in the scan, the hot water sensor is not
+    house, feed = await _gone()
+    gone = house.now
+    entry = {"device_id": ROOM, "status": "removed", "enabled": False}
+    other = {"device_id": VALVE, "status": "accepted", "enabled": True}
+
+    # Act / Assert: nothing to restore yet, and its status is as it was
+    rows = _rows(house, {**entry, "last_seen": "2020-01-01T00:00:00"}, other)
+    assert rows.keys() == {ROOM, VALVE}
+    assert "was_faked" not in rows[VALVE]
+    row = rows[ROOM]
+    assert (row["was_faked"], row["restorable"]) == (f"{CTL}_00", False)
+    assert row["status"] == "removed"
+    # Heard since then
+    row = _rows(house, {**entry, "last_seen": "2100-01-01T00:00:00"})[ROOM]
+    assert (row["status"], row["restorable"]) == ("removed", True)
+    # Both lost: the one the scan does not have is in the list too
+    house.now += timedelta(days=30)
+    rows = _rows(house, {**entry, "last_seen": "2020-01-01T00:00:00"}, other)
+    assert {dev: row["status"] for dev, row in rows.items()} == {
+        ROOM: "lost",
+        VALVE: "accepted",
+        WATER: "lost",
+    }
+    assert (rows[ROOM]["restorable"], rows[ROOM]["enabled"]) == (False, True)
+    water = rows[WATER]
+    assert (water["was_faked"], water["restorable"]) == (f"{CTL}_HW", False)
+    assert (water["likely_type"], water["last_seen"]) == ("DHW", gone.isoformat())
+    # Without the sending there is nothing to add
+    house.hass.data.pop(faking.DATA_KEY)
+    assert _rows(house, other).keys() == {VALVE}
 
 
 @pytest.mark.parametrize("run", [ws_faked_restore, ws_faked_forget])

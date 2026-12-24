@@ -148,3 +148,57 @@ def loaded_coordinator(hass: HomeAssistant) -> CcCoordinator | None:
         if coordinator is not None:
             return coordinator
     return None
+
+
+def devices_left(coordinator: CcCoordinator, schema: Any) -> list[Any]:
+    """Return the devices of ramses_rf without those that were removed.
+
+    ramses_rf cannot forget a device: one removed with the ramses_cc
+    action ``remove_device`` stays in its memory until it restarts.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: CcCoordinator
+    :param schema: The ramses_cc system schema.
+    :type schema: Any
+    :returns: The ramses_rf devices.
+    :rtype: list[Any]
+    """
+    removed = getattr(coordinator, "removed_devices", ())
+    in_schema = str(schema)
+    return [
+        dev
+        for dev in coordinator.devices
+        if (dev_id := str(getattr(dev, "id", ""))) not in removed or dev_id in in_schema
+    ]
+
+
+def scan_manager(coordinator: CcCoordinator) -> CcDiscoveryManager | None:
+    """Return the passive device scan; None when it is off or absent.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: CcCoordinator
+    :returns: The ramses_cc discovery manager, or None.
+    :rtype: CcDiscoveryManager | None
+    """
+    # getattr: older ramses_cc versions have no discovery_manager.
+    manager: CcDiscoveryManager | None = getattr(
+        coordinator,
+        "discovery_manager",
+        None,
+    )
+    return manager
+
+
+def scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
+    """Return every scan entry, devices and zone-id carriers alike.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: CcCoordinator
+    :returns: The entries as ramses_cc serializes them.
+    :rtype: list[dict[str, Any]]
+    """
+    manager = scan_manager(coordinator)
+    if manager is None:
+        return []
+    entries = [entry.to_dict() for entry in manager.get_devices()]
+    return [entry for entry in entries if isinstance(entry, dict)]
