@@ -3,7 +3,9 @@
 R72 verifies the 3150 *parser* output only.  This recipe closes the loop:
 a TRV-sourced ``I --- 04:xxx ... 3150`` packet must end up as the state of
 ``sensor.trv_04_xxxxxx_heat_demand`` in Home Assistant, and the same packet
-must hydrate the zone-level ``sensor.01_xxxxxx_NN_heat_demand``.
+must hydrate the zone-level ``sensor.01_xxxxxx_NN_heat_demand``.  The TRV
+sensor shows the raw pin position; the zone sensor shows the transformed
+controller heat-demand value.
 
 It also pins down the ``setpoint is False`` fallback in
 ``TrvActuator.heat_demand()``: a TRV that has reported setpoint ``7EFF``
@@ -150,11 +152,11 @@ class R141TrvHeatDemandSensorEndToEnd(Recipe):
         )
 
         # --- D: a real 3150 overrides the setpoint=False fallback ---
-        print(f"  Injecting 3150 I 0464 (zone 04, 50%) from TRV {TRV2}...")
-        _inject(ctx.token, TRV2, "3150", "0464")
+        print(f"  Injecting 3150 I 046C (zone 04, 54%) from TRV {TRV2}...")
+        _inject(ctx.token, TRV2, "3150", "046C")
         ctx.check(
-            f"{TRV2_SENSOR} shows 50.0 once its 3150 arrives",
-            wait_for_entity_state(ctx.token, TRV2_SENSOR, expected="50.0", timeout=15),
+            f"{TRV2_SENSOR} shows 54.0 once its 3150 arrives",
+            wait_for_entity_state(ctx.token, TRV2_SENSOR, expected="54.0", timeout=15),
             f"state={_entity_state(ctx.token, TRV2_SENSOR)!r}",
         )
 
@@ -173,12 +175,12 @@ class R141TrvHeatDemandSensorEndToEnd(Recipe):
             f"state={_entity_state(ctx.token, ZONE03_SENSOR)!r}",
         )
         ctx.check(
-            f"{ZONE04_SENSOR} shows 50.0 after TRV-sourced 3150",
+            f"{ZONE04_SENSOR} shows 18.0 after TRV-sourced 3150",
             ctx.wait_for(
-                lambda: _entity_state(ctx.token, ZONE04_SENSOR) == "50.0",
+                lambda: _entity_state(ctx.token, ZONE04_SENSOR) == "18.0",
                 timeout=90,
                 floor=60,
-                msg=f"for {ZONE04_SENSOR} to read 50.0",
+                msg=f"for {ZONE04_SENSOR} to read 18.0",
             ),
             f"state={_entity_state(ctx.token, ZONE04_SENSOR)!r}",
         )
