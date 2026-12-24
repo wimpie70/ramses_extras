@@ -554,6 +554,9 @@ Devices are accepted in order, so the schema is built right:
    interface, …): until a controller is accepted they say **Accept a
    controller first.**
 
+RAMSES RF reloads when you accept a gateway. The devices that are not accepted yet
+disappear from the list then, and are back as soon as they are heard again.
+
 <a href="ramses-rf-ui/devices-fresh.png"><img src="ramses-rf-ui/devices-fresh.png" width="900"/></a>
 
 _A new install: only the gateway can be accepted yet._
