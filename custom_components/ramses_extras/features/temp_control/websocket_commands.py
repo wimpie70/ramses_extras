@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 
 from ...const import DOMAIN
@@ -20,8 +20,8 @@ _LOGGER = logging.getLogger(__name__)
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/temp_control/get_device_config",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "ramses_extras/temp_control/get_device_config",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -108,9 +108,9 @@ _SETTING_COERCIONS: dict[str, Any] = {
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/temp_control/set_device_config",
-        vol.Required("device_id"): str,
-        vol.Required("settings"): dict,
+        probatio.Required("type"): "ramses_extras/temp_control/set_device_config",
+        probatio.Required("device_id"): str,
+        probatio.Required("settings"): dict,
     }
 )
 @websocket_api.async_response

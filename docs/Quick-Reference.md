@@ -40,6 +40,6 @@
 
 ## 📋 Requirements
 
-- Home Assistant >=2026.1.0
-- Ramses RF (ramses_cc) v0.52.1+
-- Python 3.13
+- Home Assistant >=2026.12.2
+- Ramses RF (ramses_cc) v0.61.7 or later (currently a pre-release)
+- Python 3.14

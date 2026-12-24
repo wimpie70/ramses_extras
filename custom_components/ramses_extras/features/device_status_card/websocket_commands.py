@@ -22,7 +22,7 @@ import logging
 from datetime import datetime as dt
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
@@ -204,7 +204,7 @@ def _pool_section(hass: HomeAssistant) -> dict[str, Any] | None:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/device_status_card/get_device_status",
+        probatio.Required("type"): "ramses_extras/device_status_card/get_device_status",
     }
 )
 @websocket_api.async_response

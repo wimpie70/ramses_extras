@@ -5,8 +5,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from custom_components.ramses_extras.features.ramses_rf_ui.system_tree import (
     build_system_tree,
+    placements,
     scan_zone_hints,
 )
 
@@ -254,6 +257,34 @@ def test_the_main_controller_is_flagged() -> None:
     }
 
 
+def test_only_accepted_controllers_are_flagged_accepted() -> None:
+    # Arrange: the main one (no owner), an accepted one, one without an
+    # owner, a skipped one, another owner's, and one only known to ramses_rf
+    schema = {
+        "_owner": "me",
+        "main_tcs": "01:000001",
+        "01:000001": {"_class": "CTL", "zones": {}},
+        "01:000002": {"_class": "CTL", "_owner": "me", "zones": {}},
+        "01:000003": {"_class": "CTL", "zones": {}},
+        "01:000004": {"_class": "CTL", "_owner": "me", "_skipped": True},
+        "01:000005": {"_class": "CTL", "_owner": "neighbour"},
+    }
+    known = SimpleNamespace(id="01:000006", _SLUG="CTL")
+
+    # Act
+    tree = build_system_tree(schema, [known], {})
+
+    # Assert
+    assert {s["id"]: s["accepted"] for s in tree["systems"]} == {
+        "01:000001": True,
+        "01:000002": True,
+        "01:000003": False,
+        "01:000004": False,
+        "01:000005": False,
+        "01:000006": False,
+    }
+
+
 def _runtime_zone(index: str, sensor: str | None, *actuators: str) -> Any:
     return SimpleNamespace(
         tcs=SimpleNamespace(id=CTL),
@@ -381,3 +412,197 @@ def test_controller_gateway_and_device_carry_their_schema_name() -> None:
         "04:157419": "Hall",
         "18:109940": "MQTT",
     }
+
+
+def test_a_controller_gets_no_zone_hint() -> None:
+    # Arrange: the scan has a TRV the controller controls in bound_to
+    seen = {"bound_to": "04:120170", "zone_index": "00"}
+
+    # Act
+    hints = scan_zone_hints(
+        [
+            {"device_id": "01:087800", **seen},
+            {"device_id": "23:087800", **seen},
+            {"device_id": "22:014440", "bound_to": "01:087800", "zone_index": "00"},
+        ]
+    )
+
+    # Assert
+    assert hints == {"22:014440": ("01:087800", "00")}
+
+
+def test_scan_zone_hints_prefer_the_sticky_metadata() -> None:
+    # Arrange: the raw scan-engine fields are null (no current evidence)
+    # but the sticky metadata holds the last-known inference
+    hints = scan_zone_hints(
+        [
+            {
+                "device_id": "04:000001",
+                "bound_to": None,
+                "zone_index": None,
+                "scan_bound_to": "01:087800",
+                "scan_zone_index": "03",
+            },
+            # Both present: the sticky pair wins.
+            {
+                "device_id": "04:000002",
+                "bound_to": "01:999999",
+                "zone_index": "09",
+                "scan_bound_to": "01:087800",
+                "scan_zone_index": "07",
+            },
+            # Half a sticky pair: fall back to the raw pair as a whole.
+            {
+                "device_id": "04:000003",
+                "bound_to": "01:087800",
+                "zone_index": "5",
+                "scan_bound_to": "01:999999",
+                "scan_zone_index": None,
+            },
+            # No sticky metadata (older ramses_cc): the raw pair rules.
+            {
+                "device_id": "04:000004",
+                "bound_to": "01:087800",
+                "zone_index": "5",
+            },
+        ]
+    )
+
+    # Assert
+    assert hints == {
+        "04:000001": ("01:087800", "03"),
+        "04:000002": ("01:087800", "07"),
+        "04:000003": ("01:087800", "05"),
+        "04:000004": ("01:087800", "05"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("port", "shown"),
+    [
+        ("mqtt://me:secret@broker:1883/RAMSES", "mqtt://***@broker:1883/RAMSES"),
+        ("mqtt://me:s/e@c?r#t@broker", "mqtt://***@broker"),
+        ("mqtt://secret@broker", "mqtt://***@broker"),
+        ("mqtt://broker:1883", "mqtt://broker:1883"),
+        ("/dev/ttyACM0", "/dev/ttyACM0"),
+        ("mqtt_ha", "mqtt_ha"),
+        (None, None),
+    ],
+)
+def test_the_login_of_a_gateway_port_is_masked(
+    port: str | None, shown: str | None
+) -> None:
+    # Arrange
+    pool = [{"hgi_id": "18:109940", "port_name": port, "connected": True}]
+
+    # Act
+    tree = build_system_tree({}, [], {}, pool_status=pool, with_port=True)
+
+    # Assert: nothing of the login, also where the address is shown
+    assert tree["gateways"][0]["pool"]["port_name"] == shown
+    assert "secret" not in str(tree)
+
+
+@pytest.mark.parametrize(
+    ("port", "preferred", "connection"),
+    [
+        ("mqtt://me:secret@broker:1883", None, "mqtt"),
+        ("mqtt_ha", None, "mqtt"),
+        ("mqtt_ha://18:109940", "usb", "mqtt"),
+        ("zigbee://00:11/1/2/3/4/5/6", None, "zigbee"),
+        ("rfc2217://host:5000", None, "network"),
+        ("socket://host:5000", None, "network"),
+        ("/dev/ttyACM0", "mqtt", "usb"),
+        ("COM4", None, "usb"),
+        # Not known from the port: the one preferred in the schema
+        ("spy://x", "mqtt", "mqtt"),
+        (None, "zigbee", "zigbee"),
+        (None, "", None),
+        ("spy://x", None, None),
+    ],
+)
+def test_a_gateway_has_its_connection_and_no_address(
+    port: str | None, preferred: str | None, connection: str | None
+) -> None:
+    # Arrange
+    schema = {"18:109940": {"_class": "HGI", "_preferred_type": preferred}}
+    pool = [{"hgi_id": "18:109940", "port_name": port, "connected": True}]
+
+    # Act
+    tree = build_system_tree(schema, [], {}, pool_status=pool)
+
+    # Assert
+    (gwy,) = tree["gateways"]
+    assert gwy["transport"] == connection
+    assert "port_name" not in gwy["pool"]
+    assert port is None or port not in str(tree)
+
+
+@pytest.mark.parametrize("usb_first", [True, False])
+def test_a_gateway_in_the_pool_twice_shows_the_one_online(usb_first: bool) -> None:
+    # Arrange: the same gateway by USB (online) and MQTT (lost)
+    usb = {
+        "hgi_id": "18:109940",
+        "port_name": "/dev/ttyACM0",
+        "connected": True,
+        "availability": "ONLINE",
+    }
+    mqtt = {
+        "hgi_id": "18:109940",
+        "port_name": "mqtt_ha",
+        "connected": False,
+        "availability": "OFFLINE",
+    }
+    pool = [usb, mqtt] if usb_first else [mqtt, usb]
+
+    # Act
+    tree = build_system_tree({}, [], {}, pool_status=pool)
+
+    # Assert
+    (gwy,) = tree["gateways"]
+    assert gwy["transport"] == "usb"
+    assert gwy["pool"]["connected"] is True
+
+
+def test_placements_find_a_device_everywhere_in_the_schema() -> None:
+    # Arrange: two controllers with the same zone number
+    schema = {
+        "main_tcs": "01:000001",
+        "01:000001": {
+            "system": {"appliance_control": "10:000001"},
+            "stored_hotwater": {
+                "sensor": "07:000001",
+                "hotwater_valve": "13:000001",
+                "heating_valve": None,
+            },
+            "underfloor_heating": {"02:000001": {"circuits": {}}},
+            "orphans": ["04:000009", "04:000002"],
+            "zones": {"03": {"sensor": "34:000001", "actuators": ["04:000001"]}},
+        },
+        "01:000002": {
+            "zones": {"03": {"sensor": "04:000002", "actuators": ["04:000002"]}},
+        },
+        "orphans_heat": ["04:000008"],
+        "04:000008": {"_owner": "me"},
+    }
+
+    # Act / Assert: a zone wins from the orphans of another controller, and
+    # a device in no system is not there
+    assert placements(schema) == {
+        "34:000001": ("01:000001", "03"),
+        "04:000001": ("01:000001", "03"),
+        "04:000002": ("01:000002", "03"),
+        "10:000001": ("01:000001", None),
+        "07:000001": ("01:000001", None),
+        "13:000001": ("01:000001", None),
+        "02:000001": ("01:000001", None),
+        "04:000009": ("01:000001", None),
+    }
+
+
+def test_placements_of_a_schema_with_empty_parts() -> None:
+    empty = {"system": None, "stored_hotwater": {}, "orphans": None}
+    zones = {"00": None, "01": {"sensor": None, "actuators": None}}
+    assert placements({}) == {}
+    assert placements({"01:000001": {**empty, "zones": zones}}) == {}
+    assert placements({"01:000001": {**empty, "zones": None}}) == {}

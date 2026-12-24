@@ -5,7 +5,9 @@
  * - Card `custom:ramses-rf-ui-home-card`: the panel's Home view on any
  *   dashboard. Options: `controller` (one controller id; default all),
  *   `show_other_devices` (default true), `title`, `phone_columns` (zones
- *   per row on a phone-width card: 2, the default, or 1).
+ *   per row on a phone-width card: 2, the default, or 1),
+ *   `controller_buttons` (default true: with more controllers, buttons to
+ *   pick one).
  * - Dashboard strategy `custom:ramses-rf-ui`: Settings -> Dashboards ->
  *   Add dashboard -> "RAMSES RF UI". One view for all controllers, plus a
  *   view per controller when there is more than one.
@@ -23,6 +25,12 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  systemName,
+  Drawer,
+  PacketLights,
+  ReloadWait,
+  RELOAD_NOTE,
+  RELOAD_RETRY_MS,
 } =
   await import(
   new URL(
@@ -35,7 +43,9 @@ const {
 let treeCache = null;
 let treePromise = null;
 const loadTree = (hass, force = false) => {
-  const fresh = treeCache && Date.now() - treeCache.at < TREE_REFRESH_MS;
+  // Half the time of the timer: it runs a little before the tree is a full
+  // period old, and that must be a real refresh.
+  const fresh = treeCache && Date.now() - treeCache.at < TREE_REFRESH_MS / 2;
   if (fresh && !force) return Promise.resolve(treeCache.tree);
   if (!treePromise) {
     treePromise = hass
@@ -61,7 +71,11 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._error = null;
     this._queued = false;
     this._timer = null;
+    this._retry = null;
     this._selected = "all";
+    this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+    this._lights = new PacketLights(this.shadowRoot);
+    this._wait = new ReloadWait();
   }
 
   setConfig(config) {
@@ -77,13 +91,24 @@ class RamsesRfUiHomeCard extends HTMLElement {
     else this._queue();
   }
 
+  /** Set by Home Assistant: "panel" when the card is a whole view. */
+  set layout(layout) {
+    this.toggleAttribute("page", layout === "panel");
+  }
+
   connectedCallback() {
-    adoptEarlyProps(this, ["hass"]);
+    const again = Boolean(this._hass);
+    adoptEarlyProps(this, ["hass", "layout"]);
     this._timer = setInterval(() => this._fetch(), TREE_REFRESH_MS);
+    // Back on the page: what changed meanwhile.
+    if (again) this._fetch();
   }
 
   disconnectedCallback() {
     clearInterval(this._timer);
+    clearTimeout(this._retry);
+    this._timer = null;
+    this._lights.stop();
   }
 
   async _fetch() {
@@ -91,10 +116,14 @@ class RamsesRfUiHomeCard extends HTMLElement {
     try {
       this._tree = await loadTree(this._hass);
       this._error = null;
+      this._wait.loaded();
     } catch (err) {
-      this._error = err?.message || String(err);
+      this._error = this._wait.failed(err);
     }
-    this._render();
+    clearTimeout(this._retry);
+    if (this._wait.waiting && this._timer)
+      this._retry = setTimeout(() => this._fetch(), RELOAD_RETRY_MS);
+    this._refresh();
   }
 
   /** Redraw at most once a second as states change. */
@@ -103,25 +132,33 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._queued = true;
     setTimeout(() => {
       this._queued = false;
-      // Don't close a mode/preset select under the user's mouse.
-      if (homeBusy(this.shadowRoot)) this._queue();
-      else this._render();
+      this._refresh();
     }, 1000);
+  }
+
+  /** Redraw for new data: only when it looks different. */
+  _refresh() {
+    // Don't close a mode/preset select under the user's mouse, or redraw
+    // between the press and the release of a click.
+    if (homeBusy(this.shadowRoot) || this._drawer.pressed) this._queue();
+    else this._render(true);
   }
 
   _visibleTree() {
     const tree = this._tree;
     if (!tree) return null;
     const { controller, show_other_devices: other } = this._config;
+    const rest = other !== false && !controller;
     return {
       systems: controller
         ? tree.systems.filter((s) => s.id === controller)
         : tree.systems,
-      other_devices: other === false || controller ? [] : tree.other_devices,
+      gateways: rest ? tree.gateways : [],
+      other_devices: rest ? tree.other_devices : [],
     };
   }
 
-  _render() {
+  _render(onlyIfNew = false) {
     if (!this.shadowRoot) return;
     const title = this._config.title
       ? `<h1 class="card-title">${esc(this._config.title)}</h1>`
@@ -132,11 +169,18 @@ class RamsesRfUiHomeCard extends HTMLElement {
           this._visibleTree(),
           this._error,
           this._selected,
-          { phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2 },
+          {
+            phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2,
+            reloading: this._wait.waiting,
+            controllerButtons: this._config.controller_buttons !== false,
+          },
         )
       : "";
-    this.shadowRoot.innerHTML = `<style>${HOME_STYLE}${CARD_STYLE}</style>
-      <ha-card>${title}<div class="content">${body}</div></ha-card>`;
+    const note = this._wait.waiting ? RELOAD_NOTE : "";
+    const html = `<ha-card>${title}<div class="content">${note}${body}</div></ha-card>`;
+    const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
+    this._lights.update(this._hass);
+    if (!drawn) return;
     bindHomeControls(this.shadowRoot, () => this._hass);
     this.shadowRoot.querySelectorAll("[data-system]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -177,10 +221,26 @@ const CARD_STYLE = `
     margin: 0; padding: 16px 16px 0; font-size: 24px; font-weight: 400;
   }
   .content { padding: 12px; }
-  .system { border: none; padding: 4px; margin-bottom: 8px; }
-  .system + .system {
+  :host(:not([page])) .system {
+    border: none; padding: 4px; margin-bottom: 8px;
+  }
+  :host(:not([page])) .system + .system {
     border-top: 1px solid var(--divider-color); border-radius: 0;
     padding-top: 16px;
+  }
+  /* A whole view: as the Home tab of the panel, with its page padding and
+     no card around it. Home Assistant takes the round corners of all
+     cards in such a view away, and keeps them to restore. */
+  :host([page]) ha-card {
+    --ha-card-border-radius: var(--restore-card-border-radius, 12px);
+    background: none; border: none; box-shadow: none; overflow: visible;
+  }
+  :host([page]) .content { padding: 16px; }
+  @media (max-width: 600px) {
+    :host([page]) .content { padding: 10px; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    :host([page]) .content { padding: 8px 10px; }
   }
 `;
 
@@ -194,27 +254,26 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
       // An empty dashboard still shows the card's own error.
     }
     const card = (extra = {}) => ({ type: `custom:${CARD}`, ...extra });
-    const view = (title, path, cards, icon) => ({
+    // A panel view: the card over the whole page. In a sections view the one
+    // section would be a single column, as wide as a phone on any screen.
+    const view = (title, path, viewCard, icon) => ({
       title,
       path,
       icon,
-      type: "sections",
-      max_columns: 4,
-      sections: [{ type: "grid", cards }],
+      type: "panel",
+      cards: [viewCard],
     });
+    // The tabs of the dashboard pick the controller.
     const views = [
-      view("Home", "home", [card()], "ramses:logo"),
+      view("Home", "home", card({ controller_buttons: false }), "ramses:logo"),
     ];
     if (tree.systems.length > 1) {
       for (const sys of tree.systems) {
-        const climate = sys.entities.find((e) => e.startsWith("climate."));
-        const name =
-          hass.states[climate]?.attributes?.friendly_name || sys.id;
         views.push(
           view(
-            name,
+            systemName(hass, sys),
             sys.id.replace(/[^0-9a-z]/gi, "_"),
-            [card({ controller: sys.id })],
+            card({ controller: sys.id }),
           ),
         );
       }

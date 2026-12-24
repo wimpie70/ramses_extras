@@ -13,6 +13,9 @@ from custom_components.ramses_extras.features.ramses_rf_ui import (
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     websocket_commands,
 )
+from custom_components.ramses_extras.features.ramses_rf_ui.const import (
+    RAMSES_RF_UI_WEBSOCKET_COMMANDS,
+)
 
 LAYOUT_DATA_KEY = layout_mod.DATA_KEY
 PanelLayout = layout_mod.PanelLayout
@@ -34,11 +37,12 @@ class _FakeConnection:
         self.user = SimpleNamespace(is_admin=admin)
         self.errors: list[tuple[int, str, str]] = []
         self.results: list[tuple[int, dict[str, Any]]] = []
+        self.subscriptions: dict[int, Any] = {}
 
     def send_error(self, msg_id: int, code: str, message: str) -> None:
         self.errors.append((msg_id, code, message))
 
-    def send_result(self, msg_id: int, payload: dict[str, Any]) -> None:
+    def send_result(self, msg_id: int, payload: Any = None) -> None:
         self.results.append((msg_id, payload))
 
     def send_message(self, message: Any) -> None:
@@ -51,8 +55,10 @@ def _hass(coordinator: Any) -> MagicMock:
     # The feature is running: it has its layout in hass.data.
     layout = PanelLayout.__new__(PanelLayout)
     layout.zone_order = {}
+    layout.device_order = {}
     layout.manual_devices = set()
     layout.device_origin = {}
+    layout.device_changes = {}
     layout._store = MagicMock(async_save=AsyncMock())
     hass.data = {LAYOUT_DATA_KEY: layout}
     entries = []
@@ -74,6 +80,78 @@ def _coordinator() -> MagicMock:
     }
     coordinator.async_save_client_state = AsyncMock()
     return coordinator
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_systems_tree_gateway_address_only_for_administrators(admin: bool) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.get_pool_child_status.return_value = [
+        {"hgi_id": "18:109940", "port_name": "mqtt://me:secret@broker"}
+    ]
+    conn = _FakeConnection(admin=admin)
+
+    # Act
+    ws_systems_tree(_hass(coordinator), conn, {"id": 1})
+
+    # Assert
+    (gwy,) = conn.results[0][1]["gateways"]
+    assert gwy["transport"] == "mqtt"
+    assert ("broker" in str(gwy)) is admin
+    assert "secret" not in str(gwy)
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_gateway_packets_tells_which_gateways_received(admin: bool) -> None:
+    # Arrange: the first gateway is in the pool twice (USB and MQTT)
+    def pool(first: int, first_mqtt: int, second: int) -> list[dict[str, Any]]:
+        return [
+            {"hgi_id": "18:000001", "pkts_received": first, "port_name": "COM1"},
+            {"hgi_id": "18:000001", "pkts_received": first_mqtt},
+            {"hgi_id": "18:000002", "pkts_received": second},
+            {"hgi_id": None, "pkts_received": 9},
+        ]
+
+    coordinator = _coordinator()
+    coordinator.get_pool_child_status.return_value = pool(5, 5, 7)
+    hass = _hass(coordinator)
+    conn = _FakeConnection(admin=admin)
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    stop = MagicMock()
+
+    def received(status: Any) -> Any:
+        """Return the gateways told about at the next check, else None."""
+        coordinator.get_pool_child_status.return_value = status
+        conn.send_message.reset_mock()
+        check(None)
+        if not conn.send_message.called:
+            return None
+        message = conn.send_message.call_args.args[0]
+        assert message["id"] == 1
+        assert set(message["event"]) == {"gateways"}
+        return message["event"]["gateways"]
+
+    # Act
+    with patch.object(
+        websocket_commands, "async_track_time_interval", return_value=stop
+    ) as track:
+        websocket_commands.ws_gateway_packets(hass, conn, {"id": 1})
+    check = track.call_args.args[1]
+
+    # Assert
+    assert not conn.errors
+    assert conn.results == [(1, None)]
+    assert conn.subscriptions == {1: stop}
+    assert received(pool(5, 5, 7)) is None
+    assert received(pool(5, 6, 7)) == ["18:000001"]
+    assert received(pool(6, 6, 8)) == ["18:000001", "18:000002"]
+    # ramses_cc reloads: gone, back at 0, then a first packet
+    entries = hass.config_entries.async_loaded_entries
+    loaded, entries.return_value = entries.return_value, []
+    assert received(pool(6, 6, 8)) is None
+    entries.return_value = loaded
+    assert received(pool(0, 0, 0)) is None
+    assert received(pool(0, 0, 1)) == ["18:000002"]
 
 
 def test_systems_tree() -> None:
@@ -134,6 +212,34 @@ def _scan_entry(device_id: str) -> MagicMock:
     entry = MagicMock()
     entry.to_dict.return_value = {"device_id": device_id, "status": "new"}
     return entry
+
+
+def test_scan_zone_evidence_has_the_controller_when_it_is_one() -> None:
+    # Arrange: bound to a controller, to nothing yet, to a gateway, and
+    # without a zone
+    coordinator = MagicMock()
+    entries = []
+    for number, bound, zone in [
+        (1, "01:145038", "3"),
+        (2, None, "03"),
+        (3, "18:000001", "03"),
+        (4, "01:145038", None),
+    ]:
+        entry = MagicMock()
+        entry.to_dict.return_value = {
+            "device_id": f"04:00000{number}",
+            "scan_bound_to": bound,
+            "scan_zone_index": zone,
+        }
+        entries.append(entry)
+    coordinator.discovery_manager.get_devices.return_value = entries
+
+    # Act / Assert
+    assert websocket_commands._scan_zone_evidence(coordinator) == {
+        "04:000001": "01:145038_03",
+        "04:000002": "03",
+        "04:000003": "03",
+    }
 
 
 def test_systems_tree_autoclears_on_scan_evidence() -> None:
@@ -472,6 +578,27 @@ async def test_zone_assign_refused(msg: dict[str, Any], code: str) -> None:
     hass.config_entries.async_update_entry.assert_not_called()
 
 
+async def test_zone_assign_without_a_change_saves_nothing() -> None:
+    # Arrange: put it in the zone once
+    coordinator = _coordinator()
+    hass = _hass(coordinator)
+    await ws_zone_assign(hass, _FakeConnection(), _assign_msg())
+    (_entry,), kwargs = hass.config_entries.async_update_entry.call_args
+    schema = kwargs["options"]["schema"]
+    coordinator.entry.options = kwargs["options"]
+    hass.config_entries.async_update_entry.reset_mock()
+    hass.data[LAYOUT_DATA_KEY].manual_devices.clear()
+    conn = _FakeConnection()
+
+    # Act: Save again
+    await ws_zone_assign(hass, conn, _assign_msg())
+
+    # Assert: answered, no write (so no reload) and no M mark
+    assert conn.results[0][1] == {"schema": schema}
+    hass.config_entries.async_update_entry.assert_not_called()
+    assert not hass.data[LAYOUT_DATA_KEY].manual_devices
+
+
 def test_systems_tree_lists_zone_device_types() -> None:
     # Arrange
     conn = _FakeConnection()
@@ -511,6 +638,45 @@ async def test_zone_remove_writes_schema() -> None:
     assert schema["orphans_heat"] == ["03:000001"]
 
 
+async def test_discovery_place_follows_each_move() -> None:
+    # Arrange: two controllers; the scan never saw where the device is
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"]["01:000002"] = {"zones": {"05": {}}}
+    coordinator.discovery_manager.get_devices.return_value = [_scan_entry("04:000001")]
+    hass = _hass(coordinator)
+
+    def save(entry: Any, *, options: dict[str, Any]) -> None:
+        entry.options = options
+
+    hass.config_entries.async_update_entry.side_effect = save
+
+    async def place_after(handler: Any, msg: dict[str, Any]) -> tuple[Any, Any]:
+        conn = _FakeConnection()
+        await handler(hass, conn, msg)
+        assert not conn.errors
+        ws_discovery_devices(hass, conn, {"id": 20})
+        (device,) = conn.results[-1][1]["devices"]
+        return device["schema_bound_to"], device["schema_zone_index"]
+
+    def to(controller_id: str, zone_idx: str) -> dict[str, Any]:
+        return _assign_msg(
+            device_id="04:000001",
+            device_type="TRV",
+            controller_id=controller_id,
+            zone_idx=zone_idx,
+        )
+
+    # Act / Assert: put in a zone, another zone, another controller, out
+    place = await place_after(ws_zone_assign, to("01:145038", "00"))
+    assert place == ("01:145038", "00")
+    place = await place_after(ws_zone_assign, to("01:145038", "01"))
+    assert place == ("01:145038", "01")
+    place = await place_after(ws_zone_assign, to("01:000002", "05"))
+    assert place == ("01:000002", "05")
+    place = await place_after(ws_zone_remove, {"id": 3, "device_id": "04:000001"})
+    assert place == (None, None)
+
+
 async def test_zone_order_saved_in_layout() -> None:
     # Arrange
     layout = MagicMock()
@@ -540,12 +706,14 @@ def test_systems_tree_in_saved_zone_order() -> None:
     layout = MagicMock(
         spec=[
             "zone_order",
+            "device_order",
             "mark_tree",
             "autoclear_manual_devices",
         ]
     )
     layout.autoclear_manual_devices.return_value = set()
     layout.zone_order = {"01:145038": ["01", "00"]}
+    layout.device_order = {}
     hass = _hass(coordinator)
     hass.data = {}
     conn = _FakeConnection()
@@ -1065,6 +1233,39 @@ async def test_device_owner_refused_for_a_device_not_in_the_schema() -> None:
     hass.config_entries.async_update_entry.assert_not_called()
 
 
+def test_discovery_devices_carry_their_place_in_the_schema() -> None:
+    # Arrange: the scan saw nothing of the first two, as after an accept
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "01:145038": {
+            "system": {"appliance_control": "10:000001"},
+            "zones": {"02": {"actuators": ["04:000001"]}},
+        },
+        "orphans_heat": ["04:000002"],
+    }
+    ids = ["04:000001", "10:000001", "04:000002", "04:000003"]
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry(dev_id) for dev_id in ids
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 19})
+
+    # Assert
+    (_, result) = conn.results[0]
+    places = {
+        dev["device_id"]: (dev["schema_bound_to"], dev["schema_zone_index"])
+        for dev in result["devices"]
+    }
+    assert places == {
+        "04:000001": ("01:145038", "02"),
+        "10:000001": ("01:145038", None),
+        "04:000002": (None, None),
+        "04:000003": (None, None),
+    }
+
+
 def test_discovery_devices_carry_the_schema_owner() -> None:
     # Arrange: one device in the schema with an owner, one not in it
     coordinator = _coordinator()
@@ -1134,3 +1335,46 @@ async def test_commands_refuse_when_the_feature_is_off() -> None:
     # Assert: refused, and the schema was not written
     assert [e[1] for e in conn.errors] == [ERR_NOT_LOADED, ERR_NOT_LOADED]
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_order_saved_in_layout_and_shown() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    valves = ["04:000001", "04:000002", "04:000003"]
+    zone = {"sensor": "03:000001", "actuators": valves}
+    coordinator.entry.options = {"schema": {"01:145038": {"zones": {"00": zone}}}}
+    hass = _hass(coordinator)
+    conn = _FakeConnection()
+    ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
+    msg = {"id": 5, "zone_id": "01:145038_00"}
+
+    # Act
+    await ws_device_order(hass, conn, {**msg, "order": valves[::-1]})
+    ws_systems_tree(hass, conn, {"id": 6})
+
+    # Assert: the sensor first; the schema is not touched
+    assert not conn.errors
+    (system,) = conn.results[1][1]["systems"]
+    shown = [d["id"] for d in system["zones"][0]["devices"]]
+    assert shown == ["03:000001", *valves[::-1]]
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+async def test_device_order_without_the_feature() -> None:
+    conn = _FakeConnection()
+    ws_device_order = inspect.unwrap(websocket_commands.ws_device_order)
+    msg = {"id": 5, "zone_id": "01:145038_00", "order": []}
+
+    with patch.object(websocket_commands, "get_layout", return_value=None):
+        await ws_device_order(MagicMock(), conn, msg)
+
+    assert conn.errors[0][1] == ERR_NOT_LOADED
+
+
+def test_every_command_is_registered() -> None:
+    names = {
+        value
+        for key, value in vars(websocket_commands).items()
+        if key.startswith("WS_")
+    }
+    assert names == set(RAMSES_RF_UI_WEBSOCKET_COMMANDS.values())

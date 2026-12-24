@@ -10,8 +10,8 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
+import probatio
 import pytest
-import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME
 from homeassistant.helpers import device_registry as dr
@@ -118,7 +118,7 @@ class TestRamsesExtrasOptionsFlowHandler:
 
         with patch.object(options_flow, "_get_config_flow_helper") as mock_helper:
             helper_inst = mock_helper.return_value
-            helper_inst.get_feature_selection_schema.return_value = vol.Schema({})
+            helper_inst.get_feature_selection_schema.return_value = probatio.Schema({})
 
             # Show form
             result = await options_flow.async_step_features(None)
@@ -179,10 +179,10 @@ class TestRamsesExtrasOptionsFlowHandler:
 
         assert result["type"] == "form"
         schema = result["data_schema"]
-        assert isinstance(schema, vol.Schema)
+        assert isinstance(schema, probatio.Schema)
 
-        frontend_key = vol.Optional("frontend_log_level", default="warning")
-        log_key = vol.Optional("log_level", default="warning")
+        frontend_key = probatio.Optional("frontend_log_level", default="warning")
+        log_key = probatio.Optional("log_level", default="warning")
         assert frontend_key in schema.schema
         assert log_key in schema.schema
 
@@ -206,12 +206,13 @@ class TestRamsesExtrasOptionsFlowHandler:
         assert result["type"] == "form"
         assert result["step_id"] == "feature_ramses_debugger"
         schema = result["data_schema"]
-        assert isinstance(schema, vol.Schema)
+        assert isinstance(schema, probatio.Schema)
         assert (
-            vol.Optional("ramses_debugger_cache_ttl_ms", default=1000) in schema.schema
+            probatio.Optional("ramses_debugger_cache_ttl_ms", default=1000)
+            in schema.schema
         )
         assert (
-            vol.Optional("ramses_debugger_cache_max_entries", default=256)
+            probatio.Optional("ramses_debugger_cache_max_entries", default=256)
             in schema.schema
         )
 

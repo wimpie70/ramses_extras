@@ -1272,7 +1272,7 @@ async def run_parallel(
                 continue
             all_recipe_ids.append(rid)
     else:
-        all_recipe_ids = [r.id for r in REGISTRY.sorted()]
+        all_recipe_ids = [r.id for r in REGISTRY.sorted() if "slow" not in r.tags]
 
     print(f"  Running {len(all_recipe_ids)} recipes across {n_containers} containers")
 

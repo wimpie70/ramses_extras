@@ -1,5 +1,5 @@
 """Pytest configuration to fix event loop issues with
-pytest_homeassistant_custom_component."""
+pytest_homeassistant."""
 
 import asyncio
 from typing import Any, Generator
@@ -35,7 +35,7 @@ def sync_get_entities_to_create(entity_manager: Any) -> list[str]:
 def pytest_configure(config: Any) -> None:
     """Configure pytest to disable the problematic enable_event_loop_debug fixture."""
     # Disable the enable_event_loop_debug fixture that's causing issues
-    # This fixture is from pytest_homeassistant_custom_component and tries to
+    # This fixture is from pytest_homeassistant and tries to
     # access event loop before it's created, causing RuntimeError in Python 3.13+
     config.addinivalue_line(
         "markers",
@@ -48,7 +48,7 @@ def fix_event_loop_debug_issue() -> Generator[None]:
     """Fix the event loop debug issue by ensuring an event loop exists.
 
     This fixture ensures that an event loop is created before any tests run,
-    preventing the RuntimeError that occurs when pytest_homeassistant_custom_component
+    preventing the RuntimeError that occurs when pytest_homeassistant
     tries to enable event loop debugging.
     """
     # Ensure an event loop exists for the duration of the test session
@@ -68,7 +68,7 @@ def fix_event_loop_debug_issue() -> Generator[None]:
     # Closing it here causes issues with async generator cleanup
 
 
-# Override the problematic fixtures from pytest_homeassistant_custom_component
+# Override the problematic fixtures from pytest_homeassistant
 @pytest.fixture  # type: ignore[untyped-decorator]
 def enable_event_loop_debug() -> None:
     """Override the problematic enable_event_loop_debug fixture with a safe version."""

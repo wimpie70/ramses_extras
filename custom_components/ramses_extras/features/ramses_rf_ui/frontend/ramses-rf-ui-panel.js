@@ -8,7 +8,7 @@
  * Data:    the Ramses Extras commands `ramses_extras/ramses_rf_ui/...`
  *          (systems/tree, discovery/devices, health/weak_signal,
  *          zones/assign, zones/remove, zones/delete,
- *          zones/order)
+ *          zones/device_order, zones/order)
  * Actions: the existing ramses_cc services (accept_discovered_device, ...)
  * Settings: the ramses_cc options flow.
  */
@@ -23,14 +23,23 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  defaultController,
   defaultZone,
   defaultZoneType,
   deviceHaName,
   findDeviceNode,
   findZoneDevice,
   zoneDeviceIds,
+  sortableDevices,
   freeZoneIndexes,
   zoneHaName,
+  GATEWAY_ACTIONS,
+  Drawer,
+  PacketLights,
+  ReloadWait,
+  RELOAD_NOTE,
+  RELOAD_RETRY_MS,
+  errorText,
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
@@ -42,12 +51,21 @@ const {
 // file's URL (default ramses_cc).
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 const REFRESH_MS = 30000;
+// How long a save waits for RAMSES RF to finish reloading.
+const WRITE_WAIT_MS = 30000;
+const WRITE_RETRY_MS = 1500;
 
 const ACCEPT_NOTE = `<div class="note"><strong>Before you accept a device:</strong>
   check that it is detected as bound to the right controller (the Bound
   to column). If it is not, you will have to change it by hand in the
   schema. It is better to wait until the schema is detected
   automatically.</div>`;
+// Material "notifications": the bell of the badge on Device management.
+const BELL_PATH =
+  "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32" +
+  "V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 " +
+  "2v1h16v-1l-2-2z";
+
 const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
 
 const ACTIONS = {
@@ -74,7 +92,10 @@ const ACTIONS = {
   remove: {
     label: "Remove",
     service: "remove_discovered_device",
-    confirm: "Remove %s from the schema and its entities?",
+    confirm:
+      "Remove %s from the schema? RAMSES RF stops using it. Its device and " +
+      "entities stay in Home Assistant: delete the device there if you do " +
+      "not need it any more.",
   },
 };
 
@@ -87,6 +108,30 @@ const ago = (iso) => {
   if (secs < 129600) return `${Math.round(secs / 3600)} h ago`;
   return `${Math.round(secs / 86400)} d ago`;
 };
+
+// The signal limits of ramses_rf (in dBm, models/state_signal.py), so the
+// colours agree with its weak-signal warning.
+const RSSI_LEVELS = [
+  [-60, "good", "Strong signal"],
+  [-75, "good", "Normal signal"],
+  [-95, "weak", "Weak signal"],
+  [-Infinity, "bad", "Very weak signal: packets may be missed"],
+];
+
+/** The RSSI cell: green for a good signal, orange for weak, red below. */
+const rssiCell = (d) => {
+  if (typeof d.rssi !== "number") return '<td class="num">–</td>';
+  // The number as it is shown, so equal numbers have the same colour.
+  const dbm = Math.round(d.rssi);
+  const [, level, text] = RSSI_LEVELS.find(([from]) => dbm >= from);
+  return `<td class="num"><span class="rssi ${level}" title="${text} (${dbm} dBm)">${dbm}</span></td>`;
+};
+
+// "TRV 2" before "TRV 10", capitals make no difference.
+const byText = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+}).compare;
 
 /** The health problems of a device, as short labels. */
 const problems = (d) => {
@@ -146,6 +191,48 @@ const HEAT_PREFIXES = [
   "22:", "30:", "34:",
 ];
 
+const isController = (d) =>
+  /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
+
+/** Accepted, and in the schema since: also when it is lost by now. */
+const isAccepted = (d) => d.in_schema && d.status !== "new";
+
+/**
+ * The controller and zone of a device: of an accepted one where the
+ * schema has it, else where the scan saw it (`seen`). Nothing for a
+ * controller: it is not bound to anything, the scan has a device it
+ * controls there.
+ */
+const boundTo = (d) => {
+  if (isController(d)) return {};
+  if (isAccepted(d) && d.schema_bound_to)
+    return { id: d.schema_bound_to, zone: d.schema_zone_index };
+  return { id: d.bound_to, zone: d.zone_index, seen: true };
+};
+
+const placeText = (id, zone) =>
+  [id, zone && `zone ${zone}`].filter(Boolean).join(" · ");
+
+/**
+ * The Bound to cell. A new device shows where the scan saw it; one in
+ * the schema where the schema has it, or what was "seen" when it has no
+ * controller there yet.
+ */
+const boundCell = (d) => {
+  const { id, zone, seen } = boundTo(d);
+  const place = placeText(id, zone);
+  if (!place) return '<td class="mono">–</td>';
+  if (seen && isAccepted(d))
+    return `<td class="mono muted" title="Seen in its packets. The schema has no controller for it.">seen: ${esc(place)}</td>`;
+  const packets = placeText(d.bound_to, d.zone_index);
+  const hint = seen
+    ? "Seen in its packets"
+    : `From the schema${packets ? `. Seen in its packets: ${packets}` : ""}`;
+  return `<td class="mono" title="${esc(hint)}">${esc(id || "–")}${
+    zone ? ` <span class="muted">· zone ${esc(zone)}</span>` : ""
+  }</td>`;
+};
+
 /**
  * Why a new device cannot be accepted yet, or null. ramses_cc does not
  * check the order, so the panel does: the gateway (HGI), then a
@@ -157,7 +244,7 @@ const acceptBlock = (d, accepted) => {
   if (!accepted || d.status !== "new") return null;
   const id = String(d.device_id);
   if (id.startsWith("18:")) return null;
-  if (id.startsWith("01:") || id.startsWith("23:") || d.likely_type === "CTL")
+  if (isController(d))
     return accepted.hgi ? null : "Accept the gateway (HGI) first.";
   const heat =
     HEAT_TYPES.has(d.likely_type) ||
@@ -227,13 +314,16 @@ class SettingsView {
     this._flash = null;
     this._started = false;
     this._waiting = false;
+    // Whether the open flow was closed because the panel went away.
+    this._closed = false;
   }
 
   set hass(hass) {
     // HA can set an empty hass before the real one: keep the last one.
     if (!hass) return;
     this._hass = hass;
-    if (this._form) this._form.hass = hass;
+    // Not while another tab is open: show() makes the form anew.
+    if (this._form?.isConnected) this._form.hass = hass;
     if (this._waiting) {
       this._waiting = false;
       this.show();
@@ -245,6 +335,10 @@ class SettingsView {
     if (!this._hass) {
       // Start once hass arrives.
       this._waiting = true;
+      return;
+    }
+    if (this._closed && !this._busy) {
+      await this._reopen();
       return;
     }
     if (this._started) {
@@ -259,7 +353,30 @@ class SettingsView {
 
   /** Called when the panel goes away: close any open flow. */
   async close() {
+    this._closed ||= Boolean(this._flowId);
     await this._deleteFlow();
+  }
+
+  /**
+   * The panel is back: Home Assistant takes it off a page that is hidden
+   * for some minutes, and puts the same one back. The form still there
+   * could not be saved, its flow is closed: open its section again.
+   */
+  async _reopen() {
+    this._closed = false;
+    const typed = this._step?.type === "form";
+    this._message = null;
+    await this._run(async () => {
+      await this._openSection(this._section);
+      if (typed) {
+        this._message = {
+          error: false,
+          text:
+            "This page was hidden for a while, so the settings were loaded " +
+            "again. Anything you had not saved is gone.",
+        };
+      }
+    });
   }
 
   _t(key, placeholders) {
@@ -646,6 +763,26 @@ const tabFromHash = () => {
   return TABS.includes(tab) ? tab : null;
 };
 
+const DISMISSED_KEY = `${DOMAIN}.owner_note_dismissed`;
+
+/** The devices whose owner heads-up was dismissed in this browser. */
+function readDismissed() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(DISMISSED_KEY));
+    return new Set(Array.isArray(ids) ? ids : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDismissed(ids) {
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Storage full or blocked: dismissed until the page is reloaded.
+  }
+}
+
 class RamsesRfUiPanel extends HTMLElement {
   constructor() {
     super();
@@ -656,7 +793,13 @@ class RamsesRfUiPanel extends HTMLElement {
     // Last known tree, so Home draws at once; refreshed in the background.
     this._tree = readCachedTree();
     this._treeError = null;
-    this._homeQueued = false;
+    this._queued = false;
+    this._drawer = new Drawer(STYLE);
+    this._lights = new PacketLights(this.shadowRoot);
+    this._wait = new ReloadWait();
+    this._retry = null;
+    // Taken off the page: nothing is loaded or drawn any more.
+    this._gone = false;
     this._system = localStorage.getItem(`${DOMAIN}.system`) || "all";
     // Also show what ramses_rf has learned and the schema lacks.
     this._learned = localStorage.getItem(`${DOMAIN}.learned`) === "1";
@@ -666,12 +809,18 @@ class RamsesRfUiPanel extends HTMLElement {
     this._filter = "all";
     this._search = "";
     this._data = null;
+    // The device list could not be loaded / the last action failed.
+    this._loadError = null;
     this._error = null;
     this._busy = new Set();
     // Owner typed for a new device, kept for when it is accepted.
     this._owners = new Map();
     // The owner save in flight (a click on another button waits for it).
     this._ownerSaving = null;
+    // Devices whose owner was picked in the list.
+    this._ownerFixed = new Set();
+    // Devices whose heads-up about it was dismissed, in this browser.
+    this._ownerDismissed = readDismissed();
     // The open add-to-zone dialog, and whether a device is being dragged.
     this._assign = null;
     this._addZone = null;
@@ -681,10 +830,15 @@ class RamsesRfUiPanel extends HTMLElement {
     // The controller whose zones are being ordered, and a note to show.
     this._arrange = null;
     this._treeNote = null;
+    // The buttons of the Gateways card: the one running, and its result.
+    this._gatewayAction = { busy: null, note: null, error: null };
     this._timer = null;
     this._loading = false;
     this._settings = new SettingsView();
     this._onPop = (e) => this._popTab(e);
+    this._onKey = (e) => {
+      if (e.key === "Escape") this._closeDialog();
+    };
   }
 
   /**
@@ -693,7 +847,7 @@ class RamsesRfUiPanel extends HTMLElement {
    */
   _setTab(tab) {
     if (tab === this._tab) return;
-    this._tab = tab;
+    this._showTab(tab);
     history.pushState(
       { ...history.state, [TAB_STATE]: tab },
       "",
@@ -702,53 +856,78 @@ class RamsesRfUiPanel extends HTMLElement {
     this._render();
   }
 
+  /** Another tab: without the dialog and the errors of the one before. */
+  _showTab(tab) {
+    this._tab = tab;
+    this._assign = null;
+    this._addZone = null;
+    this._renameZone = null;
+    this._error = null;
+    this._treeNote = null;
+  }
+
   /** Back or Forward between two tab entries of this panel. */
   _popTab(event) {
     const tab = event.state?.[TAB_STATE] ?? tabFromHash();
     if (!TABS.includes(tab) || tab === this._tab) return;
-    this._tab = tab;
+    this._showTab(tab);
     this._render();
   }
 
   set hass(hass) {
     // HA can set an empty hass before the real one: keep the last one.
     if (!hass) return;
-    const first = !this._hass;
+    const before = this._hass;
+    const first = !before;
     this._hass = hass;
     this._settings.hass = hass;
     if (first) {
       // Draw Home now from the saved tree, then fetch the fresh one.
       if (this._tab === "home" && this._tree) this._render();
       this._load();
-    } else if (this._tab === "home") this._queueHome();
+    } else if (this._tab === "home") this._queueRefresh();
     // A device renamed in HA: show the new name.
     else if (
       (this._tab === "devices" || this._tab === "health") &&
-      this._namesFrom !== undefined &&
-      hass.devices !== this._namesFrom
+      hass.devices !== before?.devices
     )
-      this._render();
+      this._refresh();
   }
 
-  /** Redraw Home at most once a second as states change. */
-  _queueHome() {
-    if (this._homeQueued) return;
-    this._homeQueued = true;
+  /** Redraw at most once a second as states change. */
+  _queueRefresh() {
+    if (this._queued || this._gone) return;
+    this._queued = true;
     setTimeout(() => {
-      this._homeQueued = false;
-      if (this._tab !== "home") return;
-      // Don't close a mode/preset select under the user's mouse, drop
-      // a device being dragged, or redraw the add-to-zone dialog.
-      if (
-        homeBusy(this.shadowRoot) ||
-        this._dragging ||
-        this._assign ||
-        this._addZone ||
-        this._renameZone
-      )
-        this._queueHome();
-      else this._render();
+      this._queued = false;
+      this._refresh();
     }, 1000);
+  }
+
+  /**
+   * Redraw for new data, not for something the user did: only when it
+   * looks different, and not in the user's way (then a moment later).
+   */
+  _refresh() {
+    // An open settings form is never redrawn.
+    if (this._tab === "settings" || this._gone) return;
+    if (this._inUse()) this._queueRefresh();
+    else this._render(true);
+  }
+
+  /**
+   * Whether a redraw would now close a list, drop what is dragged, lose
+   * what is typed or miss a click.
+   */
+  _inUse() {
+    const root = this.shadowRoot;
+    return Boolean(
+      this._dragging ||
+        this._openDialog() ||
+        this._drawer.pressed ||
+        homeBusy(root) ||
+        root?.activeElement?.classList?.contains("owner-in"),
+    );
   }
 
   get hass() {
@@ -768,6 +947,8 @@ class RamsesRfUiPanel extends HTMLElement {
     this._tab = tabFromHash() ?? this._tab;
     history.replaceState({ ...history.state, [TAB_STATE]: this._tab }, "");
     window.addEventListener("popstate", this._onPop);
+    window.addEventListener("keydown", this._onKey);
+    this._gone = false;
     this._render();
     this._timer = setInterval(() => this._load(), REFRESH_MS);
     if (this._hass) this._load();
@@ -776,12 +957,16 @@ class RamsesRfUiPanel extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._timer);
     this._timer = null;
+    clearTimeout(this._retry);
+    this._gone = true;
+    this._lights.stop();
     window.removeEventListener("popstate", this._onPop);
+    window.removeEventListener("keydown", this._onKey);
     this._settings.close();
   }
 
   async _load() {
-    if (!this._hass || this._loading) return;
+    if (!this._hass || this._loading || this._gone) return;
     this._loading = true;
     // Home needs only the tree: draw it as soon as it is here.
     const learned = this._learned;
@@ -794,35 +979,37 @@ class RamsesRfUiPanel extends HTMLElement {
         // The toggle was flipped meanwhile: a newer load will follow.
         if (learned !== this._learned) return;
         const changed = JSON.stringify(t) !== JSON.stringify(this._tree);
-        const hadError = this._treeError !== null;
         this._tree = t;
         this._treeError = null;
-        this._treeNote = null;
+        this._wait.loaded();
         // Only the schema view is cached: it is what draws first.
         if (changed && !learned) writeCachedTree(t);
-        if (this._tab === "home" && (changed || hadError)) this._render();
+        if (this._tab === "home") this._refresh();
       })
       .catch((err) => {
-        this._treeError = err?.message || String(err);
-        if (this._tab === "home") this._render();
+        const error = this._wait.failed(err);
+        // RAMSES RF reloads after a name is saved: keep the open dialog
+        // and the last tree; the next load tries again.
+        if (this._tree && this._openDialog()) return;
+        this._treeError = error;
+        if (this._tab === "home") this._refresh();
       });
     try {
       this._data = await this._hass.callWS({
         type: "ramses_extras/ramses_rf_ui/discovery/devices",
       });
-      this._error = null;
+      this._loadError = null;
+      this._forgetDismissed();
     } catch (err) {
-      this._error = err?.message || String(err);
+      this._loadError = this._wait.failed(err);
     } finally {
       await tree;
       this._loading = false;
-      // Don't redraw under an open settings form, or while an owner or a
-      // zone name is being typed.
-      const field = this.shadowRoot?.activeElement;
-      const typing =
-        field?.classList?.contains("owner-in") ||
-        Boolean(field?.closest?.(".dialog"));
-      if (this._tab !== "settings" && !typing) this._render();
+      // RAMSES RF is reloading: ask again soon.
+      clearTimeout(this._retry);
+      if (this._wait.waiting && !this._gone)
+        this._retry = setTimeout(() => this._load(), RELOAD_RETRY_MS);
+      this._refresh();
     }
   }
 
@@ -836,12 +1023,17 @@ class RamsesRfUiPanel extends HTMLElement {
     const { dev, from } = found;
     // Dropped back on its own zone: nothing to do.
     if (zone && zone === from) return;
+    const controller = defaultController(this._tree, dev, from, zone);
     this._assign = {
       device: deviceId,
       // From a zone's "Edit device": the devices to pick from.
       pick,
       from,
-      zone: zone ?? defaultZone(this._tree, dev, from),
+      controller,
+      // The zone dropped on, unless its controller is not accepted.
+      zone: zone?.startsWith(`${controller}|`)
+        ? zone
+        : defaultZone(this._tree, controller, dev, from),
       type: defaultZoneType(this._tree, dev),
       // The edit starts from the schema `_name` only; the Home Assistant
       // name is the greyed placeholder, not editable text.
@@ -855,39 +1047,82 @@ class RamsesRfUiPanel extends HTMLElement {
     this._render();
   }
 
-  /** Send a schema change; RAMSES RF reloads, so fetch the tree after. */
-  async _sendZoneChange(msg) {
-    // The open dialog, if any (add-to-zone or add-zone).
-    const a = this._assign || this._addZone || this._renameZone;
+  /** The open dialog, if any (a device, add-zone or rename). */
+  _openDialog() {
+    return this._assign || this._addZone || this._renameZone;
+  }
+
+  /** Cancel, a click beside the dialog, or Escape. Not during a save. */
+  _closeDialog() {
+    const a = this._openDialog();
+    if (!a || a.busy) return;
+    this._assign = null;
+    this._addZone = null;
+    this._renameZone = null;
+    this._render();
+  }
+
+  /**
+   * Send a schema write. RAMSES RF reloads after each one and refuses a
+   * write meanwhile (`not_loaded`): wait for it, up to WRITE_WAIT_MS.
+   */
+  async _write(msg) {
+    const until = Date.now() + WRITE_WAIT_MS;
+    for (;;) {
+      try {
+        return await this._hass.callWS(msg);
+      } catch (err) {
+        if (err?.code !== "not_loaded" || Date.now() >= until) throw err;
+        await new Promise((resolve) => setTimeout(resolve, WRITE_RETRY_MS));
+      }
+    }
+  }
+
+  /**
+   * Send a schema change; RAMSES RF reloads, so fetch the tree after.
+   * The open dialog closes, unless `onSaved` is given: it then stays
+   * open, and `onSaved` brings it up to date. A dialog that is opened
+   * while this waits for RAMSES RF is another one: it is left alone.
+   */
+  async _sendZoneChange(msg, onSaved = null) {
+    this._treeNote = null;
+    this._error = null;
+    const a = this._openDialog();
     if (a) {
       a.busy = true;
       a.error = null;
+      a.note = null;
       this._render();
     }
+    const mine = () => a !== null && this._openDialog() === a;
     try {
-      await this._hass.callWS(msg);
-      this._assign = null;
-      this._addZone = null;
-      this._renameZone = null;
-      this._error = null;
-      this._render();
+      await this._write(msg);
+      if (a && onSaved) {
+        a.busy = false;
+        onSaved(a);
+      } else if (mine()) {
+        this._assign = null;
+        this._addZone = null;
+        this._renameZone = null;
+      }
       for (const wait of [3000, 10000, 30000]) {
         setTimeout(() => this._load(), wait);
       }
     } catch (err) {
-      const text = err?.message || String(err);
-      const open = this._assign || this._addZone || this._renameZone;
-      if (open) {
-        open.busy = false;
-        open.error = text;
+      const text = errorText(err);
+      if (mine()) {
+        a.busy = false;
+        a.error = text;
       } else this._treeNote = text;
-      this._render();
     }
+    // Not over what is typed in that other dialog.
+    if (this._openDialog() && !mine()) this._refresh();
+    else this._render();
   }
 
   _saveAssign() {
     const a = this._assign;
-    if (!a || a.busy || this._nameFirst()) return;
+    if (!a || a.busy || !a.zone || this._nameFirst()) return;
     const [controller, index] = a.zone.split("|");
     this._sendZoneChange({
       type: "ramses_extras/ramses_rf_ui/zones/assign",
@@ -986,6 +1221,24 @@ class RamsesRfUiPanel extends HTMLElement {
     });
   }
 
+  /** A button of the Gateways card: a ramses_cc action. */
+  async _runGatewayAction(service) {
+    const action = GATEWAY_ACTIONS.find((x) => x.service === service);
+    if (!action || this._gatewayAction.busy) return;
+    this._gatewayAction = { busy: service, note: null, error: null };
+    this._render();
+    const result = { busy: null, note: null, error: null };
+    try {
+      await this._hass.callService(DOMAIN, service, {});
+      result.note = `${action.label}: ${action.done}`;
+    } catch (err) {
+      result.error = `${action.label}: ${errorText(err)}`;
+    }
+    this._gatewayAction = result;
+    this._render();
+    this._load();
+  }
+
   /** Whether the name typed in the device dialog is not saved yet. */
   _nameDirty() {
     const a = this._assign;
@@ -1002,23 +1255,33 @@ class RamsesRfUiPanel extends HTMLElement {
     return a.name.trim() !== a.nameNow;
   }
 
-  /** The "Save name" button: the schema `_name`; RAMSES RF reloads. */
+  /**
+   * The "Save name" button: only the schema `_name`. The dialog stays
+   * open, with the zone and type as picked; RAMSES RF reloads.
+   */
   _saveName() {
     const a = this._assign;
-    if (!a || a.busy) return;
-    if (!this._nameDirty()) {
-      this._assign = null;
-      this._render();
-      return;
-    }
-    this._sendZoneChange({
-      type: "ramses_extras/ramses_rf_ui/devices/name",
-      device_id: a.device,
-      name: a.name.trim(),
-    });
+    if (!a || a.busy || !this._nameDirty()) return undefined;
+    const name = a.name.trim();
+    return this._sendZoneChange(
+      {
+        type: "ramses_extras/ramses_rf_ui/devices/name",
+        device_id: a.device,
+        name,
+      },
+      (dialog) => {
+        dialog.name = name;
+        dialog.nameNow = name;
+        dialog.schemaName = name;
+        dialog.note = name ? "Name saved." : "Name removed.";
+        // Show it at once; the next load brings the same from the schema.
+        const node = findDeviceNode(this._tree, dialog.device);
+        if (node) node.schema_name = name;
+      },
+    );
   }
 
-  /** Zone changes wait for the name, which is saved on its own. */
+  /** Other changes wait for the name, which is saved on its own. */
   _nameFirst() {
     if (!this._nameDirty()) return false;
     this._assign.error = "Save the name first, or put it back.";
@@ -1062,7 +1325,8 @@ class RamsesRfUiPanel extends HTMLElement {
         `Delete zone ${index} of ${controller}? Its devices move to the ` +
           "orphans (orphans_heat) in the system schema, and RAMSES RF " +
           "reloads. Only the schema changes: the controller and the " +
-          "devices are not changed.",
+          "devices are not changed. The zone's own device stays in Home " +
+          "Assistant: delete it there if you do not need it any more.",
       )
     )
       return;
@@ -1071,6 +1335,40 @@ class RamsesRfUiPanel extends HTMLElement {
       controller_id: controller,
       zone_idx: index,
     });
+  }
+
+  /** Swap two devices of a zone in its display order. */
+  async _swapDevices(id, belowId) {
+    const zone = (this._tree?.systems ?? [])
+      .flatMap((s) => s.zones)
+      .find((z) => z.devices.some((d) => d.id === id));
+    if (!zone) return;
+    const devices = [...zone.devices];
+    const a = devices.findIndex((d) => d.id === id);
+    const b = devices.findIndex((d) => d.id === belowId);
+    if (b < 0) return;
+    [devices[a], devices[b]] = [devices[b], devices[a]];
+    // Shown at once; saved in Ramses Extras for every browser.
+    zone.devices = devices;
+    writeCachedTree(this._tree);
+    this._treeNote = null;
+    this._render();
+    try {
+      await this._hass.callWS({
+        type: "ramses_extras/ramses_rf_ui/zones/device_order",
+        zone_id: zone.id,
+        order: sortableDevices(zone).map((d) => d.id),
+      });
+    } catch (err) {
+      await this._orderNotSaved("device", err);
+    }
+  }
+
+  /** Show the order as it still is, and why it was not saved. */
+  async _orderNotSaved(what, err) {
+    this._treeNote = `Could not save the ${what} order: ${errorText(err)}`;
+    await this._load();
+    this._render();
   }
 
   /** Move a zone in the display order: before `targetId`, or by `step`. */
@@ -1088,6 +1386,7 @@ class RamsesRfUiPanel extends HTMLElement {
     // Shown at once; saved in Ramses Extras for every browser.
     sys.zones = zones;
     writeCachedTree(this._tree);
+    this._treeNote = null;
     this._render();
     try {
       await this._hass.callWS({
@@ -1096,8 +1395,7 @@ class RamsesRfUiPanel extends HTMLElement {
         order: zones.map((z) => z.index),
       });
     } catch (err) {
-      this._treeNote = `Could not save the zone order: ${err?.message || err}`;
-      this._load();
+      await this._orderNotSaved("zone", err);
     }
   }
 
@@ -1130,6 +1428,11 @@ class RamsesRfUiPanel extends HTMLElement {
         e.stopPropagation();
         this._deleteZone(b.dataset.deleteZone);
       }),
+    );
+    root.querySelectorAll("[data-gateway-action]").forEach((b) =>
+      b.addEventListener("click", () =>
+        this._runGatewayAction(b.dataset.gatewayAction),
+      ),
     );
     root.querySelectorAll("[data-main-tcs]").forEach((b) =>
       b.addEventListener("click", (e) => {
@@ -1186,6 +1489,12 @@ class RamsesRfUiPanel extends HTMLElement {
         this._moveZone(b.dataset.zoneMove, { step: Number(b.dataset.step) });
       }),
     );
+    root.querySelectorAll("[data-swap]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._swapDevices(...b.dataset.swap.split("|"));
+      }),
+    );
     // What is dragged: a device or (arranging) a zone.
     const startDrag = (el, kind, id) => {
       el.addEventListener("dragstart", (e) => {
@@ -1194,8 +1503,15 @@ class RamsesRfUiPanel extends HTMLElement {
         this._dragId = id;
         e.dataTransfer.setData("text/plain", id);
         e.dataTransfer.effectAllowed = "move";
+        el.classList.add("dragged");
+        // Faded a moment later: the browser first copies the row as it is
+        // for the picture under the mouse.
+        setTimeout(() => {
+          if (this._dragging) el.classList.add("lifted");
+        });
       });
       el.addEventListener("dragend", () => {
+        el.classList.remove("dragged", "lifted");
         this._dragging = false;
         clearTargets();
       });
@@ -1278,37 +1594,47 @@ class RamsesRfUiPanel extends HTMLElement {
     root.getElementById("renamezone-name")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") this._saveRenameZone();
     });
-    root.querySelectorAll("[data-renamezone-cancel]").forEach((el) =>
-      el.addEventListener("click", (e) => {
-        if (e.target !== el || this._renameZone?.busy) return;
-        this._renameZone = null;
-        this._render();
-      }),
-    );
+    root
+      .querySelectorAll(
+        "[data-assign-cancel], [data-addzone-cancel], [data-renamezone-cancel]",
+      )
+      .forEach((el) =>
+        el.addEventListener("click", (e) => {
+          // The overlay closes only on a click outside the dialog.
+          if (e.target === el) this._closeDialog();
+        }),
+      );
     root
       .querySelector("[data-renamezone-save]")
       ?.addEventListener("click", () => this._saveRenameZone());
-    root.querySelectorAll("[data-addzone-cancel]").forEach((el) =>
-      el.addEventListener("click", (e) => {
-        if (e.target !== el || this._addZone?.busy) return;
-        this._addZone = null;
-        this._render();
-      }),
-    );
     root
       .querySelector("[data-addzone-save]")
       ?.addEventListener("click", () => this._saveAddZone());
     if (!this._assign) return;
-    // Another device picked: the dialog starts over for that device.
+    // Another device picked: the dialog starts over for that device, once
+    // a name typed for this one is saved or put back.
     root.getElementById("assign-device")?.addEventListener("change", (e) => {
+      if (this._nameFirst()) return;
       this._openAssign(e.target.value, null, this._assign.pick);
     });
     root.getElementById("assign-name")?.addEventListener("input", (e) => {
       this._assign.name = e.target.value;
+      this._assign.note = null;
+      root.querySelector(".ok-note")?.remove();
     });
     root
       .querySelector("[data-assign-name]")
       ?.addEventListener("click", () => this._saveName());
+    // Another controller: its zones, starting on the first one to offer.
+    root
+      .getElementById("assign-controller")
+      ?.addEventListener("change", (e) => {
+        const a = this._assign;
+        const dev = findZoneDevice(this._tree, a.device)?.dev;
+        a.controller = e.target.value;
+        a.zone = defaultZone(this._tree, a.controller, dev, a.from);
+        this._render();
+      });
     root.getElementById("assign-zone")?.addEventListener("change", (e) => {
       this._assign.zone = e.target.value;
     });
@@ -1316,14 +1642,6 @@ class RamsesRfUiPanel extends HTMLElement {
       this._assign.type = e.target.value;
       this._render();
     });
-    root.querySelectorAll("[data-assign-cancel]").forEach((el) =>
-      el.addEventListener("click", (e) => {
-        // The overlay closes only on a click outside the dialog.
-        if (e.target !== el || this._assign?.busy) return;
-        this._assign = null;
-        this._render();
-      }),
-    );
     root
       .querySelector("[data-assign-save]")
       ?.addEventListener("click", () => this._saveAssign());
@@ -1339,7 +1657,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._busy.add(deviceId);
     this._render();
     try {
-      const res = await this._hass.callWS({
+      const res = await this._write({
         type: "ramses_extras/ramses_rf_ui/health/weak_signal",
         device_id: deviceId,
         action,
@@ -1350,7 +1668,7 @@ class RamsesRfUiPanel extends HTMLElement {
             "cannot be suppressed: it was dismissed instead."
           : null;
     } catch (err) {
-      this._error = `${def.label} ${deviceId}: ${err?.message || err}`;
+      this._error = `${def.label} ${deviceId}: ${errorText(err)}`;
     } finally {
       this._busy.delete(deviceId);
       await this._load();
@@ -1393,7 +1711,7 @@ class RamsesRfUiPanel extends HTMLElement {
       if (action === "accept" && owner)
         await this._saveOwner(deviceId, owner, setRoot);
     } catch (err) {
-      this._error = `${def.label} ${deviceId}: ${err?.message || err}`;
+      this._error = `${def.label} ${deviceId}: ${errorText(err)}`;
     } finally {
       this._busy.delete(deviceId);
       await this._load();
@@ -1403,14 +1721,14 @@ class RamsesRfUiPanel extends HTMLElement {
   /** Put an owner name on a device in the schema (`_owner`). */
   async _saveOwner(deviceId, owner, setRoot = false) {
     try {
-      await this._hass.callWS({
+      await this._write({
         type: "ramses_extras/ramses_rf_ui/devices/owner",
         device_id: deviceId,
         owner,
         set_root: setRoot,
       });
     } catch (err) {
-      this._error = `Owner of ${deviceId}: ${err?.message || err}`;
+      this._error = `Owner of ${deviceId}: ${errorText(err)}`;
     }
   }
 
@@ -1527,29 +1845,17 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * RAMSES id -> the device's name in Home Assistant (the user's own
-   * name if set). Read from HA's device registry, matched by the
-   * ramses_cc identifier; ids with no other name are left out.
+   * A device's name: the schema's, else the one Home Assistant has for
+   * it, found the same way as on Home.
    */
-  /** A device's name: the one set in the panel, else HA's. */
   _nameOf(id) {
-    return this._tree?.device_names?.[id] || this._deviceNames().get(id);
-  }
-
-  _deviceNames() {
-    const devices = this._hass?.devices;
-    if (devices === this._namesFrom) return this._names;
-    const names = new Map();
-    for (const dev of Object.values(devices || {})) {
-      for (const [domain, id] of dev.identifiers || []) {
-        if (domain !== DOMAIN) continue;
-        const name = dev.name_by_user || dev.name;
-        if (name && name !== id) names.set(id, name);
-      }
-    }
-    this._namesFrom = devices;
-    this._names = names;
-    return names;
+    return (
+      this._tree?.device_names?.[id] ||
+      deviceHaName(
+        this._hass,
+        findDeviceNode(this._tree, id) ?? { id, entities: [] },
+      )
+    );
   }
 
   _devices() {
@@ -1564,12 +1870,33 @@ class RamsesRfUiPanel extends HTMLElement {
         d.device_id,
         this._nameOf(d.device_id),
         d.likely_type,
-        d.bound_to,
+        boundTo(d).id,
         d.owner,
       ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
+  }
+
+  /**
+   * The order on Device management and Health: the new devices first, as
+   * they wait for Accept, then the others, both by type and by name. One
+   * without a type or a name comes after those with one.
+   */
+  _inOrder(devices) {
+    const text = (a, b) => !a - !b || byText(a, b);
+    return devices
+      .map((d) => ({
+        d,
+        waits: d.status === "new",
+        type: d.likely_type || "",
+        name: this._nameOf(d.device_id) || "",
+      }))
+      .sort(
+        (a, b) =>
+          b.waits - a.waits || text(a.type, b.type) || text(a.name, b.name),
+      )
+      .map(({ d }) => d);
   }
 
   _counts() {
@@ -1582,9 +1909,87 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
+   * The badge on Device management: how many new devices wait for Accept,
+   * or nothing. Not one whose owner was corrected here: ramses_cc accepts
+   * that one by itself (see _ownerFixedIds).
+   */
+  _acceptBadge() {
+    const n = (this._data?.devices ?? []).filter(
+      (d) =>
+        d.status === "new" &&
+        !(d.in_schema && this._ownerFixed.has(d.device_id)),
+    ).length;
+    if (!n) return "";
+    const text = `${n} new device${n === 1 ? "" : "s"} to accept`;
+    return ` <span class="to-accept" role="img" title="${text}" aria-label="${text}"><svg
+      viewBox="0 0 24 24" aria-hidden="true"><path d="${BELL_PATH}"/></svg>${n}</span>`;
+  }
+
+  /**
+   * Heads-up for a device that has the right owner again. ramses_cc
+   * corrects its status later, one step at each check: removed, new,
+   * accepted. Accept is not the way: it places the device anew, where
+   * the scan has it. A new device is only named when its owner was
+   * picked here: any other one does need Accept.
+   */
+  _ownerFixedIds() {
+    const root = this._data?.root_owner;
+    return (this._data?.devices ?? [])
+      .filter(
+        (d) =>
+          d.in_schema &&
+          d.schema_owner === root &&
+          !d.device_id.startsWith("18:") &&
+          (d.status === "removed" ||
+            (d.status === "new" && this._ownerFixed.has(d.device_id))) &&
+          !this._ownerDismissed.has(d.device_id),
+      )
+      .map((d) => d.device_id);
+  }
+
+  /** Hide the heads-up for the devices it names; others still show it. */
+  _dismissOwnerNote() {
+    for (const id of this._ownerFixedIds()) this._ownerDismissed.add(id);
+    writeDismissed(this._ownerDismissed);
+  }
+
+  /**
+   * A dismissal ends when the device is accepted again or gets another
+   * owner, so a later correction shows the heads-up again.
+   */
+  _forgetDismissed() {
+    if (!this._ownerDismissed.size) return;
+    const root = this._data?.root_owner;
+    let changed = false;
+    for (const d of this._data?.devices ?? [])
+      if (d.status === "accepted" || d.schema_owner !== root)
+        changed = this._ownerDismissed.delete(d.device_id) || changed;
+    if (changed) writeDismissed(this._ownerDismissed);
+  }
+
+  /** The heads-up itself, or nothing when no device needs it. */
+  _ownerFixedNote() {
+    const ids = this._ownerFixedIds();
+    if (!ids.length) return "";
+    return `<div class="note heads-up"><div><strong>Owner saved, status not updated
+      yet:</strong> <span class="mono">${ids.map(esc).join(", ")}</span>.
+      ramses_cc corrects the status in two steps: removed → new → accepted.
+      Press <b>Sync topology</b> on the gateway (HGI) <b>twice</b>, or wait
+      about 10 minutes. <b>Do not press Accept or Discard</b> meanwhile:
+      Accept can move the device to another zone, and Discard removes it
+      from the schema.<br>In some cases the status is never corrected, for
+      example when ramses_cc has no scan data of the device. This note then
+      stays: press <b>Dismiss</b>.</div>
+      <button class="act" data-dismiss-owner-note
+        title="Hide this. It shows again for another device.">Dismiss</button>
+    </div>`;
+  }
+
+  /**
    * Owner of a device. A gateway (18:) takes any name: a field when
    * new, an edit button once in the schema. Any other device only takes
-   * the owner of a gateway: fixed with one owner, a list with several.
+   * the owner of a gateway: a list with several, or when its owner is
+   * missing or not one of them, else fixed.
    */
   _ownerCell(d, block) {
     const root = this._data?.owner ?? "me";
@@ -1598,9 +2003,13 @@ class RamsesRfUiPanel extends HTMLElement {
     const hgiAccepted = !!this._data?.accepted?.hgi;
     if (!gateway && !hgiAccepted)
       return `<span class="muted" title="Accept the gateway (HGI) first.">–</span>`;
+    // The owner it has is always in the list, also when it is not a
+    // gateway's; with none, a "–" is shown that cannot be picked.
     const choose = (attr, picked) =>
       `<select class="owner-in" ${attr}="${id}" ${busy}
-        title="Owner of a gateway. Another owner marks the device as another owner's, and ramses_cc blocks it.">${owners
+        title="Owner of a gateway. Another owner marks the device as another owner's, and ramses_cc blocks it.">${
+          picked ? "" : '<option value="" selected disabled>–</option>'
+        }${[...new Set([...owners, ...(picked ? [picked] : [])])]
           .map(
             (o) =>
               `<option value="${esc(o)}" ${o === picked ? "selected" : ""}>${esc(o)}</option>`,
@@ -1627,7 +2036,14 @@ class RamsesRfUiPanel extends HTMLElement {
             ? ' <span class="chip off" title="Another owner: ramses_cc blocks it">other</span>'
             : ""
         }`;
-    if (owners.length > 1) return choose("data-set-owner", own ?? root);
+    // A missing owner is not offered on a new device: Accept sets it.
+    const wrong = own ? !owners.includes(own) : d.status !== "new";
+    // While it is saved: the one picked, not yet in the schema.
+    if (owners.length > 1 || wrong)
+      return choose(
+        "data-set-owner",
+        (busy && this._owners.get(d.device_id)) || own,
+      );
     return own ? esc(own) : '<span class="muted">–</span>';
   }
 
@@ -1665,7 +2081,6 @@ class RamsesRfUiPanel extends HTMLElement {
           `<span class="chip warn" title="${esc(detail)}">${esc(label)}</span>`,
       )
       .join("");
-    const rssi = typeof d.rssi === "number" ? `${Math.round(d.rssi)}` : "–";
     const name = this._nameOf(d.device_id);
     return `
       <tr>
@@ -1689,13 +2104,9 @@ class RamsesRfUiPanel extends HTMLElement {
           }
           ${d.faked ? '<span class="chip">faked</span>' : ""}
           ${health}</td>
-        <td class="mono">${esc(d.bound_to || "–")}${
-          d.zone_index
-            ? ` <span class="muted" title="Zone seen in its packets">· zone ${esc(d.zone_index)}</span>`
-            : ""
-        }</td>
+        ${boundCell(d)}
         <td>${this._ownerCell(d, block)}</td>
-        <td class="num">${rssi}</td>
+        ${rssiCell(d)}
         <td title="Packets: ${esc(d.source_count ?? 0)} sent, ${esc(
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
@@ -1703,11 +2114,31 @@ class RamsesRfUiPanel extends HTMLElement {
       </tr>`;
   }
 
-  _render() {
+  /** The devices of the Device management or Health tab. */
+  _renderList() {
+    if (!this._data)
+      return this._loadError ? "" : `<p class="empty">Loading…</p>`;
+    if (!this._data.scan_enabled)
+      return `<p class="empty">The passive device scan is off. Turn it on
+        in the Settings tab → Advanced features.</p>`;
+    const devices = this._inOrder(this._devices());
+    if (!devices.length)
+      return `<p class="empty">${
+        this._tab === "health" ? "No health problems. 🎉" : "No devices."
+      }</p>`;
+    return `
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th>Device</th><th>Type</th><th>Status</th><th>Bound to</th>
+            <th>Owner</th><th class="num">RSSI</th><th>Last seen</th><th></th>
+          </tr></thead>
+          <tbody>${devices.map((d) => this._renderRow(d)).join("")}</tbody>
+        </table></div>`;
+  }
+
+  _render(onlyIfNew = false) {
     if (!this.shadowRoot) return;
     const counts = this._counts();
-    const devices = this._devices();
-    const scanOff = this._data && !this._data.scan_enabled;
     const healthCount = (this._data?.devices ?? []).filter(
       (d) => problems(d).length,
     ).length;
@@ -1725,33 +2156,17 @@ class RamsesRfUiPanel extends HTMLElement {
           ).join("")}</div>`
         : "";
 
-    let body;
-    if (!this._data && !this._error) {
-      body = `<p class="empty">Loading…</p>`;
-    } else if (scanOff) {
-      body = `<p class="empty">The passive device scan is off. Turn it on
-        in the Settings tab → Advanced features.</p>`;
-    } else if (devices.length === 0) {
-      body = `<p class="empty">${
-        this._tab === "health" ? "No health problems. 🎉" : "No devices."
-      }</p>`;
-    } else {
-      body = `
-        <div class="table-wrap"><table>
-          <thead><tr>
-            <th>Device</th><th>Type</th><th>Status</th><th>Bound to</th>
-            <th>Owner</th><th class="num">RSSI</th><th>Last seen</th><th></th>
-          </tr></thead>
-          <tbody>${devices.map((d) => this._renderRow(d)).join("")}</tbody>
-        </table></div>`;
-    }
+    const errors = [home ? this._treeNote : this._loadError, this._error]
+      .filter(Boolean)
+      .map((text) => `<div class="error">${esc(text)}</div>`)
+      .join("");
+    const waiting = this._wait.waiting ? RELOAD_NOTE : "";
 
     // Keep focus and caret in the search box across re-renders.
     const active = this.shadowRoot.activeElement;
     const caret = active?.id === "search" ? active.selectionStart : null;
 
-    this.shadowRoot.innerHTML = `
-      <style>${STYLE}</style>
+    const html = `
       <header>
         ${this._narrow ? '<button class="icon" id="menu" title="Menu">☰</button>' : ""}
         <h1>RAMSES RF</h1>
@@ -1762,7 +2177,7 @@ class RamsesRfUiPanel extends HTMLElement {
         <button class="tab ${home ? "on" : ""}" data-tab="home">Home</button>
         <button class="tab ${
           this._tab === "devices" ? "on" : ""
-        }" data-tab="devices">Device management <span>${counts.all}</span></button>
+        }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}</button>
         <button class="tab ${
           this._tab === "health" ? "on" : ""
         }" data-tab="health">Health <span>${healthCount}</span></button>
@@ -1782,10 +2197,9 @@ class RamsesRfUiPanel extends HTMLElement {
           settings
             ? '<div id="settings-slot"></div>'
             : home
-              ? this._foreignNotice() +
-                (this._treeNote
-                  ? `<div class="error">${esc(this._treeNote)}</div>`
-                  : "") +
+              ? waiting +
+                this._foreignNotice() +
+                errors +
                 renderHome(
                   this._hass,
                   this._tree,
@@ -1797,19 +2211,29 @@ class RamsesRfUiPanel extends HTMLElement {
                     addZone: this._addZone,
                     renameZone: this._renameZone,
                     arrange: this._arrange,
+                    reloading: this._wait.waiting,
                     learned: this._learned,
                     phoneColumns: this._phoneColumns,
                     phoneColumnsToggle: true,
+                    gatewayActions: {
+                      ...this._gatewayAction,
+                      services: Object.keys(
+                        this._hass?.services?.[DOMAIN] ?? {},
+                      ),
+                    },
                   },
                 )
-              : `${this._foreignNotice()}${
+              : `${waiting}${this._foreignNotice()}${this._ownerFixedNote()}${
                   this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
                 }
-        ${this._error ? `<div class="error">${esc(this._error)}</div>` : ""}
+        ${errors}
         ${filters}
-        ${body}`
+        ${this._renderList()}`
         }
       </main>`;
+    const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
+    this._lights.update(this._hass);
+    if (!drawn) return;
 
     if (settings) {
       this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
@@ -1828,7 +2252,12 @@ class RamsesRfUiPanel extends HTMLElement {
     const root = this.shadowRoot;
     root
       .getElementById("refresh")
-      ?.addEventListener("click", () => this._load());
+      ?.addEventListener("click", () => {
+        this._error = null;
+        this._treeNote = null;
+        this._render();
+        this._load();
+      });
     root
       .getElementById("menu")
       ?.addEventListener("click", () =>
@@ -1904,13 +2333,27 @@ class RamsesRfUiPanel extends HTMLElement {
     root.querySelectorAll("[data-set-owner]").forEach((i) =>
       i.addEventListener("change", async () => {
         const id = i.dataset.setOwner;
+        const owner = i.value;
+        // Done choosing: let the row update.
+        i.blur();
         this._busy.add(id);
         this._error = null;
-        await this._saveOwner(id, i.value);
+        this._ownerFixed.add(id);
+        this._owners.set(id, owner);
+        // It may wait for RAMSES RF to finish reloading.
+        this._render();
+        await this._saveOwner(id, owner);
+        this._owners.delete(id);
         this._busy.delete(id);
         await this._load();
       }),
     );
+    root
+      .querySelector("[data-dismiss-owner-note]")
+      ?.addEventListener("click", () => {
+        this._dismissOwnerNote();
+        this._render();
+      });
     root.querySelectorAll("[data-fix-gateway]").forEach((b) =>
       b.addEventListener("click", () =>
         this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
@@ -1921,6 +2364,8 @@ class RamsesRfUiPanel extends HTMLElement {
         this._owners.set(i.dataset.ownerEdit, i.value),
       );
       i.addEventListener("change", () => {
+        // After Enter: done typing, let the row update.
+        i.blur();
         this._owners.delete(i.dataset.ownerEdit);
         this._commitOwner(i.dataset.ownerEdit, i.value);
       });
@@ -1972,6 +2417,10 @@ ${HOME_STYLE}
     font-size: 12px; padding: 0 6px; border-radius: 10px;
     background: var(--secondary-background-color);
   }
+  .tab .to-accept {
+    display: inline-flex; align-items: center; gap: 2px; font-weight: 600;
+  }
+  .to-accept svg { width: 12px; height: 12px; fill: currentColor; }
   input[type=search] {
     font: inherit; padding: 6px 10px; min-width: 180px;
     border: 1px solid var(--divider-color); border-radius: 6px;
@@ -2034,12 +2483,21 @@ ${HOME_STYLE}
     border-radius: 4px; background: var(--secondary-background-color);
     color: var(--primary-text-color);
   }
+  .note.heads-up {
+    display: flex; gap: 12px; align-items: flex-start;
+    border-left-color: var(--warning-color, #ffa600);
+  }
+  .note.heads-up > div { flex: 1; min-width: 0; }
   .chip {
     display: inline-block; font-size: 12px; padding: 1px 8px;
     margin: 1px 2px 1px 0; border-radius: 10px;
     background: var(--secondary-background-color);
   }
-  .chip.new { background: var(--info-color, #039be5); color: #fff; }
+  .chip.new, .tab .to-accept { background: var(--info-color, #039be5); color: #fff; }
+  .rssi { font-weight: 600; }
+  .rssi.good { color: var(--success-color, #43a047); }
+  .rssi.weak { color: var(--warning-color, #ffa600); }
+  .rssi.bad { color: var(--error-color, #db4437); }
   .chip.accepted { background: var(--success-color, #43a047); color: #fff; }
   .chip.lost, .chip.warn {
     background: var(--warning-color, #ffa600); color: #000;
@@ -2053,6 +2511,7 @@ ${HOME_STYLE}
     border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: var(--primary-text-color);
   }
+  select.owner-in { width: auto; max-width: 140px; }
   .act {
     padding: 4px 10px; margin-left: 4px;
     border: 1px solid var(--divider-color);

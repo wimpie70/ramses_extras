@@ -64,7 +64,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 
 from ..svg_utils import slugify
 from .base import EditorAdapter, EditorCapabilities
@@ -294,7 +294,7 @@ class HfsAdapter(EditorAdapter):
             return self._layout_to_plan(obj)
         if isinstance(obj.get("floors"), list):
             return obj  # already canonical
-        raise vol.Invalid("project_json is neither a hfs layout nor a plan")
+        raise probatio.Invalid("project_json is neither a hfs layout nor a plan")
 
     # ---- hfs → canonical -----------------------------------------------
 

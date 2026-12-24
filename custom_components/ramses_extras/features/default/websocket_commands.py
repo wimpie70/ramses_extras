@@ -8,7 +8,7 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry
@@ -28,7 +28,7 @@ _LOGGER = logging.getLogger(__name__)
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/default/get_enabled_features",
+        probatio.Required("type"): "ramses_extras/default/get_enabled_features",
     }
 )
 @websocket_api.async_response
@@ -93,7 +93,7 @@ async def ws_get_enabled_features(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/default/get_cards_enabled",
+        probatio.Required("type"): "ramses_extras/default/get_cards_enabled",
     }
 )
 @websocket_api.async_response
@@ -114,7 +114,7 @@ async def ws_get_cards_enabled(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/websocket_info",
+        probatio.Required("type"): "ramses_extras/websocket_info",
     }
 )
 @websocket_api.async_response
@@ -162,10 +162,10 @@ async def ws_websocket_info(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_entity_mappings",
-        vol.Optional("feature_id"): str,  # Feature identifier
-        vol.Optional("const_module"): str,  # Full const module path
-        vol.Optional("device_id"): str,  # Device ID for template parsing
+        probatio.Required("type"): "ramses_extras/get_entity_mappings",
+        probatio.Optional("feature_id"): str,  # Feature identifier
+        probatio.Optional("const_module"): str,  # Full const module path
+        probatio.Optional("device_id"): str,  # Device ID for template parsing
     }
 )
 @websocket_api.async_response
@@ -388,10 +388,10 @@ async def ws_get_entity_mappings(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_all_feature_entities",
-        vol.Required("feature_id"): str,  # Feature identifier
-        vol.Required("device_id"): str,  # Device ID for template parsing
-        vol.Optional("const_module"): str,  # Full const module path (alternative)
+        probatio.Required("type"): "ramses_extras/get_all_feature_entities",
+        probatio.Required("feature_id"): str,  # Feature identifier
+        probatio.Required("device_id"): str,  # Device ID for template parsing
+        probatio.Optional("const_module"): str,  # Full const module path (alternative)
     }
 )
 @websocket_api.async_response
@@ -439,7 +439,7 @@ async def ws_get_all_feature_entities(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_available_devices",
+        probatio.Required("type"): "ramses_extras/get_available_devices",
     }
 )
 @websocket_api.async_response
@@ -503,8 +503,8 @@ async def ws_get_available_devices(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_bound_rem",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "ramses_extras/get_bound_rem",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -543,8 +543,8 @@ async def ws_get_bound_rem(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_fan_config_associations",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "ramses_extras/get_fan_config_associations",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -677,8 +677,8 @@ async def ws_get_fan_config_associations(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_remote_bindings",
-        vol.Optional("device_id"): str,
+        probatio.Required("type"): "ramses_extras/get_remote_bindings",
+        probatio.Optional("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -720,8 +720,8 @@ async def ws_get_remote_bindings(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_binding_diagnostics",
-        vol.Optional("rem_id"): str,
+        probatio.Required("type"): "ramses_extras/get_binding_diagnostics",
+        probatio.Optional("rem_id"): str,
     }
 )
 @websocket_api.async_response
@@ -760,7 +760,7 @@ async def ws_get_binding_diagnostics(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/export_bindings",
+        probatio.Required("type"): "ramses_extras/export_bindings",
     }
 )
 @websocket_api.async_response
@@ -786,8 +786,8 @@ async def ws_export_bindings(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_2411_schema",
-        vol.Required("device_id"): str,
+        probatio.Required("type"): "ramses_extras/get_2411_schema",
+        probatio.Required("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -830,8 +830,8 @@ async def ws_get_2411_schema(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_binding_suggestions",
-        vol.Optional("device_id"): str,
+        probatio.Required("type"): "ramses_extras/get_binding_suggestions",
+        probatio.Optional("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -855,8 +855,8 @@ async def ws_get_binding_suggestions(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_zones",
-        vol.Optional("device_id"): str,
+        probatio.Required("type"): "ramses_extras/get_zones",
+        probatio.Optional("device_id"): str,
     }
 )
 @websocket_api.async_response
@@ -888,7 +888,7 @@ async def ws_get_zones(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/export_zones",
+        probatio.Required("type"): "ramses_extras/export_zones",
     }
 )
 @websocket_api.async_response
@@ -913,9 +913,9 @@ async def ws_export_zones(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_zone_position",
-        vol.Required("fan_id"): str,
-        vol.Required("zone_id"): str,
+        probatio.Required("type"): "ramses_extras/get_zone_position",
+        probatio.Required("fan_id"): str,
+        probatio.Required("zone_id"): str,
     }
 )
 @websocket_api.async_response
@@ -963,9 +963,9 @@ async def ws_get_zone_position(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_zone_adapter_diagnostics",
-        vol.Optional("fan_id"): str,
-        vol.Optional("zone_id"): str,
+        probatio.Required("type"): "ramses_extras/get_zone_adapter_diagnostics",
+        probatio.Optional("fan_id"): str,
+        probatio.Optional("zone_id"): str,
     }
 )
 @websocket_api.async_response
@@ -1016,9 +1016,9 @@ async def ws_get_zone_adapter_diagnostics(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/get_zone_coordinator_state",
-        vol.Required("fan_id"): str,
-        vol.Optional("zone_id"): str,
+        probatio.Required("type"): "ramses_extras/get_zone_coordinator_state",
+        probatio.Required("fan_id"): str,
+        probatio.Optional("zone_id"): str,
     }
 )
 @websocket_api.async_response
@@ -1082,11 +1082,11 @@ async def ws_get_zone_coordinator_state(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/set_zone_demand",
-        vol.Required("fan_id"): str,
-        vol.Required("zone_id"): str,
-        vol.Required("fan_speed"): str,
-        vol.Optional("reason"): str,
+        probatio.Required("type"): "ramses_extras/set_zone_demand",
+        probatio.Required("fan_id"): str,
+        probatio.Required("zone_id"): str,
+        probatio.Required("fan_speed"): str,
+        probatio.Optional("reason"): str,
     }
 )
 @websocket_api.async_response
@@ -1131,8 +1131,8 @@ async def ws_set_zone_demand(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/run_zone_actuation",
-        vol.Required("fan_id"): str,
+        probatio.Required("type"): "ramses_extras/run_zone_actuation",
+        probatio.Required("fan_id"): str,
     }
 )
 @websocket_api.async_response
@@ -1169,9 +1169,9 @@ async def ws_run_zone_actuation(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/clear_zone_demand",
-        vol.Required("fan_id"): str,
-        vol.Required("zone_id"): str,
+        probatio.Required("type"): "ramses_extras/clear_zone_demand",
+        probatio.Required("fan_id"): str,
+        probatio.Required("zone_id"): str,
     }
 )
 @websocket_api.async_response
@@ -1204,8 +1204,8 @@ async def ws_clear_zone_demand(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "ramses_extras/subscribe_messages",
-        vol.Optional("codes", default=[]): [str],
+        probatio.Required("type"): "ramses_extras/subscribe_messages",
+        probatio.Optional("codes", default=[]): [str],
     }
 )
 @callback

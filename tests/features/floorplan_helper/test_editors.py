@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.features.floorplan_helper.editors import (
     EDITOR_AUTO,
@@ -115,9 +115,9 @@ class TestStudioAdapter:
         assert StudioAdapter().parse(plan) == plan
 
     def test_parse_rejects_garbage(self):
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             StudioAdapter().parse({"floors": "not-a-list"})
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             StudioAdapter().parse({"floors": {"a": {}}})  # hfs shape
 
 
@@ -295,7 +295,7 @@ class TestHfsLoad:
         parsed = self.adapter.parse(json.dumps(_LAYOUT))
         assert parsed["floors"][0]["name"] == "Begane grond"
         assert self.adapter.parse({"floors": []}) == {"floors": []}
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             self.adapter.parse({"not": "either"})
 
 

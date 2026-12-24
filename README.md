@@ -8,7 +8,7 @@
 [![CodeQL](https://github.com/wimpie70/ramses_extras/workflows/CodeQL/badge.svg)](https://github.com/wimpie70/ramses_extras/security/code-scanning)
 [![codecov](https://codecov.io/gh/wimpie70/ramses_extras/graph/badge.svg?token=3O1T9U8H49)](https://codecov.io/gh/wimpie70/ramses_extras)
 [![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)](https://python.org)
-[![Home Assistant >=2026.10.0](https://img.shields.io/badge/home%20assistant-%3E%3D2026.10.0-green.svg)](https://home-assistant.io)
+[![Home Assistant >=2026.12.2](https://img.shields.io/badge/home%20assistant-%3E%3D2026.12.2-green.svg)](https://home-assistant.io)
 
 ## ⚠️ **Disclaimer**
 
@@ -243,8 +243,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   shows as an orange type badge.
   Controller mode and preset can be changed here. With several controllers,
   a picker selects one. Missing values show as `--`. A click opens the device
-  in Home Assistant. The gateways (HGI) are listed with their connection
-  (USB, MQTT, ...), the active one, and their status.
+  in Home Assistant. The gateways (HGI) are listed with their name,
+  connection (USB, MQTT, ...), the active one, and their status, which beats
+  like a heart when a gateway receives a packet.
 
   Home also edits the zones:
   - **Put a device in a zone**: drag a device from _Other devices_ onto its
@@ -256,6 +257,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
     the zone's **Edit device** button does the same, also on a phone: pick
     the device in its dialog, and the name, zone and type follow it.
+  - The dialog has a **Controller** list (accepted controllers only), and the
+    zones follow it. It starts on the controller the device is in, or where
+    the scan saw it, else on `main_tcs`.
   - These are saved in the `ramses_cc` system schema, as _Settings → System
     schema_ does (validated, the device's `_class` set, out of every other
     zone and orphan list), and `ramses_cc` reloads to apply them.
@@ -268,6 +272,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     `ramses_cc` detected it or you added it (`zones/rename`). A blank name
     removes the `_name`, so the zone goes back to the name read from the
     controller, as for a device.
+  - **Gateway actions**: **Discover known devices**, **Force update** and
+    **Sync topology** on the Gateways card run the `ramses_cc` actions of the
+    same name, which Home Assistant has as buttons on each gateway. They act
+    on the whole system, so they are shown once.
   - **Name a device**: a controller (**Rename**), a gateway (✎) or any
     other device (its zone's **Edit device**, or **Add to zone** for one in
     no zone, then the Name box in the dialog and **Save name**) gets
@@ -275,20 +283,24 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     as the device's name (`devices/name`). The panel then shows it instead of
     the Home Assistant name. It is better to rename the entity in Home
     Assistant than to set the name here; a blank name removes it. The name
-    box starts from the schema name, else the Home Assistant entity name, and
-    a note under it says that saving overwrites the entity name (rename it in
+    box starts from the schema name (the Home Assistant name is shown greyed),
+    and a note under it says that saving overwrites the entity name (rename it in
     Home Assistant and regenerate the entity ids instead). Zones work the same
-    way.
+    way. **Save name** saves only the name and leaves the dialog open, so the
+    zone or type can be changed next with **Save**.
   - **Delete a zone**: the **Delete** button on a zone (next to **Rename**),
     after a confirmation.
     Its devices are not lost: they go to `orphans_heat`, as when taken out
-    of a zone, and can be put in another zone again.
+    of a zone, and can be put in another zone again. The zone's own device
+    stays in Home Assistant until you delete it there.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
-    shows an orange **M**. Devices that only follow a gateway's new owner
-    are not marked.
+    shows an orange **M**. Hover over it to see what was changed: the
+    zone, type, name or owner, before → now. Devices that only follow a
+    gateway's new owner are not marked.
     A zone has no M: a zone name set with `_name` is marked by the tag icon
-    after the name. The marks are kept by Ramses Extras, not in the
+    after the name, as for a controller, gateway or device, unless Home
+    Assistant has the same name. The marks are kept by Ramses Extras, not in the
     schema: ramses_cc's `_skipped` trait would put the device on its block
     list.
     A mark goes away by itself when it no longer says anything: a device
@@ -306,6 +318,10 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     deleted from the schema comes back there, because the controller still
     has it: a sign that the schema and the system differ. They cannot be
     edited, only shown. The choice is kept in the browser.
+  - **Order the devices of a zone**: the ⇅ on the line between two devices of
+    the same type, such as two valves, swaps them. The zone's sensor always
+    comes first. Only the display order changes, for every browser and the
+    dashboard card, not the schema, so `ramses_cc` does not reload.
   - **Main controller**: with several controllers, the one marked **main**
     is the one `ramses_cc` puts the devices it accepts under. **Make main
     controller** (edit mode) sets it as `main_tcs` in the schema, after a
@@ -317,22 +333,34 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
 - **Device management**: the devices found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
+  A blue bell on the tab gives the number of new devices to accept.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that on its Home row; in edit mode a **Use
-  controller name** button puts the controller's name in the schema. The table
-  shows the zone a device was seen in next to its controller.
+  controller name** button puts the controller's name in the schema.
+  New devices come first in the table; all are in order of type and name.
+  **Bound to** shows the controller and zone the radio scan saw for a new device,
+  and those of the schema once it is accepted (in grey, after "seen:", what the
+  scan saw when the schema has none). A controller has no parent, so its own is
+  always –. The **RSSI** is green, orange (weak) or red (very weak).
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.
   The **Owner** column shows the `_owner` of a device in the schema. Only a
   gateway (HGI) can be given any owner name: a field when it is accepted, a ✎
   button afterwards. Giving a gateway an owner also sets the schema's own owner
-  when it has none, as `ramses_cc` does when it adopts a gateway. Changing the
-  owner of a gateway that had one gives the new name to every device (and the
-  schema's own owner) that had the previous owner. Any other
+  when it has none, as `ramses_cc` does when it adopts a gateway; it counted as
+  `me` until then, so the devices of `me` get the new name too. Changing the
+  owner of a gateway that had one changes only that gateway, unless you also
+  make it the schema's own owner (see below). Any other
   device takes the owner of an accepted gateway, by default the first one's;
-  with gateways of different owners there is a dropdown to choose from. An
+  with gateways of different owners there is a dropdown to choose from. The
+  dropdown also shows for a device in the schema, a controller too, whose owner is
+  missing or is not one of these; the owner it has stays in the list. After
+  that a note says that `ramses_cc` updates the status later: press **Sync
+  topology** on the gateway twice, or wait, and do not press Accept. **Dismiss**
+  hides the note, which is needed when `ramses_cc` never corrects the status; it
+  shows again when another device needs it. An
   owner that is not the schema's own marks the device as another owner's, and
   `ramses_cc` then blocks it.
   The panel asks first when a gateway would get an owner other than the
@@ -463,8 +491,8 @@ Ramses Extras uses a **feature-centric architecture** built on a **framework fou
 
 ## 🔧 **Requirements**
 
-- **Home Assistant**: >=2026.10.0 or later
-- **Ramses RF** (ramses_cc): v0.52.1 (pre-release) or later: https://github.com/ramses-rf/ramses_cc
+- **Home Assistant**: >=2026.12.2 or later (the floor of `ramses_cc` itself, a hard dependency)
+- **Ramses RF** (ramses_cc): v0.61.7 or later (currently a pre-release): https://github.com/ramses-rf/ramses_cc. The RAMSES RF UI panel relies on the owner model, scan evidence and accept-flow fixes that v0.61.7 brings (upstream PRs [1483](https://github.com/ramses-rf/ramses_cc/pull/1483), [1495](https://github.com/ramses-rf/ramses_cc/pull/1495), [1497](https://github.com/ramses-rf/ramses_cc/pull/1497) and [1498](https://github.com/ramses-rf/ramses_cc/pull/1498))
 - **Python**: 3.14
 
 ## 🤝 **Contributing**

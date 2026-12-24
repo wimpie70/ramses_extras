@@ -14,12 +14,12 @@ setup(
         "custom_components.ramses_extras.framework": "custom_components/ramses_extras/framework",
     },
     install_requires=[
-        "homeassistant>=2026.10.0",
+        "homeassistant>=2026.12.2",
     ],
     extras_require={
         "test": [
-            "pytest>=9.0.0",
-            "pytest-cov>=7.0.0",
+            "pytest>=9.2.0",
+            "pytest-cov>=7.1.0",
             "pytest-asyncio>=1.3.0",
             "pytest-mock>=3.10.0",
             "mypy>=1.19.0",
@@ -28,7 +28,7 @@ setup(
             "ruff>=0.15.0",
         ],
         "dev": [
-            "pytest>=9.0.0",
+            "pytest>=9.2.0",
             "pytest-asyncio>=1.3.0",
             "mypy>=1.19.0",
             "black>=24.0.0",

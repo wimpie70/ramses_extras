@@ -62,7 +62,7 @@ class TestGetDeviceEntities:
     def test_no_matching_devices(self):
         hass = MagicMock()
         device_reg = MagicMock()
-        device_reg.async_get_devices.return_value = []
+        device_reg.devices = {}
         hass.data = {}
 
         with (
@@ -90,7 +90,7 @@ class TestGetDeviceEntities:
 
         # Set up device registry
         device_reg = MagicMock()
-        device_reg.async_get_devices.return_value = [mock_device]
+        device_reg.devices = {"dev-1": mock_device}
 
         # Set up entity registry with entities for this device
         mock_entity = MagicMock()
@@ -135,7 +135,7 @@ class TestGetDeviceEntities:
         mock_device.identifiers = [("ramses_cc", "01:123456")]
 
         device_reg = MagicMock()
-        device_reg.async_get_devices.return_value = [mock_device]
+        device_reg.devices = {"dev-1": mock_device}
 
         mock_entity = MagicMock()
         mock_entity.entity_id = "sensor.test"
@@ -177,7 +177,7 @@ class TestGetDeviceEntities:
         mock_device.identifiers = [("ramses_cc", "01:123456")]
 
         device_reg = MagicMock()
-        device_reg.async_get_devices.return_value = [mock_device]
+        device_reg.devices = {"dev-1": mock_device}
 
         mock_entity = MagicMock()
         mock_entity.entity_id = "sensor.test"
@@ -215,37 +215,6 @@ class TestGetDeviceEntities:
         mock_device.identifiers = [("other_integration", "01:123456")]
 
         device_reg = MagicMock()
-        device_reg.async_get_devices.return_value = [mock_device]
-
-        entity_reg = MagicMock()
-        entity_reg.entities = {}
-
-        with (
-            patch(
-                "custom_components.ramses_extras.features.device_simulator.entity_helpers.er"
-            ) as mock_er,
-            patch(
-                "custom_components.ramses_extras.features.device_simulator.entity_helpers.dr"
-            ) as mock_dr,
-        ):
-            mock_er.async_get.return_value = entity_reg
-            mock_dr.async_get.return_value = device_reg
-
-            result = get_device_entities(hass, "01:123456")
-
-        assert result == []
-
-    def test_devices_fallback_to_devices_attr(self):
-        """Test fallback when async_get_devices is not available."""
-        hass = MagicMock()
-
-        mock_device = MagicMock()
-        mock_device.id = "dev-1"
-        mock_device.identifiers = [("ramses_cc", "01:123456")]
-
-        device_reg = MagicMock()
-        # Remove async_get_devices, use .devices dict instead
-        del device_reg.async_get_devices
         device_reg.devices = {"dev-1": mock_device}
 
         entity_reg = MagicMock()
@@ -264,18 +233,22 @@ class TestGetDeviceEntities:
 
             result = get_device_entities(hass, "01:123456")
 
-        # Found device but no entities
         assert result == []
 
-    def test_no_device_registry_api(self):
-        """Test when device registry has neither async_get_devices nor devices."""
+    def test_devices_iterated_as_non_mapping_view(self):
+        """Device entries are found when .devices is a plain iterable view."""
         hass = MagicMock()
 
+        mock_device = MagicMock()
+        mock_device.id = "dev-1"
+        mock_device.identifiers = [("ramses_cc", "01:123456")]
+
         device_reg = MagicMock()
-        del device_reg.async_get_devices
-        del device_reg.devices
+        # HA 2026.x: .devices is a view yielding entries, not a Mapping
+        device_reg.devices = [mock_device]
 
         entity_reg = MagicMock()
+        entity_reg.entities = {}
 
         with (
             patch(
@@ -290,4 +263,5 @@ class TestGetDeviceEntities:
 
             result = get_device_entities(hass, "01:123456")
 
+        # Found device but no entities
         assert result == []

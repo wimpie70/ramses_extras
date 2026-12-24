@@ -26,12 +26,14 @@ from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 
+from .accept_gate import CONTROLLER_PREFIXES, accepted_in_schema
 from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
-from .zone_assign import zone_index
+from .zone_assign import SZ_ORPHANS, zone_index
 
 SZ_SYSTEM: Final = "system"
 SZ_APPLIANCE_CONTROL: Final = "appliance_control"
 SZ_DHW_SYSTEM: Final = "stored_hotwater"
+SZ_UFH_SYSTEM: Final = "underfloor_heating"
 SZ_DHW_VALVE: Final = "hotwater_valve"
 SZ_HTG_VALVE: Final = "heating_valve"
 # Device type of a controller: one is a system, even with no zones yet.
@@ -46,6 +48,14 @@ POOL_STATUS_KEYS: Final = (
     "send_ready",
     "pkts_received",
     "last_pkt_time",
+)
+_URL_LOGIN: Final = re.compile(r"://.*@", re.DOTALL)
+# How a gateway is connected, by the start of its port.
+_CONNECTIONS: Final = (
+    (("mqtt",), "mqtt"),
+    (("zigbee://",), "zigbee"),
+    (("rfc2217://", "socket://", "tcp://"), "network"),
+    (("/dev/", "COM"), "usb"),
 )
 
 
@@ -65,6 +75,75 @@ def _entity_ids(node_id: str, entities: Mapping[str, Any]) -> list[str]:
 
 
 _Node = dict[str, Any]
+
+
+def _without_login(port_name: Any) -> Any:
+    """Return a gateway's port with the login of its URL masked.
+
+    An MQTT port can be ``mqtt://user:password@host``, and every user of
+    a dashboard gets the tree.  All up to the last ``@`` goes, so also a
+    password that is not a valid part of a URL.
+    """
+    if not isinstance(port_name, str):
+        return port_name
+    return _URL_LOGIN.sub("://***@", port_name)
+
+
+def _pool_node(status: Mapping[str, Any], with_port: bool) -> _Node:
+    """Return what the interface shows of a gateway's pool status."""
+    node = {key: status.get(key) for key in POOL_STATUS_KEYS}
+    port_name = node.pop("port_name")
+    if with_port:
+        node["port_name"] = _without_login(port_name)
+    return node
+
+
+def _pool_by_gateway(
+    pool_status: Iterable[Mapping[str, Any]],
+) -> dict[str, Mapping[str, Any]]:
+    """Return the pool status by gateway id.
+
+    A gateway that can be reached in two ways is in the pool twice: the
+    one that is connected and online counts, else the first, as for the
+    status sensor of ramses_cc.
+    """
+    found: dict[str, Mapping[str, Any]] = {}
+    online: set[str] = set()
+    for status in pool_status:
+        if not isinstance(status, Mapping) or not status.get("hgi_id"):
+            continue
+        gwy_id = str(status["hgi_id"])
+        is_online = bool(
+            status.get("connected") and status.get("availability") == "ONLINE"
+        )
+        if gwy_id not in found or (is_online and gwy_id not in online):
+            found[gwy_id] = status
+        if is_online:
+            online.add(gwy_id)
+    return found
+
+
+def packet_counts(pool_status: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """Return how many packets each gateway received, over all its links."""
+    counts: dict[str, int] = {}
+    for status in pool_status:
+        if isinstance(status, Mapping) and status.get("hgi_id"):
+            gwy_id = str(status["hgi_id"])
+            counts[gwy_id] = counts.get(gwy_id, 0) + (status.get("pkts_received") or 0)
+    return counts
+
+
+def _connection(status: Mapping[str, Any] | None, preferred: Any) -> str | None:
+    """Return how a gateway is connected: ``mqtt``, ``usb``, ...
+
+    From the port it uses now, else the one preferred in the schema.
+    """
+    port_name = (status or {}).get("port_name")
+    if isinstance(port_name, str):
+        for starts, connection in _CONNECTIONS:
+            if port_name.startswith(starts):
+                return connection
+    return preferred if isinstance(preferred, str) and preferred else None
 
 
 def _is_system(value: Any) -> bool:
@@ -105,6 +184,38 @@ def _zone_device_ids(zone: Any) -> tuple[str | None, list[str]]:
     return (str(sensor) if sensor else None, actuators)
 
 
+def placements(schema: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
+    """Return where the schema has each device of a heating system.
+
+    :param schema: The system schema of the config entry options.
+    :type schema: Mapping[str, Any]
+    :returns: (controller id, zone index) by device id.  The index is
+        None for a device of the controller that is in no zone: the
+        appliance control, the hot water, a UFH controller, an orphan.
+    :rtype: dict[str, tuple[str, str | None]]
+    """
+    placed: dict[str, tuple[str, str | None]] = {}
+    systems = [(str(k), v) for k, v in schema.items() if isinstance(v, dict)]
+    for ctl_id, system in systems:
+        for index, zone in (system.get(SZ_ZONES) or {}).items():
+            zone = zone or {}
+            for dev_id in (zone.get(SZ_SENSOR), *(zone.get(SZ_ACTUATORS) or [])):
+                if dev_id:
+                    placed.setdefault(dev_id, (ctl_id, str(index)))
+    # After all the zones: a zone says more than only the controller.
+    for ctl_id, system in systems:
+        dhw = system.get(SZ_DHW_SYSTEM) or {}
+        for dev_id in (
+            (system.get(SZ_SYSTEM) or {}).get(SZ_APPLIANCE_CONTROL),
+            *(dhw.get(key) for key in (SZ_SENSOR, SZ_DHW_VALVE, SZ_HTG_VALVE)),
+            *(system.get(SZ_UFH_SYSTEM) or {}),
+            *(system.get(SZ_ORPHANS) or []),
+        ):
+            if dev_id:
+                placed.setdefault(dev_id, (ctl_id, None))
+    return placed
+
+
 def build_system_tree(
     schema: Mapping[str, Any],
     devices: Iterable[Any],
@@ -116,6 +227,7 @@ def build_system_tree(
     zone_hints: Mapping[str, tuple[str, str]] | None = None,
     include_runtime: bool = False,
     runtime_zones: Iterable[Any] = (),
+    with_port: bool = False,
 ) -> dict[str, Any]:
     """Return the heating systems and the other devices as a tree.
 
@@ -140,6 +252,9 @@ def build_system_tree(
     :param runtime_zones: The ramses_rf zones known at runtime; only
         used with ``include_runtime``.
     :type runtime_zones: Iterable[Any]
+    :param with_port: Also give the port or address of each gateway,
+        without its login.
+    :type with_port: bool
     :returns: ``systems``, ``gateways`` and ``other_devices``, each a
         list of nodes.
     :rtype: dict[str, Any]
@@ -246,11 +361,16 @@ def build_system_tree(
             }
 
         placed.add(sys_id)
+        is_main = sys_id == schema.get(SZ_MAIN_TCS)
         systems.append(
             {
                 "id": sys_id,
                 "learned": sys_id not in schema_ids | controller_ids,
-                "main": sys_id == schema.get(SZ_MAIN_TCS),
+                "main": is_main,
+                # Whether devices can be put in its zones. The main one
+                # counts without an owner (a schema written by hand).
+                "accepted": accepted_in_schema(schema, sys_id)
+                or (is_main and bool(sys_schema)),
                 "type": device_types.get(sys_id) or "CTL",
                 "schema_name": _zone_name(sys_schema),
                 "entities": _entity_ids(sys_id, entities),
@@ -260,11 +380,7 @@ def build_system_tree(
             }
         )
 
-    pool = {
-        str(status["hgi_id"]): status
-        for status in pool_status
-        if isinstance(status, Mapping) and status.get("hgi_id")
-    }
+    pool = _pool_by_gateway(pool_status)
     gateway_ids = sorted(
         {
             dev_id
@@ -286,12 +402,8 @@ def build_system_tree(
                 "schema_name": _zone_name(traits),
                 "entities": _entity_ids(gwy_id, entities),
                 "active": gwy_id == active_hgi,
-                "transport": traits.get(SZ_PREFERRED_TYPE),
-                "pool": (
-                    {key: status.get(key) for key in POOL_STATUS_KEYS}
-                    if status
-                    else None
-                ),
+                "transport": _connection(status, traits.get(SZ_PREFERRED_TYPE)),
+                "pool": _pool_node(status, with_port) if status else None,
             }
         )
 
@@ -330,17 +442,31 @@ def scan_zone_hints(
 ) -> dict[str, tuple[str, str]]:
     """Return the zone the passive device scan saw each device in.
 
-    Only devices the scan saw bound to a controller, in a zone.
+    Only devices the scan saw bound to a controller, in a zone.  Not the
+    controllers: for one, the scan has a device it controls in
+    ``bound_to``, not a parent, and a controller is never in a zone.
 
-    :param devices: The scan entries (``device_id``, ``bound_to``,
-        ``zone_index``), as ramses_cc serializes them.
+    :param devices: The scan entries (``device_id``, ``scan_bound_to``,
+        ``scan_zone_index``, ``bound_to``, ``zone_index``), as ramses_cc
+        serializes them.
     :type devices: Iterable[Mapping[str, Any]]
     :returns: (controller id, zone index) by device id.
     :rtype: dict[str, tuple[str, str]]
     """
     hints: dict[str, tuple[str, str]] = {}
     for dev in devices:
-        dev_id, ctl = dev.get("device_id"), dev.get("bound_to")
-        if dev_id and ctl and (idx := zone_index(dev.get("zone_index"))):
-            hints[str(dev_id)] = (str(ctl), idx)
+        dev_id = str(dev.get("device_id") or "")
+        if dev_id.startswith(CONTROLLER_PREFIXES):
+            continue
+        # Prefer the sticky scan metadata — the last-known inference,
+        # kept across restarts — over the raw scan-engine fields, which
+        # are null whenever the engine holds no current evidence.  The
+        # pair is kept coherent: a half-present sticky pair falls back
+        # to the raw pair as a whole.
+        ctl = dev.get("scan_bound_to")
+        idx = zone_index(dev.get("scan_zone_index"))
+        if not (ctl and idx):
+            ctl, idx = dev.get("bound_to"), zone_index(dev.get("zone_index"))
+        if dev_id and ctl and idx:
+            hints[dev_id] = (str(ctl), idx)
     return hints

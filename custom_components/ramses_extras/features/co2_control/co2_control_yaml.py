@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from ...framework.helpers.config.import_validation import (
     register_config_schema,
@@ -23,33 +23,33 @@ from .const import (
 
 # CO2 Control YAML Schemas
 
-CO2_FAN_CONFIG_SCHEMA = vol.Schema(
+CO2_FAN_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional("enabled", default=True): bool,
-        vol.Optional("automation_enabled", default=False): bool,
-        vol.Optional("threshold", default=800): vol.All(
-            int, vol.Range(min=400, max=2000)
+        probatio.Optional("enabled", default=True): bool,
+        probatio.Optional("automation_enabled", default=False): bool,
+        probatio.Optional("threshold", default=800): probatio.All(
+            int, probatio.Range(min=400, max=2000)
         ),
-        vol.Optional("activation_hysteresis", default=25): vol.All(
-            int, vol.Range(min=0, max=500)
+        probatio.Optional("activation_hysteresis", default=25): probatio.All(
+            int, probatio.Range(min=0, max=500)
         ),
-        vol.Optional("deactivation_hysteresis", default=-25): vol.All(
-            int, vol.Range(min=-500, max=0)
+        probatio.Optional("deactivation_hysteresis", default=-25): probatio.All(
+            int, probatio.Range(min=-500, max=0)
         ),
-        vol.Optional("priority_over_humidity", default=True): bool,
+        probatio.Optional("priority_over_humidity", default=True): bool,
         # Legacy keys, accepted and stripped so older exports re-import
         # cleanly (removed in https://github.com/wimpie70/ramses_extras/pull/356)
-        vol.Remove("max_runtime_minutes"): object,
-        vol.Remove("cooldown_period_minutes"): object,
-        vol.Remove("fan_mode"): object,
-        vol.Remove("medium_threshold"): object,
+        probatio.Remove("max_runtime_minutes"): object,
+        probatio.Remove("cooldown_period_minutes"): object,
+        probatio.Remove("fan_mode"): object,
+        probatio.Remove("medium_threshold"): object,
     }
 )
 
-CO2_CONTROL_CONFIG_SCHEMA = vol.Schema(
+CO2_CONTROL_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Required("FANs"): {str: CO2_FAN_CONFIG_SCHEMA},
-        vol.Remove("zones"): object,
+        probatio.Required("FANs"): {str: CO2_FAN_CONFIG_SCHEMA},
+        probatio.Remove("zones"): object,
     }
 )
 

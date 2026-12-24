@@ -2,8 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from custom_components.ramses_extras.features.ramses_debugger.config_flow import (
     async_step_ramses_debugger_config,
@@ -131,7 +131,7 @@ async def test_async_step_ramses_debugger_config_default_values(flow):
         flow.async_show_form.assert_called_once()
 
         # Check that schema has default values
-        # Note: We can't easily inspect vol.Schema defaults,
+        # Note: We can't easily inspect probatio.Schema defaults,
         # but we can verify the form was shown
 
 
@@ -240,15 +240,15 @@ async def test_async_step_ramses_debugger_config_schema_validation():
         assert result["ramses_debugger_cache_max_entries"] == 256
 
         # Test invalid cache_ttl_ms (too high)
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             schema({"ramses_debugger_cache_ttl_ms": 31000})
 
         # Test invalid cache_max_entries (too low)
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             schema({"ramses_debugger_cache_max_entries": 0})
 
         # Test invalid default_poll_ms (too low)
-        with pytest.raises(vol.Invalid):
+        with pytest.raises(probatio.Invalid):
             schema({"ramses_debugger_default_poll_ms": 200})
 
 
