@@ -14,7 +14,9 @@ import { describe, expect, jest, test } from '@jest/globals';
 
 import {
   HOME_STYLE,
+  findZoneDevice,
   renderHome,
+  zoneDeviceIds,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
 globalThis.console = {
@@ -92,6 +94,30 @@ describe('zones per row on a phone', () => {
       phoneColumnsToggle: true,
     });
     expect(html).toMatch(/class="filter on" data-phone-cols="2"/);
+  });
+});
+
+describe('Edit device on a zone', () => {
+  const learned = { ...trv(null), learned: true };
+  const shown = (devices) =>
+    renderHome(hass, treeWith(devices), null, 'all', { editable: true }).includes(
+      'data-edit-devices'
+    );
+
+  test('only when a device of it is in the schema', () => {
+    expect(shown([trv(null)])).toBe(true);
+    expect(shown([learned])).toBe(false);
+  });
+
+  test('offers only the devices of the schema', () => {
+    const tree = treeWith([{ ...learned, id: '04:000009' }, trv(null)]);
+    expect(zoneDeviceIds(tree, '01:111111|00')).toEqual(['04:157419']);
+  });
+
+  test('finds a device where the schema has it, not where it was learned', () => {
+    const tree = treeWith([learned]);
+    tree.systems[0].zones.push({ ...tree.systems[0].zones[0], index: '01', devices: [trv(null)] });
+    expect(findZoneDevice(tree, '04:157419').from).toBe('01:111111|01');
   });
 });
 

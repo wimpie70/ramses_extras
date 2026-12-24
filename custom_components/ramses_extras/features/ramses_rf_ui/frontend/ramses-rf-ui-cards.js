@@ -5,7 +5,9 @@
  * - Card `custom:ramses-rf-ui-home-card`: the panel's Home view on any
  *   dashboard. Options: `controller` (one controller id; default all),
  *   `show_other_devices` (default true), `title`, `phone_columns` (zones
- *   per row on a phone-width card: 2, the default, or 1).
+ *   per row on a phone-width card: 2, the default, or 1),
+ *   `controller_buttons` (default true: with more controllers, buttons to
+ *   pick one).
  * - Dashboard strategy `custom:ramses-rf-ui`: Settings -> Dashboards ->
  *   Add dashboard -> "RAMSES RF UI". One view for all controllers, plus a
  *   view per controller when there is more than one.
@@ -25,6 +27,7 @@ const {
   homeBusy,
   systemName,
   Drawer,
+  PacketLights,
   ReloadWait,
   RELOAD_NOTE,
   RELOAD_RETRY_MS,
@@ -71,6 +74,7 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._retry = null;
     this._selected = "all";
     this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+    this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
   }
 
@@ -87,9 +91,14 @@ class RamsesRfUiHomeCard extends HTMLElement {
     else this._queue();
   }
 
+  /** Set by Home Assistant: "panel" when the card is a whole view. */
+  set layout(layout) {
+    this.toggleAttribute("page", layout === "panel");
+  }
+
   connectedCallback() {
     const again = Boolean(this._hass);
-    adoptEarlyProps(this, ["hass"]);
+    adoptEarlyProps(this, ["hass", "layout"]);
     this._timer = setInterval(() => this._fetch(), TREE_REFRESH_MS);
     // Back on the page: what changed meanwhile.
     if (again) this._fetch();
@@ -99,6 +108,7 @@ class RamsesRfUiHomeCard extends HTMLElement {
     clearInterval(this._timer);
     clearTimeout(this._retry);
     this._timer = null;
+    this._lights.stop();
   }
 
   async _fetch() {
@@ -162,12 +172,15 @@ class RamsesRfUiHomeCard extends HTMLElement {
           {
             phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2,
             reloading: this._wait.waiting,
+            controllerButtons: this._config.controller_buttons !== false,
           },
         )
       : "";
     const note = this._wait.waiting ? RELOAD_NOTE : "";
     const html = `<ha-card>${title}<div class="content">${note}${body}</div></ha-card>`;
-    if (!this._drawer.draw(this.shadowRoot, html, onlyIfNew)) return;
+    const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
+    this._lights.update(this._hass);
+    if (!drawn) return;
     bindHomeControls(this.shadowRoot, () => this._hass);
     this.shadowRoot.querySelectorAll("[data-system]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -208,10 +221,26 @@ const CARD_STYLE = `
     margin: 0; padding: 16px 16px 0; font-size: 24px; font-weight: 400;
   }
   .content { padding: 12px; }
-  .system { border: none; padding: 4px; margin-bottom: 8px; }
-  .system + .system {
+  :host(:not([page])) .system {
+    border: none; padding: 4px; margin-bottom: 8px;
+  }
+  :host(:not([page])) .system + .system {
     border-top: 1px solid var(--divider-color); border-radius: 0;
     padding-top: 16px;
+  }
+  /* A whole view: as the Home tab of the panel, with its page padding and
+     no card around it. Home Assistant takes the round corners of all
+     cards in such a view away, and keeps them to restore. */
+  :host([page]) ha-card {
+    --ha-card-border-radius: var(--restore-card-border-radius, 12px);
+    background: none; border: none; box-shadow: none; overflow: visible;
+  }
+  :host([page]) .content { padding: 16px; }
+  @media (max-width: 600px) {
+    :host([page]) .content { padding: 10px; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    :host([page]) .content { padding: 8px 10px; }
   }
 `;
 
@@ -225,16 +254,18 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
       // An empty dashboard still shows the card's own error.
     }
     const card = (extra = {}) => ({ type: `custom:${CARD}`, ...extra });
-    const view = (title, path, cards, icon) => ({
+    // A panel view: the card over the whole page. In a sections view the one
+    // section would be a single column, as wide as a phone on any screen.
+    const view = (title, path, viewCard, icon) => ({
       title,
       path,
       icon,
-      type: "sections",
-      max_columns: 4,
-      sections: [{ type: "grid", cards }],
+      type: "panel",
+      cards: [viewCard],
     });
+    // The tabs of the dashboard pick the controller.
     const views = [
-      view("Home", "home", [card()], "ramses:logo"),
+      view("Home", "home", card({ controller_buttons: false }), "ramses:logo"),
     ];
     if (tree.systems.length > 1) {
       for (const sys of tree.systems) {
@@ -242,7 +273,7 @@ class RamsesRfUiDashboardStrategy extends HTMLElement {
           view(
             systemName(hass, sys),
             sys.id.replace(/[^0-9a-z]/gi, "_"),
-            [card({ controller: sys.id })],
+            card({ controller: sys.id }),
           ),
         );
       }

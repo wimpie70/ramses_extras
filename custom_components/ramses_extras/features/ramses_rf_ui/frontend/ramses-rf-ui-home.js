@@ -89,6 +89,102 @@ export class Drawer {
   }
 }
 
+/**
+ * The "OK" of a gateway beats like a heart when it receives a packet.
+ * Asks for the packets only while such a badge shows.
+ */
+export class PacketLights {
+  constructor(root) {
+    this._root = root;
+    this._sub = null;
+    this._connection = null;
+    // Not before this time: the last ask failed.
+    this._askAt = 0;
+    this._lost = () => this.stop();
+    // The beats going on, by gateway: since when, and on which badge.
+    this._beats = new Map();
+  }
+
+  /** Call after each draw: start or stop, by what is shown. */
+  update(hass) {
+    if (!this._root.isConnected || !this._root.querySelector("[data-packets]")) {
+      this.stop();
+    } else if (!this._sub && hass?.connection && Date.now() >= this._askAt) {
+      this._ask(hass.connection);
+    }
+    this._show();
+  }
+
+  /**
+   * Without `resubscribe`: after a restart of Home Assistant that would
+   * come too early, and fail unseen. The next draw asks again instead.
+   */
+  _ask(connection) {
+    const sub = connection
+      .subscribeMessage(
+        ({ gateways }) => this._beat(gateways),
+        { type: "ramses_extras/ramses_rf_ui/gateways/packets" },
+        { resubscribe: false },
+      )
+      // Not available (yet): no lights, the rest works without.
+      .catch(() => {
+        if (this._sub !== sub) return;
+        this.stop();
+        this._askAt = Date.now() + ASK_AGAIN_MS;
+      });
+    this._sub = sub;
+    this._connection = connection;
+    connection.addEventListener?.("disconnected", this._lost);
+  }
+
+  stop() {
+    this._connection?.removeEventListener?.("disconnected", this._lost);
+    this._connection = null;
+    this._sub?.then((unsubscribe) => unsubscribe?.()).catch(() => {});
+    this._sub = null;
+  }
+
+  _beat(gateways) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    for (const id of gateways) this._beats.set(id, { at: Date.now() });
+    this._show();
+  }
+
+  /** Start the beats, or go on with them on the badges of a redraw. */
+  _show() {
+    for (const [id, beating] of this._beats) {
+      const badge = this._root.querySelector(`[data-packets="${id}"]`);
+      const elapsed = Date.now() - beating.at;
+      if (!badge || elapsed >= BEAT_MS) this._beats.delete(id);
+      else if (badge !== beating.badge) {
+        beating.badge = badge;
+        badge.animate(HEARTBEAT, { duration: BEAT_MS }).currentTime = elapsed;
+      }
+    }
+  }
+}
+
+// How soon to ask for the packets again when that failed.
+const ASK_AGAIN_MS = 30000;
+// Shorter than the time between two checks, so each packet beats in full.
+const BEAT_MS = 900;
+const beat = (scale, glow, offset) => ({
+  background: "var(--success-color, #43a047)",
+  color: "#fff",
+  boxShadow: `0 0 ${glow}px var(--success-color, #43a047)`,
+  transform: `scale(${scale})`,
+  offset,
+});
+// A strong beat, a softer one, and back to how the badge is.
+const HEARTBEAT = [
+  {},
+  beat(1.25, 10, 0.12),
+  beat(1, 0, 0.3),
+  beat(1.12, 6, 0.42),
+  beat(1, 0, 0.65),
+  {},
+];
+
 // How long RAMSES RF may take to load before that is shown as an error.
 const RELOAD_MS = 60000;
 // How soon to ask again meanwhile.
@@ -98,10 +194,19 @@ export const RELOAD_RETRY_MS = 2000;
 export const RELOAD_NOTE = `<div class="reload-note" role="status">RAMSES RF is
   starting or reloading. This updates by itself in a moment.</div>`;
 
+// What Home Assistant's websocket library gives for a lost connection,
+// as a code in `error`.
+const CONNECTION_LOST = 3;
+
+/** The text of an error of Home Assistant's websocket. */
+export const errorText = (err) =>
+  err?.message || err?.error?.message || String(err);
+
 /**
  * RAMSES RF answers `not_loaded` while it reloads, which it does after
- * every edit, and while Home Assistant starts. For a while that is no
- * error: what was loaded last stays, with RELOAD_NOTE above it.
+ * every edit. While Home Assistant restarts, the connection is lost and
+ * then our commands are not there yet (`unknown_command`). For a while
+ * that is no error: what was loaded last stays, with RELOAD_NOTE above it.
  */
 export class ReloadWait {
   constructor() {
@@ -120,9 +225,13 @@ export class ReloadWait {
 
   /** A load that failed. Returns the error to show, or null to wait. */
   failed(err) {
-    if (err?.code === "not_loaded") this._since ??= Date.now();
+    const code = err?.error?.code ?? err?.code;
+    // Lost: the time to load starts when the connection is back.
+    if (code === CONNECTION_LOST) this._since = Date.now();
+    else if (code === "not_loaded" || code === "unknown_command")
+      this._since ??= Date.now();
     else this._since = null;
-    return this.waiting ? null : err?.message || String(err);
+    return this.waiting ? null : errorText(err);
   }
 }
 
@@ -486,9 +595,6 @@ export const findDeviceNode = (tree, id) => {
 };
 
 const deviceRow = (hass, dev, editMode = null, below = null) => {
-  // A name in the schema (`_name`) wins over the one from Home Assistant.
-  const haOnly = haNameOf(hass, dev);
-  const haName = dev.schema_name || haOnly;
   // A learned device is not in the schema: nothing to move or take out.
   const edit = dev.learned ? null : editMode;
   const assignable = edit !== null;
@@ -523,13 +629,7 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
       <span class="dtype ${dev.weak_signal ? "weak" : ""}" ${
         dev.weak_signal ? `title="Weak signal: ${esc(dev.weak_signal)}"` : ""
       }>${esc(dev.type || "?")}</span>
-      <span class="dev-names">${
-        haName
-          ? `<span class="dev-name-line"><span class="dname" title="${esc(haName)} (${esc(
-              dev.id,
-            )})"><bdi>${esc(haName)}</bdi></span>${nameMark(dev.schema_name, haOnly)}</span>`
-          : nameMark(dev.schema_name, haOnly)
-      }<span class="mono ${haName ? "dev-id" : ""}">${esc(dev.id)}</span></span>
+      ${nameAndId(hass, dev)}
       ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
       ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
       <span class="spacer"></span>
@@ -560,33 +660,39 @@ const nameMismatch = (mismatch, fixId) =>
         }</div>`
     : "";
 
-/**
- * Where a shown name comes from. A name set with `_name` in the schema
- * is always marked, also once ramses_cc has given it to Home Assistant
- * and both agree. When the two disagree, the hint also gives the Home
- * Assistant name, so a stale HA name is not taken for the live one.
- * Nothing is shown when the schema has no `_name`.
- * @param {string|null|undefined} schemaName The schema `_name`.
- * @param {string|null|undefined} haName The Home Assistant name.
- */
-const namesDiffer = (schemaName, haName) =>
-  Boolean(schemaName) && Boolean(haName) && schemaName !== haName;
-
 /** Material "label": a tag, for a name set with `_name` in the schema. */
 const LABEL_PATH =
   "M21.41 11.41l-8.83-8.83c-.37-.37-.88-.58-1.41-.58H4c-1.1 0-2 .9-2 2v7.17c0 .53.21 1.04.59 1.41l8.83 8.83c.78.78 2.05.78 2.83 0l7.17-7.17c.78-.78.78-2.04-.01-2.83zM6.5 8C5.67 8 5 7.33 5 6.5S5.67 5 6.5 5 8 5.67 8 6.5 7.33 8 6.5 8z";
 
 /**
  * A small coloured tag icon after a name that comes from `_name` in the
- * schema, for a zone, controller, gateway or device. Nothing when the
- * schema has no `_name`.
+ * schema and is not the Home Assistant name, for a zone, controller,
+ * gateway or device. The hint gives the Home Assistant name, if any.
+ * Nothing when both are the same, as ramses_cc makes them by giving the
+ * `_name` to Home Assistant.
+ * @param {string|null|undefined} schemaName The schema `_name`.
+ * @param {string|null|undefined} haName The Home Assistant name.
  */
 const nameMark = (schemaName, haName) => {
-  if (!schemaName) return "";
-  const ha = namesDiffer(schemaName, haName)
-    ? ` Home Assistant: “${esc(haName)}”`
-    : "";
+  if (!schemaName || schemaName === haName) return "";
+  const ha = haName ? ` Home Assistant: “${esc(haName)}”` : "";
   return `<span class="name-mark" title="Name modified: set with _name in the schema.${ha}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${LABEL_PATH}"/></svg></span>`;
+};
+
+/**
+ * The name and id of a device or gateway. A name in the schema (`_name`)
+ * wins over the one from Home Assistant.
+ */
+const nameAndId = (hass, dev) => {
+  const haName = haNameOf(hass, dev);
+  const name = dev.schema_name || haName;
+  return `<span class="dev-names">${
+    name
+      ? `<span class="dev-name-line"><span class="dname" title="${esc(name)} (${esc(
+          dev.id,
+        )})"><bdi>${esc(name)}</bdi></span>${nameMark(dev.schema_name, haName)}</span>`
+      : ""
+  }<span class="mono ${name ? "dev-id" : ""}">${esc(dev.id)}</span></span>`;
 };
 
 /**
@@ -620,7 +726,7 @@ const zoneBox = (hass, zone, opts = {}) => {
   // the dialog), rename (also an empty zone, its name is the schema
   // `_name`) and delete (its devices become orphans).
   const key = `${esc(opts.controller)}|${esc(zone.index)}`;
-  const editDevice = zone.devices.length
+  const editDevice = zone.devices.some((d) => !d.learned)
     ? `<button class="tool-btn edit" data-edit-devices="${key}"
           title="Edit a device of this zone" aria-label="Edit device">${toolIcon(
             DEVICE_PATH,
@@ -824,7 +930,7 @@ export const bindHomeControls = (root, getHass) => {
         );
       } catch (err) {
         alert(
-          `Could not change the ${hvac ? "mode" : "preset"}: ${err?.message || err}`,
+          `Could not change the ${hvac ? "mode" : "preset"}: ${errorText(err)}`,
         );
       } finally {
         sel.disabled = false;
@@ -967,8 +1073,7 @@ const gatewayRow = (hass, gw, edit = false, reloading = false) => {
   if (last) bits.push(`last ${esc(last)}`);
   return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}">
       <span class="dtype">${esc(gw.type || "HGI")}</span>
-      ${gw.schema_name ? `<span class="dname" title="${esc(gw.schema_name)}">${esc(gw.schema_name)}</span>${nameMark(gw.schema_name, haNameOf(hass, gw))}` : ""}
-      <span class="mono ${gw.schema_name ? "dev-id" : ""}">${esc(gw.id)}</span>
+      ${nameAndId(hass, gw)}
       ${
         isNone(gw.transport)
           ? ""
@@ -979,13 +1084,17 @@ const gatewayRow = (hass, gw, edit = false, reloading = false) => {
       ${gw.active ? '<span class="chip on" title="RAMSES RF sends through this gateway">active</span>' : ""}
       ${p ? linkChip(p, reloading) : ""}
       <span class="spacer"></span>
-      <span class="vals">${bits.join(" · ")}</span>
-      <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status">${statusText}</span>
-      ${
-        edit
-          ? `<button class="icon-btn" data-rename-device="${esc(gw.id)}" title="Set the name of this gateway in the schema (_name)">✎</button>`
-          : ""
-      }
+      <span class="gw-tail">
+        <span class="vals">${bits.join(" · ")}</span>
+        <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status" ${
+          statusText === "OK" ? `data-packets="${esc(gw.id)}"` : ""
+        }>${statusText}</span>
+        ${
+          edit
+            ? `<button class="icon-btn" data-rename-device="${esc(gw.id)}" title="Set the name of this gateway in the schema (_name)">✎</button>`
+            : ""
+        }
+      </span>
     </li>`;
 };
 
@@ -1051,12 +1160,13 @@ const TYPE_BY_PREFIX = {
 
 /**
  * Find a device of the tree that can be put in a zone: an unassigned
- * one, or one in a zone (then `from` is "<controller>|<index>").
+ * one, or one in a zone (then `from` is "<controller>|<index>"). Not
+ * where ramses_rf has learned it: only the schema can be edited.
  */
 export const findZoneDevice = (tree, id) => {
   for (const sys of tree?.systems ?? []) {
     for (const z of sys.zones) {
-      const dev = z.devices.find((d) => d.id === id);
+      const dev = z.devices.find((d) => d.id === id && !d.learned);
       if (dev) return { dev, from: `${sys.id}|${z.index}` };
     }
   }
@@ -1064,12 +1174,12 @@ export const findZoneDevice = (tree, id) => {
   return dev ? { dev, from: null } : null;
 };
 
-/** The ids of the devices of a zone, by its "<controller>|<index>". */
+/** The devices of a zone that can be edited, by "<controller>|<index>". */
 export const zoneDeviceIds = (tree, key) => {
   const [ctl, index] = String(key ?? "").split("|");
   const sys = (tree?.systems ?? []).find((s) => s.id === ctl);
   const zone = sys?.zones.find((z) => z.index === index);
-  return (zone?.devices ?? []).map((d) => d.id);
+  return (zone?.devices ?? []).filter((d) => !d.learned).map((d) => d.id);
 };
 
 /** The type to offer first for a device: its own, else by its id. */
@@ -1404,7 +1514,8 @@ export const renameZoneDialog = (tree, a) => {
  *   move them and order the zones; assign: the open add-to-zone
  *   dialog; addZone: the open add-zone dialog; arrange: the
  *   controller whose zones are being ordered; reloading: ramses_cc
- *   reloads, the tree is the one from before}
+ *   reloads, the tree is the one from before; controllerButtons: false
+ *   leaves the buttons to pick a controller out}
  */
 /**
  * The 1 or 2 zones per row switch. Shown only on a phone-width view
@@ -1432,7 +1543,8 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   const shown =
     pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
   const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
-  if (many) parts.unshift(systemPicker(hass, tree.systems, pick));
+  if (many && opts.controllerButtons !== false)
+    parts.unshift(systemPicker(hass, tree.systems, pick));
   // Only where the caller offers them (the panel, not the dashboard card).
   const tools = [];
   if (typeof opts.learned === "boolean")
@@ -1701,6 +1813,11 @@ export const HOME_STYLE = `
   .devs .dev-tail {
     display: flex; align-items: center; gap: 6px; flex: none;
     margin-left: auto;
+  }
+  /* The end of a gateway row stays at the right, also on its own lines. */
+  .devs .gw-tail {
+    display: flex; align-items: center; justify-content: flex-end;
+    flex-wrap: wrap; gap: 2px 6px; margin-left: auto;
   }
   .devs li > .mono, .devs .dev-names > .mono {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

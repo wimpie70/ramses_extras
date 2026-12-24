@@ -46,8 +46,9 @@ _TRAIT_FIELDS: Final[dict[str, str]] = {
 SZ_ZONES: Final = "zones"
 SZ_SENSOR: Final = "sensor"
 SZ_ACTUATORS: Final = "actuators"
-# "... bound to 01:087800. zone 00. ..." -> the "00".
+# "... bound to 01:087800. zone 00. ..." -> the "00" and the "01:087800".
 _COMMENT_ZONE_RE: Final = re.compile(r"\bzone\s+([0-9A-Fa-f]{2})\b")
+_COMMENT_CONTROLLER_RE: Final = re.compile(r"\bbound to ((?:01|23):\d{6})\b")
 
 
 class PanelLayout:
@@ -70,7 +71,8 @@ class PanelLayout:
         self.device_order: dict[str, list[str]] = {}
         self.manual_devices: set[str] = set()
         # Device -> the zone ramses_cc's discovery had put it in, before
-        # it was first moved by hand.
+        # it was first moved by hand: a zone id, or only its index when
+        # the controller is not known.
         self.device_origin: dict[str, str] = {}
         # Device -> {field: its value before the first change by hand},
         # for the hint on the M mark.
@@ -195,9 +197,12 @@ class PanelLayout:
     def _origin_zone(self, dev_id: str, schema: Mapping[str, Any]) -> str:
         """Return the origin of a device as a zone id.
 
-        An origin has no controller: the one the device is under now is
-        taken, else the only one with zones, else it is left out.
+        For an origin without a controller, the one the device is under
+        now is taken, else the only one with zones, else it is left out.
         """
+        origin = self.device_origin[dev_id]
+        if "_" in origin:
+            return origin
         current = zone_of(schema, dev_id)
         controllers = [
             str(key)
@@ -208,7 +213,7 @@ class PanelLayout:
             controller = current[0]
         else:
             controller = controllers[0] if len(controllers) == 1 else ""
-        return f"{controller}_{self.device_origin[dev_id]}"
+        return f"{controller}_{origin}"
 
     def _changes_of(
         self, dev_id: str, schema: Mapping[str, Any]
@@ -242,8 +247,7 @@ class PanelLayout:
         for dev_id in devices:
             if dev_id in self.device_origin:
                 continue
-            before_zone = before.get(dev_id)
-            if before_zone == after.get(dev_id):
+            if before.get(dev_id) == after.get(dev_id):
                 continue
             # The comment names the discovery zone for a device scan
             # placed on its own — but ramses_cc rewrites comments from
@@ -252,7 +256,7 @@ class PanelLayout:
             # first move the zone before the move is the discovery
             # placement itself: use it when the comment has nothing
             # (not written yet, or never will be).
-            zone = _comment_zone(comments, dev_id) or before_zone
+            zone = _first_zone(_comment_zone(comments, dev_id), before.get(dev_id))
             if zone is not None:
                 self.device_origin[dev_id] = zone
 
@@ -289,9 +293,9 @@ class PanelLayout:
 
         :param schema: The ramses_cc system schema.
         :type schema: Mapping[str, Any]
-        :param scan_zones: The scan engine's zone evidence by device id
-            (its ``scan_zone_index``, already normalized), or None when
-            ramses_cc does not provide it.
+        :param scan_zones: The scan engine's zone evidence by device id:
+            a zone id, or only the index when it has no controller.
+            None when ramses_cc does not provide it.
         :type scan_zones: Mapping[str, str] | None
         :returns: The device ids whose mark was removed (empty if none).
         :rtype: set[str]
@@ -308,7 +312,7 @@ class PanelLayout:
             for dev_id in self.manual_devices
             if (
                 (actual := placed.get(dev_id)) is not None
-                and self._known_zone(comments, dev_id, scan_zones) == actual
+                and _is_zone(self._known_zone(comments, dev_id, scan_zones), actual)
             )
             or (actual is None and dev_id not in out)
         }
@@ -339,10 +343,10 @@ class PanelLayout:
         origin and the comment parse are the fallbacks for a ramses_cc
         that does not expose the evidence yet.
         """
-        return (
-            scan_zones.get(dev)
-            or self.device_origin.get(dev)
-            or _comment_zone(notes, dev)
+        return _first_zone(
+            scan_zones.get(dev),
+            self.device_origin.get(dev),
+            _comment_zone(notes, dev),
         )
 
     def mark_tree(self, tree: dict[str, Any], schema: Mapping[str, Any]) -> None:
@@ -391,19 +395,36 @@ def _mark_devices(node: Any, manual: Mapping[str, list[Any]]) -> None:
             _mark_devices(item, manual)
 
 
+def _first_zone(*known: str | None) -> str | None:
+    """Return the first zone that is known, with its controller if possible.
+
+    One that is only an index (``03``) takes the controller of the next
+    one with that index (``01:087800_03``).
+    """
+    zones = [zone for zone in known if zone]
+    if not zones:
+        return None
+    return next((z for z in zones if z.endswith(f"_{zones[0]}")), zones[0])
+
+
+def _is_zone(known: str | None, zone_id: str) -> bool:
+    """Return whether a known zone, an id or only an index, is this one."""
+    return known is not None and (known == zone_id or zone_id.endswith(f"_{known}"))
+
+
 def _schema_device_zones(schema: Mapping[str, Any]) -> dict[str, str]:
-    """Map each device to the zone index it sits in, per the schema.
+    """Map each device to the id of the zone it sits in, per the schema.
 
     A device belongs to a zone as its ``sensor`` or one of its
     ``actuators``.  The first zone a device is found in wins.
 
     :param schema: The ramses_cc system schema.
     :type schema: Mapping[str, Any]
-    :returns: ``{device_id: zone_index}``.
+    :returns: ``{device_id: "<controller>_<index>"}``.
     :rtype: dict[str, str]
     """
     placed: dict[str, str] = {}
-    for entry in schema.values():
+    for controller, entry in schema.items():
         if not isinstance(entry, Mapping):
             continue
         zones = entry.get(SZ_ZONES)
@@ -420,7 +441,7 @@ def _schema_device_zones(schema: Mapping[str, Any]) -> dict[str, str]:
             if isinstance(actuators, list):
                 members.extend(a for a in actuators if isinstance(a, str))
             for dev_id in members:
-                placed.setdefault(dev_id, str(index))
+                placed.setdefault(dev_id, f"{controller}_{index}")
     return placed
 
 
@@ -438,22 +459,26 @@ def _orphan_ids(schema: Mapping[str, Any]) -> set[str]:
 
 
 def _comment_zone(comments: Mapping[str, Any], dev_id: str) -> str | None:
-    """Return the zone index in a device's auto-generated comment.
+    """Return the zone in a device's auto-generated comment.
 
-    E.g. ``Likely TRV. bound to 01:087800. zone 00.`` -> ``00``.
+    E.g. ``Likely TRV. bound to 01:087800. zone 00.`` ->
+    ``01:087800_00``, or ``00`` when it names no controller.
 
     :param comments: The schema's ``device_comments`` map.
     :type comments: Mapping[str, Any]
     :param dev_id: The device whose comment to read.
     :type dev_id: str
-    :returns: The zone index, or None when there is none.
+    :returns: The zone id or index, or None when there is none.
     :rtype: str | None
     """
     text = comments.get(dev_id)
     if not isinstance(text, str):
         return None
-    match = _COMMENT_ZONE_RE.search(text)
-    return match.group(1) if match else None
+    zone = _COMMENT_ZONE_RE.search(text)
+    if zone is None:
+        return None
+    controller = _COMMENT_CONTROLLER_RE.search(text)
+    return f"{controller.group(1)}_{zone.group(1)}" if controller else zone.group(1)
 
 
 def get_layout(hass: HomeAssistant) -> PanelLayout | None:

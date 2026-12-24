@@ -112,13 +112,46 @@ describe('_name mark', () => {
   const trv = { id: '04:157419', type: 'TRV', role: 'actuator', learned: false, entities: [] };
   const zone = { id: '01:111111_00', index: '00', name: 'Kitchen', entities: [] };
 
-  test('marks a device named with _name when HA has the same name', () => {
-    const tree = treeWith(zone, [{ ...trv, schema_name: 'Kitchen TRV' }]);
+  /** The html with one name in the schema and one in Home Assistant. */
+  const named = {
+    zone: (name, haName) =>
+      renderHome(
+        { ...hass(null), states: { 'climate.k': climate('climate.k', haName) } },
+        treeWith({ ...zone, name, entities: ['climate.k'] }),
+        null
+      ),
+    controller: (name, haName) => {
+      const tree = treeWith({ ...zone, name: null });
+      Object.assign(tree.systems[0], { schema_name: name, entities: ['climate.c'] });
+      const states = { 'climate.c': climate('climate.c', haName) };
+      return renderHome({ ...hass(null), states }, tree, null);
+    },
+    device: (name, haName) =>
+      renderHome(
+        hass(haName),
+        treeWith({ ...zone, name: null }, [{ ...trv, schema_name: name }]),
+        null
+      ),
+    gateway: (name, haName) => {
+      const tree = treeWith({ ...zone, name: null });
+      tree.gateways = [{ id: '04:157419', type: 'HGI', entities: [], schema_name: name }];
+      return renderHome(hass(haName), tree, null);
+    },
+  };
 
-    const html = renderHome(hass('Kitchen TRV'), tree, null);
+  test.each(Object.keys(named))('marks a %s only when HA has another name', (kind) => {
+    const same = named[kind]('Upstairs', 'Upstairs');
+    expect(same).toContain('Upstairs');
+    expect(same).not.toContain('name-mark');
 
-    expect(html).toContain('name-mark');
-    expect(html).toContain('Name modified: set with _name in the schema.');
+    const other = named[kind]('Upstairs', 'Old name');
+    expect(other).toContain(
+      'Name modified: set with _name in the schema. Home Assistant: “Old name”'
+    );
+    // Home Assistant has no name for it.
+    expect(named[kind]('Upstairs', null)).toContain(
+      'title="Name modified: set with _name in the schema."'
+    );
   });
 
   test('does not mark a device that has no _name', () => {
@@ -127,20 +160,6 @@ describe('_name mark', () => {
     const html = renderHome(hass('Kitchen TRV'), tree, null);
 
     expect(html).not.toContain('name-mark');
-  });
-
-  test('marks a zone named with _name when HA has the same name', () => {
-    const tree = treeWith({ ...zone, entities: ['climate.k'] });
-    const h = {
-      states: { 'climate.k': climate('climate.k', 'Kitchen') },
-      devices: {},
-      entities: {},
-      user: { is_admin: true },
-    };
-
-    const html = renderHome(h, tree, null);
-
-    expect(html).toContain('name-mark');
   });
 });
 

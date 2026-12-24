@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.ramses_extras.features.ramses_rf_ui.system_tree import (
     build_system_tree,
+    placements,
     scan_zone_hints,
 )
 
@@ -561,3 +562,47 @@ def test_a_gateway_in_the_pool_twice_shows_the_one_online(usb_first: bool) -> No
     (gwy,) = tree["gateways"]
     assert gwy["transport"] == "usb"
     assert gwy["pool"]["connected"] is True
+
+
+def test_placements_find_a_device_everywhere_in_the_schema() -> None:
+    # Arrange: two controllers with the same zone number
+    schema = {
+        "main_tcs": "01:000001",
+        "01:000001": {
+            "system": {"appliance_control": "10:000001"},
+            "stored_hotwater": {
+                "sensor": "07:000001",
+                "hotwater_valve": "13:000001",
+                "heating_valve": None,
+            },
+            "underfloor_heating": {"02:000001": {"circuits": {}}},
+            "orphans": ["04:000009", "04:000002"],
+            "zones": {"03": {"sensor": "34:000001", "actuators": ["04:000001"]}},
+        },
+        "01:000002": {
+            "zones": {"03": {"sensor": "04:000002", "actuators": ["04:000002"]}},
+        },
+        "orphans_heat": ["04:000008"],
+        "04:000008": {"_owner": "me"},
+    }
+
+    # Act / Assert: a zone wins from the orphans of another controller, and
+    # a device in no system is not there
+    assert placements(schema) == {
+        "34:000001": ("01:000001", "03"),
+        "04:000001": ("01:000001", "03"),
+        "04:000002": ("01:000002", "03"),
+        "10:000001": ("01:000001", None),
+        "07:000001": ("01:000001", None),
+        "13:000001": ("01:000001", None),
+        "02:000001": ("01:000001", None),
+        "04:000009": ("01:000001", None),
+    }
+
+
+def test_placements_of_a_schema_with_empty_parts() -> None:
+    empty = {"system": None, "stored_hotwater": {}, "orphans": None}
+    zones = {"00": None, "01": {"sensor": None, "actuators": None}}
+    assert placements({}) == {}
+    assert placements({"01:000001": {**empty, "zones": zones}}) == {}
+    assert placements({"01:000001": {**empty, "zones": None}}) == {}
