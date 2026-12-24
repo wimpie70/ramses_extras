@@ -453,9 +453,8 @@ controller does not accept one, remove it and add another type. Radiator valves 
 relays cannot be faked. The gateway must be able to send as another device: an
 evofw3 type can, a Honeywell HGI80 cannot.
 
-**For now this seems to work only for RF2 zones.** It was tested on two controllers
-with the latest firmware, with **RF3 and legacy devices** checked in the
-configuration of the controller.
+**This works only for RF2 zones**: in a zone with an RF3 device, faking does not
+work. It was tested on two controllers with RF3 enabled firmware.
 
 <a href="ramses-rf-ui/dialog-faked.png"><img src="ramses-rf-ui/dialog-faked.png" width="900" alt="The dialog to add a faked sensor, and the dialog to bind it"/></a>
 
