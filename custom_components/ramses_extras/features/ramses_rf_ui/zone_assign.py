@@ -24,6 +24,7 @@ from .const import SZ_CLASS_TRAIT, SZ_DEVICE_COMMENTS, SZ_MAIN_TCS
 
 SZ_OWNER_TRAIT: Final = "_owner"
 _COMMENT_ZONE: Final = re.compile(r"\bzone [0-9A-Fa-f]{2}\b")
+_COMMENT_CONTROLLER: Final = re.compile(r"\bbound to (?:01|23):\d{6}\b")
 _DEVICE_ID: Final = re.compile(r"^\d\d:\d{6}$")
 SZ_ZONE_CLASS: Final = "class"
 SZ_ZONE_NAME: Final = "_name"
@@ -264,12 +265,12 @@ def assign_to_zone(
     new[device_id] = traits
     # Keep the device's comment on the new zone, as the ramses_cc
     # schema editor does: a stale "zone XX" would put it back in the
-    # old zone.
+    # old zone, a stale "bound to" in a zone of the old controller.
     comments = new.get(SZ_DEVICE_COMMENTS)
     if isinstance(comments, dict) and isinstance(comments.get(device_id), str):
-        comments[device_id] = _COMMENT_ZONE.sub(
-            f"zone {idx}",
-            comments[device_id],
+        comments[device_id] = _COMMENT_CONTROLLER.sub(
+            f"bound to {controller_id}",
+            _COMMENT_ZONE.sub(f"zone {idx}", comments[device_id]),
         )
     return new
 
