@@ -16,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN as RAMSES_RF_UI_DOMAIN
+from .faking import FakedSensorFeed
 from .layout import DATA_KEY as LAYOUT_KEY
 from .layout import PanelLayout
 from .panel import RamsesRfUi
@@ -30,8 +31,9 @@ async def create_ramses_rf_ui_feature(
 ) -> dict[str, Any]:
     """Factory function to set up the RAMSES RF UI feature.
 
-    Loads the saved panel layout (zone order) and starts the panel
-    manager; both are stopped when the config entry unloads.
+    Loads the saved panel layout (zone order), and starts the feed of the
+    faked sensors and the panel manager; all are stopped when the config
+    entry unloads.
 
     :param hass: Home Assistant instance.
     :type hass: HomeAssistant
@@ -52,6 +54,10 @@ async def create_ramses_rf_ui_feature(
         hass.data.pop(LAYOUT_KEY, None)
 
     config_entry.async_on_unload(_remove_layout)
+
+    feed = FakedSensorFeed(hass)
+    await feed.async_start()
+    config_entry.async_on_unload(feed.async_stop)
 
     ramses_rf_ui = RamsesRfUi(hass, config_entry)
     await ramses_rf_ui.async_start()
