@@ -1,6 +1,6 @@
 # Unified Dashboard Strategy (WORKING DRAFT)
 
-Status: **draft for iteration** — updated: 2026-12-25 13:05.
+Status: **draft for iteration** — updated: 2026-12-25 17:05.
 Started 2026-12-25, after the arrival of
 Tchirana's rf_ui PR stack. Nothing here is decided yet; checkboxes track
 agreed/executed steps as they happen. This document lives in the repo so
@@ -256,7 +256,7 @@ still open.
 
 | step | task | owner | depends on | issue | PR |
 |---|---|---|---|---|---|
-| 1a | [ ] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 |
+| 1a | [x] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 (M) |
 | 1b | [ ] Merge PR 419, then 420 | W | 1a | #418 | #419, #420 |
 | 1c | [ ] Merge PR 421 with the visibility question settled | W+T | — (independent) | — | #421 |
 | 1d | [ ] Ventilation/device fixes of issue 416 land — W takes the HVAC part, starting after the merges | W | 1a, 1b | #416 | — |
