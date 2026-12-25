@@ -1,6 +1,6 @@
 # Unified Dashboard Strategy (WORKING DRAFT)
 
-Status: **draft for iteration** — updated: 2026-12-25 17:05.
+Status: **draft for iteration** — updated: 2026-12-25 17:38.
 Started 2026-12-25, after the arrival of
 Tchirana's rf_ui PR stack. Nothing here is decided yet; checkboxes track
 agreed/executed steps as they happen. This document lives in the repo so
@@ -82,10 +82,12 @@ model — this strategy refines its "config flow is the main way" into
    physical or virtual sensor can serve heat and HVAC at the same time
    — e.g. a temperature sensor feeding a faked zone thermostat *and*
    appearing in a ventilation area definition; a humidity sensor driving
-   a control loop *and* being displayed in the heat topology. The UI
-   should present a sensor once, with its consumers across both domains
-   visible — not duplicate it per feature. This is the user-visible
-   expression of the two virtual-device layers converging.
+   a control loop *and* being displayed in the heat topology. It exists
+   as **one underlying object** (one HA entity, one state), shown in
+   every tab/view where it plays a role — never forked into parallel
+   per-feature copies — with **consumer awareness** so everything that
+   depends on it across both domains is discoverable. This is the
+   user-visible expression of the two virtual-device layers converging.
 
 ## Workstreams
 
@@ -258,9 +260,9 @@ still open.
 | step | task | owner | depends on | issue | PR |
 |---|---|---|---|---|---|
 | 1a | [x] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 (M) |
-| 1b | [ ] Merge PR 419, then 420 (420 needs T's conflict resolution vs 417 first) | W | 1a | #418 | #419 (M), #420 |
-| 1c | [ ] Merge PR 421 with the visibility question settled | W+T | — (independent) | — | #421 |
-| 1d | [ ] Ventilation/device fixes of issue 416 land — W takes the HVAC part, starting after the merges | W | 1a, 1b | #416 | — |
+| 1b | [x] Merge PR 419, then 420 | W | 1a | #418 | #419 (M), #420 (M) |
+| 1c | [ ] Merge PR 421 (visibility-aware refresh — rebased & ready) | W+T | — (independent) | — | #421 |
+| 1d | [ ] Ventilation/device fixes of issue 416 land — W builds directly on T's `91d4329d` foundation | W | 1a, 1b | #416, #425 | — |
 | 1f | [ ] Real-world validation of faking on real controllers before building further on it | W + early adopters | 1a, 1b | — | — |
 | 1g | [ ] upstream: ramses_cc PR 1514 (suppress_reload — affects rf_ui schema editing), PR 1512, ramses_rf PR 1436 | E | — (Egbert's queue, not ours) | — | ramses-rf/ramses_cc#1514 (M), ramses-rf/ramses_cc#1512 (M), ramses-rf/ramses_rf#1436 (M) |
 
@@ -268,8 +270,8 @@ still open.
 
 | step | task | owner | depends on | issue | PR |
 |---|---|---|---|---|---|
-| 2a | [ ] Ventilation tab — first expansion beyond heat (issue 416's tab idea) | open | 1d | #416 | — |
-| 2b | [ ] Refresh model done properly — visibility-aware, push where possible (supersedes the 421 stopgap) | open | 1c | — | #421 (superseded) |
+| 2a | [ ] Ventilation + Gateways tabs — split `Home` into `Heat`, `Ventilation` (block overview + responsive `<hvac-fan-card>` zoom when card enabled), and bus-wide `Gateways` | W | 1d | #416, #425 | — |
+| 2b | [ ] Push-over-poll refresh model — backend invalidation / entity subscriptions (visibility-aware polling lands in 421) | open | 1c | — | — |
 | 2c | [ ] Admin levels — decide what non-admin users see; panel is admin-only end-to-end today | open (design first) | — | — | — |
 | 2d | [ ] Config-space constructs in topology view — areas, virtual sensors, DIY valves next to schema devices | open | — | — | — |
 | 2e | [ ] Translations/i18n for the panel — decide the machinery early, before strings accumulate | open | — | — | — |
