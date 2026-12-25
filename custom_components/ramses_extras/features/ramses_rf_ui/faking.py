@@ -473,13 +473,16 @@ def read_source(hass: HomeAssistant, entity_id: str) -> float:
     unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
     if unit not in TemperatureConverter.VALID_UNITS:
         raise SourceError(f"{entity_id} is not a temperature.")
-    celsius = TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+    celsius: float = TemperatureConverter.convert(
+        value, unit, UnitOfTemperature.CELSIUS
+    )
     return round(celsius, 2)
 
 
 def _time(known: Mapping[str, str], key: str) -> datetime | None:
     """Return a time that is remembered of a faked sensor, if any."""
-    return dt_util.parse_datetime(known.get(key, ""))
+    parsed: datetime | None = dt_util.parse_datetime(known.get(key, ""))
+    return parsed
 
 
 def _is_heard(last: datetime | None, *after: datetime | None) -> bool:
@@ -769,7 +772,8 @@ class FakedSensorFeed:
         if round(abs(value - last), 2) >= FEED_CHANGE:
             return True
         # The checks are not to the second: do not skip to the next one.
-        return dt_util.utcnow() - when >= FEED_REPEAT - FEED_CHECK / 2
+        now: datetime = dt_util.utcnow()
+        return now - when >= FEED_REPEAT - FEED_CHECK / 2
 
     def status(self, schema: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         """Return what the interface shows of each faked sensor.
