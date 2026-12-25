@@ -857,7 +857,8 @@ With nothing wrong, the tab says **No health problems. 🎉**
 The `ramses_cc` options (the same as **Settings → Devices & services →
 RAMSES RF → Configure**), inside the panel. The gear ⚙ at the top right opens
 them: a list of the sections, and the one you pick next to it, with Home
-Assistant's own form fields.
+Assistant's own form fields. Press it again to close them: you are back on the tab
+you came from.
 
 <a href="ramses-rf-ui/settings.png"><img src="ramses-rf-ui/settings.png" width="900"/></a>
 
@@ -882,9 +883,11 @@ Assistant's own form fields.
 - In a section with several steps, the bar on top shows the steps taken;
   click the first one to go back to the start of the section.
 
-On a phone the list comes first, and a section opens on top of it: ←, the gear or
-the browser's Back button returns to the list. What you had not saved is still there
-when you open the same section again. The help of a field is behind its ⓘ.
+On a phone the list comes first, and a section opens on top of it: ← or the
+browser's Back button returns to the list. The help of a field is behind its ⓘ.
+
+What you had not saved is still there when you open the same section again, also
+after you closed the settings.
 
 | The list                                                                                                         | A section                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |

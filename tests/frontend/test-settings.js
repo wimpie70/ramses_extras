@@ -224,6 +224,27 @@ describe('The gear', () => {
     expect($('.settings')).toBeNull();
   });
 
+  test('pressed again closes them, back to the tab before', async () => {
+    await openPanel('home');
+    const gear = () => $('header [data-tab="settings"]');
+    for (const tab of ['devices', 'home', 'health']) {
+      await click($(`nav [data-tab="${tab}"]`));
+      await click(gear());
+      expect(gear().title).toBe('Close the settings');
+      await click(gear());
+      expect($('.settings')).toBeNull();
+      expect($('nav .tab.on').dataset.tab).toBe(tab);
+      expect(window.location.hash).toBe(`#${tab}`);
+      expect(gear().title).toBe('Settings');
+    }
+  });
+
+  test('closes them to Home when they were opened first', async () => {
+    await openPanel('settings');
+    await click($('header [data-tab="settings"]'));
+    expect($('nav .tab.on').dataset.tab).toBe('home');
+  });
+
   test('stands where a text says how to turn the device scan on', async () => {
     scan = { ...scan, scan_enabled: false, devices: [] };
     await openPanel('devices');
@@ -540,12 +561,15 @@ describe('On a phone', () => {
     expect(shown()).toBe('list');
   });
 
-  test('the gear goes back to the list, and starts with it', async () => {
-    await openPanel('home');
+  test('the gear closes a section too, and starts with the list', async () => {
+    await openPanel('devices');
     await click($('[data-tab="settings"]'));
     expect(shown()).toBe('list');
     await pick('packet_log');
-    await click($('[data-tab="home"]'));
+    await click($('[data-tab="settings"]'));
+    expect($('.settings')).toBeNull();
+    expect($('nav .tab.on').dataset.tab).toBe('devices');
+
     await click($('[data-tab="settings"]'));
     expect(shown()).toBe('list');
   });
@@ -562,8 +586,9 @@ describe('On a phone', () => {
     expect(form('lost_days').data).toEqual({ lost_days: 9 });
     expect(answers()).toHaveLength(asked);
 
-    // From another tab it is opened there again, and its arrow still works.
-    await click($('[data-tab="home"]'));
+    // Closed and opened again it is there, and its arrow still works.
+    await click($('[data-tab="settings"]'));
+    expect($('.settings')).toBeNull();
     await click($('[data-tab="settings"]'));
     expect(shown()).toBe('section');
     expect(note()).toBe('Not saved yet');

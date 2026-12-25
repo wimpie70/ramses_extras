@@ -1251,6 +1251,8 @@ class RamsesRfUiPanel extends HTMLElement {
       back: () => this._backToSettings(),
       saved: () => this._settingsSaved(),
     });
+    // The tab the settings were opened from: closing them returns to it.
+    this._beforeSettings = "home";
     // When a section was saved: what the list says of it is loaded again.
     this._settingsSavedAt = -Infinity;
     this._onPop = (e) => this._popTab(e);
@@ -1272,7 +1274,8 @@ class RamsesRfUiPanel extends HTMLElement {
    */
   _setTab(tab) {
     if (tab === this._tab) {
-      if (tab === "settings") this._backToSettings();
+      // The gear again: close the settings.
+      if (tab === "settings") this._setTab(this._beforeSettings);
       return;
     }
     this._showTab(tab);
@@ -1291,8 +1294,11 @@ class RamsesRfUiPanel extends HTMLElement {
     this._noDialog();
     this._error = null;
     this._treeNote = null;
-    // Start with the list, or with what is not saved yet.
-    if (tab === "settings") this._settings.showSection(this._settings.dirty);
+    if (tab === "settings") {
+      this._beforeSettings = before;
+      // Start with the list, or with what is not saved yet.
+      this._settings.showSection(this._settings.dirty);
+    }
     // Nothing was loaded meanwhile.
     if (before === "settings") this._loadAnew();
   }
@@ -3107,7 +3113,8 @@ class RamsesRfUiPanel extends HTMLElement {
               }>${text}</option>`,
           ).join("")}</select>
         <button class="icon ${settings ? "on" : ""}" id="open-settings"
-          data-tab="settings" title="Settings" aria-label="Settings"
+          data-tab="settings" aria-label="Settings"
+          title="${settings ? "Close the settings" : "Settings"}"
           aria-pressed="${settings}"><svg viewBox="0 0 24 24"
           aria-hidden="true"><path d="${COG_PATH}"/></svg></button>
       </header>
@@ -3368,8 +3375,12 @@ ${HOME_STYLE}
   #refresh svg, #open-settings svg {
     width: 22px; height: 22px; fill: currentColor;
   }
-  #open-settings { border-radius: 50%; }
-  #open-settings.on { background: rgba(127, 127, 127, .35); }
+  #open-settings { border-radius: 8px; }
+  /* As the tab that is open. Its own background: the header can be blue. */
+  #open-settings.on {
+    color: var(--primary-color); background: var(--card-background-color);
+    box-shadow: inset 0 0 0 2px var(--primary-color);
+  }
   #refresh-every {
     font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
     border: 1px solid currentColor; background: transparent; color: inherit;

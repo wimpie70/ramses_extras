@@ -413,7 +413,8 @@ behind a gear:
 - **Health**: devices with problems. A weak-signal warning can be
   **suppressed** (no future warnings) or **dismissed** (warn again if the
   signal degrades again), as in `ramses_cc` _Review device health_.
-- **Settings** (the gear at the top right): the `ramses_cc` options, as a list of
+- **Settings** (the gear at the top right; press it again to close them and return
+  to the tab before): the `ramses_cc` options, as a list of
   sections in three groups, with the open one next to it. The list says how each
   stands: how the gateway is connected, whether the device scan and the packet log
   are on, how many devices are new or have a problem. Each field has its help next
