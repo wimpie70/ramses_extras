@@ -129,6 +129,17 @@ describe('the automatic refresh', () => {
     expect(loads).toBe(1);
   });
 
+  test('is as long after a click on the icon', async () => {
+    await open();
+    await wait(29);
+    root.querySelector('#refresh').click();
+    expect(root.querySelector('#refresh-every').value).toBe('30');
+    await wait(29);
+    expect(loads).toBe(1);
+    await wait(1);
+    expect(loads).toBe(2);
+  });
+
   test('stops when the page is left', async () => {
     await open();
     await pick(10);

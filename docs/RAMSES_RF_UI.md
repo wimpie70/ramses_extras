@@ -850,6 +850,10 @@ dashboard.
   15, 20, 25 or 30 s, every minute or every 10 minutes. New devices, alerts and
   changes made elsewhere show that much later at most. It only asks Home
   Assistant: nothing is sent to the controller or the devices, however often it is.
+- Nothing refreshes by itself where you do not see it: while the browser tab is
+  hidden (you are on another tab, the browser is minimised, or the app is in the
+  background), on another page of Home Assistant, and while the Settings tab is
+  open. It does **at once** when you come back. The dashboard card does the same.
 - The view is only drawn again when something on it changes, and not while you
   click, drag a device, have a mode list or a dialog open, or type an owner.
 - While `ramses_cc` starts or reloads, or Home Assistant restarts, the last

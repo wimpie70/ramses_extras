@@ -173,7 +173,11 @@ export class PacketLights {
 
   /** Call after each draw: start or stop, by what is shown. */
   update(hass) {
-    if (!this._root.isConnected || !this._root.querySelector("[data-packets]")) {
+    if (
+      document.hidden ||
+      !this._root.isConnected ||
+      !this._root.querySelector("[data-packets]")
+    ) {
       this.stop();
     } else if (!this._sub && hass?.connection && Date.now() >= this._askAt) {
       this._ask(hass.connection);

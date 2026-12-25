@@ -390,6 +390,221 @@ describe.each([
   });
 });
 
+/** The browser tab is shown, or hidden. */
+const show = (visible) => {
+  // jsdom has it on the prototype, always false.
+  Object.defineProperty(document, 'hidden', { value: !visible, configurable: true });
+  document.dispatchEvent(new window.Event('visibilitychange'));
+};
+const openTab = (tab) => (root) => root.querySelector(`[data-tab="${tab}"]`).click();
+
+// How nobody sees new data, and how it is seen again.
+describe.each([
+  ['panel in a hidden browser tab', openPanel, 30, () => show(false), () => show(true)],
+  ['card in a hidden browser tab', openCard, 60, () => show(false), () => show(true)],
+  ['panel with Settings open', openPanel, 30, openTab('settings'), openTab('home')],
+])('%s', (_name, make, every, pause, resume) => {
+  let hass;
+  let el;
+  let root;
+  let down;
+
+  const wait = (seconds) => jest.advanceTimersByTimeAsync(seconds * 1000);
+  const asked = () => hass.callWS.mock.calls.filter(([m]) => m.type.endsWith('tree')).length;
+  const start = async (...args) => {
+    down = null;
+    const answer = (what) => () => {
+      if (down) throw down;
+      return what();
+    };
+    hass = makeHass({ 'systems/tree': answer(makeTree), 'discovery/devices': answer(scan) });
+    const made = await open(make, hass, ...args);
+    root = made.root;
+    el = made.panel ?? made.card;
+    hass.callWS.mockClear();
+  };
+
+  afterEach(() => {
+    delete document.hidden;
+  });
+
+  test('asks nothing, and asks at once when it is seen again', async () => {
+    await start();
+    await wait(every - 10);
+    pause(root);
+    await wait(3600);
+    expect(asked()).toBe(0);
+
+    resume(root);
+    expect(asked()).toBe(1);
+    // And as often as before, from now on.
+    await wait(every - 1);
+    expect(asked()).toBe(1);
+    await wait(1);
+    expect(asked()).toBe(2);
+  });
+
+  test('asks nothing when it was left meanwhile', async () => {
+    await start();
+    pause(root);
+    el.disconnectedCallback();
+    const timers = jest.getTimerCount();
+    const refresh = jest.spyOn(el, '_refresh');
+    resume(root);
+    expect(jest.getTimerCount()).toBe(timers);
+    // Not even asked to: it would never be cleaned up.
+    expect(refresh).not.toHaveBeenCalled();
+    await wait(every * 2);
+    expect(asked()).toBe(0);
+  });
+
+  test('does not look for RAMSES RF, and gives it a full minute after', async () => {
+    await start();
+    down = NOT_LOADED;
+    await wait(every + 5);
+    // It is looked for every 2 seconds.
+    expect(asked()).toBeGreaterThan(2);
+    pause(root);
+    hass.callWS.mockClear();
+    await wait(600);
+    expect(asked()).toBe(0);
+
+    // Reloading again, or still: not an error yet.
+    resume(root);
+    await wait(50);
+    expect(asked()).toBeGreaterThan(20);
+    expect(root.querySelector('.reload-note')).not.toBeNull();
+    expect(errors(root)).toEqual([]);
+    await wait(15);
+    expect(errors(root)).toContain(NOT_LOADED.message);
+  });
+
+  test('gives RAMSES RF a full minute when it was off the page', async () => {
+    await start();
+    down = NOT_LOADED;
+    await wait(every + 5);
+    el.disconnectedCallback();
+    await wait(600);
+    el.connectedCallback();
+    await wait(50);
+    expect(root.querySelector('.reload-note')).not.toBeNull();
+    expect(errors(root)).toEqual([]);
+  });
+});
+
+describe.each([
+  ['panel', openPanel, 30],
+  ['card', openCard, 60],
+])('%s in a hidden browser tab', (key, make, every) => {
+  const wait = (seconds) => jest.advanceTimersByTimeAsync(seconds * 1000);
+  const asked = (hass) => hass.callWS.mock.calls.filter(([m]) => m.type.endsWith('tree')).length;
+
+  afterEach(() => {
+    delete document.hidden;
+  });
+
+  test('is loaded when it opens there, and drawn when it is shown', async () => {
+    show(false);
+    const hass = makeHass();
+    const { root } = await open(make, hass);
+    await wait(3600);
+    expect(asked(hass)).toBe(1);
+    show(true);
+    // Before the new answer.
+    expect(root.querySelectorAll('.zone')).toHaveLength(3);
+    expect(asked(hass)).toBe(2);
+  });
+
+  test('is not drawn, and has the new temperature at once when shown', async () => {
+    const hass = makeHass();
+    const made = await open(make, hass);
+    const { root } = made;
+    await wait(2);
+    const zoneTemp = () => root.querySelector('.zone .big').textContent;
+    const zone = root.querySelector('.zone');
+    show(false);
+    made[key].hass = withStates(hass, { [CLIMATE]: climate(22.5) });
+    await wait(every);
+    expect(root.querySelector('.zone')).toBe(zone);
+    expect(zoneTemp()).toBe('20.0°');
+    show(true);
+    expect(zoneTemp()).toBe('22.5°');
+  });
+
+  test('does not ask for the packets of the gateways', async () => {
+    const stop = jest.fn();
+    const connection = {
+      subscribeMessage: jest.fn(async () => stop),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+    const tree = {
+      ...makeTree(),
+      gateways: [{ id: '18:000001', entities: ['binary_sensor.hgi'], pool: { connected: true } }],
+    };
+    const status = {
+      entity_id: 'binary_sensor.hgi',
+      state: 'off',
+      attributes: { device_class: 'problem' },
+    };
+    const hass = {
+      ...withStates(makeHass({ 'systems/tree': () => tree }), { [status.entity_id]: status }),
+      connection,
+    };
+    const made = await open(make, hass);
+    const { root } = made;
+    // It was made with the shadow root that the suite mocks.
+    made[key]._lights._root = root;
+    made[key].hass = hass;
+    await wait(2);
+    expect(connection.subscribeMessage).toHaveBeenCalledTimes(1);
+
+    show(false);
+    await wait(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+    // Also not when an action that ends there draws the view.
+    made[key]._render();
+    await wait(every);
+    expect(connection.subscribeMessage).toHaveBeenCalledTimes(1);
+    show(true);
+    expect(connection.subscribeMessage).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('panel: loads after an edit', () => {
+  const edit = async () => {
+    globalThis.confirm = window.confirm = () => true;
+    const hass = makeHass();
+    const { panel, root } = await open(openPanel, hass);
+    panel._deleteZone(`${CTL}|02`);
+    await jest.advanceTimersByTimeAsync(100);
+    hass.callWS.mockClear();
+    return { hass, root };
+  };
+  const asked = (hass) => hass.callWS.mock.calls.filter(([m]) => m.type.endsWith('tree')).length;
+
+  afterEach(() => {
+    delete document.hidden;
+  });
+
+  test('three times, as RAMSES RF reloads', async () => {
+    const { hass } = await edit();
+    await jest.advanceTimersByTimeAsync(31000);
+    expect(asked(hass)).toBe(3);
+  });
+
+  test('not where it is not seen', async () => {
+    const { hass, root } = await edit();
+    show(false);
+    await jest.advanceTimersByTimeAsync(5000);
+    show(true);
+    expect(asked(hass)).toBe(1);
+    openTab('settings')(root);
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(asked(hass)).toBe(1);
+  });
+});
+
 describe('panel: not in the way of the user', () => {
   test('its refresh leaves a device that is being dragged', async () => {
     const { panel, root } = await open(openPanel, makeHass());
