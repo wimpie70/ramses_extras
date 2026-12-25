@@ -257,6 +257,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     _Other devices_ to take it out of its zone (it goes to `orphans_heat`);
     the zone's **Edit device** button does the same, also on a phone: pick
     the device in its dialog, and the name, zone and type follow it.
+    A zone of another controller works too: the comment of the device in the
+    schema, which `ramses_cc` places it by, then names the new controller.
   - The dialog has a **Controller** list (accepted controllers only), and the
     zones follow it. It starts on the controller the device is in, or where
     the scan saw it, else on `main_tcs`.
@@ -296,7 +298,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   - **Faked sensors**: **Add faked sensor** on a controller adds a virtual
     room sensor (as a `THM`, `DTS`, `DT2` or `RND` thermostat: you pick
     which) or hot water sensor (`DHW`) that takes its temperature from a
-    Home Assistant sensor. **Bind** binds it to the
+    Home Assistant sensor, which you search by its name or entity id.
+    **Bind** binds it to the
     controller that is waiting for a sensor, and puts it in the zone that
     controller answered for. Its temperature is sent when it changes and at least every 15
     minutes, and not while the Home Assistant sensor is unavailable. The
@@ -315,6 +318,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     the `ramses_cc` actions
     `bind_device`, `put_room_temp`, `put_dhw_temp` and `remove_device`. The
     gateway must be an evofw3 type: a Honeywell HGI80 cannot do this.
+    Faking works only for RF2 zones, not in a zone with an RF3 device.
+    Removing a faked sensor does not unbind it on the controller.
   - **M mark**: a device changed by hand in the panel (put in a zone,
     moved, taken out, orphaned by a deleted zone, or its owner edited)
     shows an orange **M**. Hover over it to see what was changed: the
@@ -355,6 +360,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
 - **Device management**: the devices found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
+  **Accept** and **Discard** of a new device are next to its status. A device of
+  the schema's own owner that `ramses_cc` has no record of shows as accepted;
+  it has no **Disable**, as `ramses_cc` cannot disable it.
   A blue bell on the tab gives the number of new devices to accept.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
@@ -364,7 +372,8 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   **Bound to** shows the controller and zone the radio scan saw for a new device,
   and those of the schema once it is accepted (in grey, after "seen:", what the
   scan saw when the schema has none). A controller has no parent, so its own is
-  always –. The **RSSI** is green, orange (weak) or red (very weak).
+  always –. A faked sensor shows the zone it was **last seen in**, until the
+  controller says where it is. The **RSSI** is green, orange (weak) or red (very weak).
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.

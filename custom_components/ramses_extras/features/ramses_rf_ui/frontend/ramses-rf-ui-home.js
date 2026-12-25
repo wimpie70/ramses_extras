@@ -1649,28 +1649,155 @@ const temperatureSources = (hass, tree) => {
     .sort((a, b) => a.name.localeCompare(b.name));
 };
 
-/** The list to pick the Home Assistant sensor of a faked sensor from. */
-const sourceSelect = (hass, tree, a) => {
-  const sources = temperatureSources(hass, tree);
-  const gone =
-    a.source && !sources.some((s) => s.id === a.source)
-      ? `<option value="${esc(a.source)}" selected>${esc(a.source)} · not found</option>`
-      : "";
-  return `<select id="faked-source" ${a.busy ? "disabled" : ""}>
-            <option value="" ${a.source ? "" : "selected"}>None: nothing is sent</option>
-            ${gone}${sources
-              .map(
-                (s) =>
-                  `<option value="${esc(s.id)}" ${s.id === a.source ? "selected" : ""}>${esc(
-                    s.name,
-                  )} · ${
-                    isNone(s.state.state)
-                      ? NONE
-                      : esc(`${s.state.state} ${s.state.attributes.unit_of_measurement ?? ""}`)
-                  }</option>`,
-              )
-              .join("")}
-          </select>`;
+const NO_SOURCE = "None: nothing is sent";
+
+/** For a search: no capitals or accents. */
+const plain = (text) =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/**
+ * The field to search the Home Assistant sensor of a faked sensor with, and
+ * the list to pick it from, which `bindSourcePicker` opens.
+ */
+const sourcePicker = (hass, tree, a) => {
+  const sources = temperatureSources(hass, tree).map(({ id, name, state }) => ({
+    id,
+    name,
+    reading: isNone(state.state)
+      ? NONE
+      : `${state.state} ${state.attributes.unit_of_measurement ?? ""}`.trim(),
+  }));
+  if (a.source && !sources.some((s) => s.id === a.source))
+    sources.unshift({ id: a.source, name: a.source, reading: "not found" });
+  const label = (s) => `${s.name} · ${s.reading}`;
+  const picked = sources.find((s) => s.id === a.source);
+  const item = (i, id, text, find, html) =>
+    `<li role="option" id="faked-source-${i}" data-source="${esc(id)}"
+          data-label="${esc(text)}" data-find="${esc(plain(find))}"
+          aria-selected="${id === (a.source || "")}">${html}</li>`;
+  return `<div class="search-pick"><label>Temperature from
+          <input id="faked-source" type="text" role="combobox" autocomplete="off"
+            spellcheck="false" aria-autocomplete="list" aria-expanded="false"
+            aria-controls="faked-sources" placeholder="Search a name or entity id"
+            value="${esc(picked ? label(picked) : NO_SOURCE)}" ${a.busy ? "disabled" : ""}>
+        </label>
+        <ul id="faked-sources" class="picker" role="listbox"
+          aria-label="Home Assistant temperature sensors" hidden>
+          ${item(0, "", NO_SOURCE, NO_SOURCE, NO_SOURCE)}
+          ${sources
+            .map((s, i) =>
+              item(
+                i + 1,
+                s.id,
+                label(s),
+                `${s.name} ${s.id}`,
+                `<span>${esc(s.name)}${
+                  s.name === s.id ? "" : `<small>${esc(s.id)}</small>`
+                }</span><span>${esc(s.reading)}</span>`,
+              ),
+            )
+            .join("")}
+          <li class="no-match" hidden>No temperature sensor found</li>
+        </ul></div>`;
+};
+
+/**
+ * Let the user search in a `sourcePicker`, with the mouse, by touch or with
+ * the keyboard. Nothing is drawn again while they do.
+ * @param {ShadowRoot} root Where it is.
+ * @param {Function} pick Called with the entity id picked, "" for none.
+ */
+export const bindSourcePicker = (root, pick) => {
+  const input = root.querySelector("#faked-source");
+  const list = root.querySelector("#faked-sources");
+  if (!input) return;
+  const items = [...list.querySelectorAll("[data-source]")];
+  // What the field says while it is not searched in.
+  let label = input.value;
+  let active = null;
+
+  const mark = (item) => {
+    active?.classList.remove("active");
+    active = item ?? null;
+    active?.classList.add("active");
+    active?.scrollIntoView?.({ block: "nearest" });
+    input.setAttribute("aria-activedescendant", active?.id ?? "");
+  };
+  const matches = () => items.filter((item) => !item.hidden);
+  const search = () => {
+    const words = plain(input.value).split(/\s+/).filter(Boolean);
+    for (const item of items)
+      item.hidden = !words.every((word) => item.dataset.find.includes(word));
+    const found = matches();
+    list.querySelector(".no-match").hidden = found.length > 0;
+    mark(words.length ? found[0] : items.find((i) => i.matches("[aria-selected=true]")));
+  };
+  const show = (on) => {
+    const dialog = list.closest(".dialog");
+    // Past the edge of the dialog where there is room for that. If not, the
+    // dialog scrolls to show all of the list.
+    const scrolls = dialog.scrollHeight > dialog.clientHeight;
+    list.hidden = !on;
+    input.setAttribute("aria-expanded", String(on));
+    dialog.classList.toggle(
+      "list-out",
+      on && !scrolls && list.getBoundingClientRect().bottom <= window.innerHeight,
+    );
+  };
+  const open = (typed = "") => {
+    if (!list.hidden) return;
+    input.value = typed;
+    show(true);
+    list.scrollIntoView?.({ block: "nearest" });
+    search();
+  };
+  const close = () => {
+    if (list.hidden) return;
+    show(false);
+    mark(null);
+    input.value = label;
+  };
+  const choose = (item) => {
+    items.forEach((i) => i.setAttribute("aria-selected", String(i === item)));
+    label = item.dataset.label;
+    close();
+    pick(item.dataset.source);
+  };
+
+  input.addEventListener("focus", () => open());
+  input.addEventListener("click", () => open());
+  input.addEventListener("blur", close);
+  input.addEventListener("input", (e) => {
+    // Typed in the closed field: a new search, with only that.
+    if (list.hidden) open(e.data ?? "");
+    else search();
+  });
+  input.addEventListener("keydown", (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) {
+      e.preventDefault();
+      if (list.hidden) return open();
+      const found = matches();
+      const at = found.indexOf(active) + step;
+      if (found.length) mark(found[(at + found.length) % found.length]);
+    } else if (!list.hidden && e.key === "Enter") {
+      e.preventDefault();
+      if (active) choose(active);
+    } else if (!list.hidden && e.key === "Escape") {
+      // Only the list, not the dialog.
+      e.stopPropagation();
+      close();
+    }
+  });
+  // Keeps the focus in the field, so that a click arrives before it closes.
+  list.addEventListener("mousedown", (e) => e.preventDefault());
+  list.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-source]");
+    if (!item) return;
+    choose(item);
+    // Also puts the keyboard of a phone away.
+    input.blur();
+  });
 };
 
 /** The list to pick the zone (or hot water) of a faked sensor from. */
@@ -1734,9 +1861,7 @@ const restoreDialog = (hass, tree, a, places, notes) => {
             : `<p class="warn-note">It was in ${esc(a.was)}. That is not in the
                 system schema now, or has another sensor.</p>`
         }
-        <label>Temperature from
-          ${sourceSelect(hass, tree, a)}
-        </label>
+        ${sourcePicker(hass, tree, a)}
         <p class="muted">Restore puts it back in the system schema with the same
           id, and RAMSES RF reloads. A controller that still has it knows it: no
           need to bind it again.</p>
@@ -1787,9 +1912,7 @@ export const fakedDialog = (hass, tree, a) => {
         <label>Device type
           ${fakedTypeSelect(fakedTypes(hass, tree, a), a)}
         </label>
-        <label>Temperature from
-          ${sourceSelect(hass, tree, a)}
-        </label>
+        ${sourcePicker(hass, tree, a)}
         <label>Name (optional)
           <input id="faked-name" type="text" maxlength="40" value="${esc(a.name ?? "")}" ${dis}>
         </label>
@@ -1813,9 +1936,7 @@ export const fakedDialog = (hass, tree, a) => {
       <div class="dialog" role="dialog" aria-label="Faked sensor">
         <h2>Faked sensor ${name && name !== a.device ? `${esc(name)} ` : ""}<span class="mono">${esc(a.device)}</span></h2>
         <p class="muted" id="faked-status">${esc(fakedStatus(hass, tree, a))}</p>
-        <label>Temperature from
-          ${sourceSelect(hass, tree, a)}
-        </label>
+        ${sourcePicker(hass, tree, a)}
         <label>${a.kind === "dhw" ? "Bind to the hot water of" : "Bind to zone"}
           ${placeSelect(places, a)}
         </label>
@@ -2313,6 +2434,29 @@ export const HOME_STYLE = `
     border: 1px solid var(--divider-color);
     background: var(--secondary-background-color); color: var(--primary-text-color);
   }
+  /* The sensors to pick from, under the field to search them with. Over the
+     rest of the dialog: when that moves as the list closes, a click ends
+     somewhere else than it began. */
+  .search-pick { position: relative; }
+  .dialog.list-out { overflow: visible; min-width: 0; }
+  .picker {
+    position: absolute; z-index: 1; top: 100%; left: 0; right: 0;
+    list-style: none; margin: 4px 0 0; padding: 4px;
+    max-height: 220px; overflow: auto; overscroll-behavior: contain;
+    background: var(--card-background-color, #fff); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    border: 1px solid var(--divider-color); border-radius: 6px; font-size: 13px;
+  }
+  .picker li {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 4px; cursor: pointer;
+  }
+  .picker[hidden], .picker li[hidden] { display: none; }
+  .picker li.active, .picker [data-source]:hover { background: var(--secondary-background-color); }
+  .picker [aria-selected="true"] { color: var(--primary-color); }
+  .picker .no-match { color: var(--secondary-text-color); cursor: default; }
+  .picker span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .picker span + span { flex: none; }
+  .picker small { display: block; font-size: 11px; color: var(--secondary-text-color); }
   .warn-note { margin: 0; font-size: 12px; color: var(--warning-color, #ffa600); }
   .ok-note { margin: 0; font-size: 12px; color: var(--success-color, #43a047); }
   .name-row { display: flex; gap: 8px; }

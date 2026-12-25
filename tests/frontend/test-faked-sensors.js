@@ -120,6 +120,15 @@ const options = (selector) =>
     off: o.disabled,
     text: o.textContent.trim(),
   }));
+/** The Home Assistant sensors to pick from, and the one that is picked. */
+const sources = () => [...root.querySelectorAll('#faked-sources [data-source]')];
+const source = () => sources().find((s) => s.matches('[aria-selected="true"]')).dataset.source;
+const pickSource = (id) => {
+  root.querySelector('#faked-source').focus();
+  sources()
+    .find((s) => s.dataset.source === id)
+    .click();
+};
 const note = () => dialog().querySelector('.ok-note')?.textContent ?? null;
 const error = () => dialog().querySelector('.error')?.textContent ?? null;
 const warning = () => dialog().querySelector('.warn-note')?.textContent ?? null;
@@ -203,7 +212,7 @@ describe('adding a faked sensor', () => {
     choose('#faked-zone', `${CTL}_01`);
     expect([root.querySelector('#faked-zone').value, add().disabled]).toEqual([`${CTL}_01`, false]);
     // No humidity, no climate, and not what another faked sensor sends.
-    expect(options('#faked-source').map((o) => [o.value, o.text])).toEqual([
+    expect(sources().map((s) => [s.dataset.source, s.dataset.label])).toEqual([
       ['', 'None: nothing is sent'],
       ['sensor.attic', 'Attic sensor · --'],
       ['sensor.hall', 'Hall sensor · 20.5 °C'],
@@ -215,7 +224,7 @@ describe('adding a faked sensor', () => {
     await openPanel();
     await click('[data-add-faked]');
     choose('#faked-zone', `${CTL}_02`);
-    choose('#faked-source', 'sensor.hall');
+    pickSource('sensor.hall');
     choose('#faked-name', ' Bath ');
     await click('[data-faked-add]');
 
@@ -224,7 +233,7 @@ describe('adding a faked sensor', () => {
     ]);
     expect(note()).toBe(`Added as ${ROOM}. Now bind it to the controller.`);
     expect(root.querySelector('#faked-zone').value).toBe(`${CTL}_02`);
-    expect(root.querySelector('#faked-source').value).toBe('sensor.hall');
+    expect(source()).toBe('sensor.hall');
 
     let answer;
     answers['faked/bind'] = () => new Promise((resolve) => (answer = resolve));
@@ -400,7 +409,7 @@ describe('a faked sensor', () => {
     await openPanel();
     await click('button.chip.faked');
     expect(root.querySelector('#faked-zone').value).toBe(`${CTL}_02`);
-    choose('#faked-source', '');
+    pickSource('');
     await jest.advanceTimersByTimeAsync(10);
 
     expect(sent).toEqual([{ type: `${WS}/faked/source`, device_id: ROOM, source: null }]);
@@ -489,7 +498,7 @@ describe('a faked sensor that is no longer in the schema', () => {
     expect(root.querySelector('[data-restore-faked]').textContent).toBe('Restore faked');
     expect(title()).toBe(`Restore faked sensor ${ROOM}`);
     expect(value('#faked-zone')).toBe(`${CTL}_02`);
-    expect(value('#faked-source')).toBe('sensor.hall');
+    expect(source()).toBe('sensor.hall');
     expect(dialog().textContent).toContain('Name: Bath · Device type: Thermostat, THM');
     expect(warning()).toBeNull();
     expect(sent).toEqual([]);
@@ -515,7 +524,7 @@ describe('a faked sensor that is no longer in the schema', () => {
   test('can go in another place, without a Home Assistant sensor', async () => {
     await openRestore(bath);
     choose('#faked-zone', `${CTL}_01`);
-    choose('#faked-source', '');
+    pickSource('');
     await jest.advanceTimersByTimeAsync(10);
     // Not saved by itself: it is no faked sensor yet.
     expect(sent).toEqual([]);
@@ -548,7 +557,7 @@ describe('a faked sensor that is no longer in the schema', () => {
       extra: [wasFaked(bath, 'sensor', { entities: ['sensor.own'] })],
     });
     expect(value('#faked-zone')).toBe(`${CTL}_02`);
-    expect(options('#faked-source').map((o) => o.value)).not.toContain('sensor.own');
+    expect(sources().map((s) => s.dataset.source)).not.toContain('sensor.own');
   });
 
   // An icon in the small box of a zone, the word where there is room.
@@ -585,7 +594,7 @@ describe('a faked sensor that is no longer in the schema', () => {
     await click('.devs [data-restore-faked]');
     expect(title()).toContain(sensor.id);
     expect(value('#faked-zone')).toBe(sensor.zone);
-    expect(value('#faked-source')).toBe(sensor.source ?? '');
+    expect(source()).toBe(sensor.source ?? '');
     await click('[data-faked-restore]');
     expect(sent.map((msg) => [msg.device_id, msg.zone_id])).toEqual([[sensor.id, sensor.zone]]);
   });
@@ -1142,5 +1151,193 @@ describe('Device management', () => {
     expect(sent).toEqual([{ type: `${WS}/faked/forget`, device_id: ROOM }]);
     expect(hass.callService).toHaveBeenCalledTimes(2);
     confirmed.mockRestore();
+  });
+});
+
+describe('Searching the Home Assistant sensor', () => {
+  const NONE = 'None: nothing is sent';
+  const field = () => root.querySelector('#faked-source');
+  const list = () => root.querySelector('#faked-sources');
+  const shown = () =>
+    sources()
+      .filter((s) => !s.hidden)
+      .map((s) => s.dataset.source);
+  const active = () => list().querySelector('.active')?.dataset.source ?? null;
+  const type = (text, data = null) => {
+    field().value = text;
+    field().dispatchEvent(new window.InputEvent('input', { bubbles: true, data }));
+  };
+  const press = (key) => {
+    const e = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    field().dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  beforeEach(async () => {
+    // Of a faked sensor that is not there in these tests.
+    delete hass.states['sensor.03_123456_temperature'];
+    Object.assign(hass.states, {
+      'sensor.bad_boven': sensor('sensor.bad_boven', '22.1', 'Băiță sus'),
+      'sensor.th_17_temp': sensor('sensor.th_17_temp', '19.4', 'Office window'),
+      'sensor.th_18_temp': sensor('sensor.th_18_temp', '18.9', 'Office desk'),
+    });
+    await openPanel();
+    await click('[data-add-faked]');
+    choose('#faked-zone', `${CTL}_02`);
+  });
+
+  test('shows what is picked, and all sensors once the field is used', () => {
+    expect([field().value, list().hidden]).toEqual([NONE, true]);
+    expect(field().getAttribute('aria-expanded')).toBe('false');
+    field().focus();
+    expect([field().value, list().hidden]).toEqual(['', false]);
+    expect(field().getAttribute('aria-expanded')).toBe('true');
+    expect(field().placeholder).toBe('Search a name or entity id');
+    expect(shown()).toEqual([
+      '',
+      'sensor.attic',
+      'sensor.bad_boven',
+      'sensor.hall',
+      'sensor.th_18_temp',
+      'sensor.th_17_temp',
+    ]);
+    // Name, entity id and reading.
+    expect([...sources()[3].querySelectorAll('span, small')].map((e) => e.textContent)).toEqual([
+      'Hall sensorsensor.hall',
+      'sensor.hall',
+      '20.5 °C',
+    ]);
+  });
+
+  test.each([
+    ['part of a name', 'offi', ['sensor.th_18_temp', 'sensor.th_17_temp']],
+    ['words in any order, and capitals', ' WINDOW office ', ['sensor.th_17_temp']],
+    ['the entity id', 'th_18', ['sensor.th_18_temp']],
+    ['no accents', 'baita', ['sensor.bad_boven']],
+    ['nothing that matches', 'cellar', []],
+  ])('finds by %s', (_how, text, found) => {
+    field().focus();
+    type(text);
+    expect(shown()).toEqual(found);
+    expect(list().querySelector('.no-match').hidden).toBe(found.length > 0);
+    // And all of them again.
+    type('');
+    expect(shown()).toHaveLength(6);
+    expect(list().querySelector('.no-match').hidden).toBe(true);
+  });
+
+  test.each([
+    ['past the edge of the dialog', 500, 500, 700, true],
+    ['in a dialog that scrolls already', 900, 500, 700, false],
+    ['in the dialog when it would leave the screen', 500, 500, 801, false],
+  ])('opens %s', (_where, content, height, bottom, out) => {
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(dialog(), 'scrollHeight', { value: content });
+    Object.defineProperty(dialog(), 'clientHeight', { value: height });
+    list().getBoundingClientRect = () => ({ bottom });
+    field().focus();
+    expect(dialog().classList.contains('list-out')).toBe(out);
+    field().blur();
+    expect(dialog().classList.contains('list-out')).toBe(false);
+  });
+
+  test('picks one with a click, and adds the faked sensor with it', async () => {
+    answers['faked/add'] = () => ({ device_id: ROOM, schema: {} });
+    field().focus();
+    type('desk');
+    const item = sources().find((s) => !s.hidden);
+    // The field keeps the focus, or the list is gone before the click.
+    const down = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    item.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    item.querySelector('small').click();
+
+    expect([field().value, list().hidden]).toEqual(['Office desk · 18.9 °C', true]);
+    expect(source()).toBe('sensor.th_18_temp');
+    // Puts the keyboard of a phone away.
+    expect(document.activeElement).not.toBe(field());
+    await click('[data-faked-add]');
+    expect(sent[0].source).toBe('sensor.th_18_temp');
+    expect(field().value).toBe('Office desk · 18.9 °C');
+  });
+
+  test('picks one with the keyboard', () => {
+    field().focus();
+    expect(active()).toBe('');
+    expect(press('ArrowDown')).toBe(true);
+    expect(active()).toBe('sensor.attic');
+    press('ArrowUp');
+    press('ArrowUp');
+    expect(active()).toBe('sensor.th_17_temp');
+    type('office');
+    expect(active()).toBe('sensor.th_18_temp');
+    press('ArrowDown');
+    expect(active()).toBe('sensor.th_17_temp');
+    expect(
+      root.querySelector(`#${field().getAttribute('aria-activedescendant')}`).dataset.source
+    ).toBe('sensor.th_17_temp');
+    press('ArrowDown');
+    expect(active()).toBe('sensor.th_18_temp');
+    expect(press('Enter')).toBe(true);
+    expect([source(), field().value, list().hidden]).toEqual([
+      'sensor.th_18_temp',
+      'Office desk · 18.9 °C',
+      true,
+    ]);
+
+    // Opens again with the arrow, on the one that is picked.
+    press('ArrowDown');
+    expect([list().hidden, active()]).toEqual([false, 'sensor.th_18_temp']);
+    // Nothing found: nothing to pick.
+    type('cellar');
+    press('ArrowDown');
+    press('Enter');
+    expect([source(), list().hidden]).toEqual(['sensor.th_18_temp', false]);
+  });
+
+  test('goes back to what was picked without a choice', () => {
+    pickSource('sensor.hall');
+    for (const leave of [() => press('Escape'), () => field().blur()]) {
+      field().focus();
+      field().click();
+      type('office');
+      leave();
+      expect([field().value, list().hidden, source()]).toEqual([
+        'Hall sensor · 20.5 °C',
+        true,
+        'sensor.hall',
+      ]);
+      // Escape left the dialog open.
+      expect(dialog()).not.toBeNull();
+    }
+    press('Escape');
+    expect(dialog()).toBeNull();
+  });
+
+  test('starts a new search when typing in the closed field', () => {
+    pickSource('sensor.hall');
+    field().focus();
+    press('Escape');
+    type('Hall sensor · 20.5 °Co', 'o');
+    expect([field().value, list().hidden]).toEqual(['o', false]);
+    expect(shown()).toContain('sensor.th_18_temp');
+  });
+
+  test('keeps a sensor that is gone, until another one is picked', async () => {
+    await click('.dialog [data-faked-cancel]');
+    const now = feed('room', { zone: `${CTL}_02`, source: 'sensor.gone' });
+    tree = makeTree({ extra: [device(ROOM, 'THM', 'sensor', { faked: true, feed: now })] });
+    answers['faked/source'] = () => ({ feed: { ...now, source: 'sensor.attic' } });
+    await panel._load();
+    await click('button.chip.faked');
+    expect([field().value, source()]).toEqual(['sensor.gone · not found', 'sensor.gone']);
+
+    pickSource('sensor.attic');
+    // Saved at once, and not to be changed meanwhile.
+    expect(sent).toEqual([{ type: `${WS}/faked/source`, device_id: ROOM, source: 'sensor.attic' }]);
+    expect(field().disabled).toBe(true);
+    await jest.advanceTimersByTimeAsync(10);
+    expect([field().value, field().disabled]).toEqual(['Attic sensor · --', false]);
+    expect(sources().map((s) => s.dataset.source)).not.toContain('sensor.gone');
   });
 });

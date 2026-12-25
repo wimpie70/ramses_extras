@@ -40,6 +40,7 @@ const {
   restoreButton,
   fakedStatus,
   fakedTypes,
+  bindSourcePicker,
   GATEWAY_ACTIONS,
   Drawer,
   missingCount,
@@ -1667,7 +1668,7 @@ class RamsesRfUiPanel extends HTMLElement {
       root.querySelector(selector)?.addEventListener(type, run);
     on("#faked-zone", "change", (e) => this._pickFakedPlace(e.target.value));
     on("#faked-type", "change", (e) => (this._faked.type = e.target.value));
-    on("#faked-source", "change", (e) => this._pickFakedSource(e.target.value));
+    bindSourcePicker(root, (source) => this._pickFakedSource(source));
     on("#faked-name", "input", (e) => (this._faked.name = e.target.value));
     on("[data-faked-add]", "click", () => this._addFaked());
     on("[data-faked-bind]", "click", () => this._bindFaked());

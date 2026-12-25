@@ -10,6 +10,11 @@ import subprocess
 EXPECTED_WARNINGS: list[str] = [
     # R10: intentional invalid main_tcs
     "Sanitising invalid main_tcs",
+    # R175: intentional invalid device_type refused by faked/add validation
+    "at 'device_type'",
+    # R175: intentional broken source — the feed reporting the problem is
+    # the behavior under test
+    "RAMSES RF UI: nothing sent for",
     # ramses_rf: PacketInvalid is expected for some inject patterns
     "PacketInvalid",
     "enable_eavesdrop=True: this is strongly discouraged",
