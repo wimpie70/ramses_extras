@@ -1319,6 +1319,81 @@ def test_discovery_devices_carry_their_place_in_the_schema() -> None:
     }
 
 
+def test_discovery_devices_of_a_fan_carry_it() -> None:
+    # Arrange: the scan saw another fan with the remote, and none with
+    # the sensor; the type of the new device is only what the scan saw
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "32:000001": {"_class": "FAN", "remotes": ["37:000001", "37:000002"]},
+        "37:000001": {"_class": "REM"},
+        "37:000002": {"_class": "CO2"},
+        "04:000001": {"_class": "TRV"},
+    }
+    seen = [
+        {"device_id": "32:000001", "likely_type": "FAN"},
+        {"device_id": "37:000001", "likely_type": "REM", "bound_to": "32:000009"},
+        {"device_id": "37:000002", "likely_type": None},
+        {"device_id": "04:000001", "likely_type": "TRV"},
+        {"device_id": "30:000001", "likely_type": "FAN"},
+        {"device_id": "30:000002", "likely_type": "RFG"},
+    ]
+    coordinator.discovery_manager.get_devices.return_value = [
+        MagicMock(**{"to_dict.return_value": {"status": "new", **d}}) for d in seen
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 20})
+
+    # Assert
+    (_, result) = conn.results[0]
+    found = {
+        d["device_id"]: (d["schema_bound_to"], d["ventilation"])
+        for d in result["devices"]
+    }
+    assert found == {
+        "32:000001": (None, True),
+        "37:000001": ("32:000001", True),
+        "37:000002": ("32:000001", True),
+        "04:000001": (None, False),
+        "30:000001": (None, True),
+        "30:000002": (None, False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("scan", "traits", "faked"),
+    [
+        (False, {"_faked": True}, True),
+        (True, {"_faked": True}, True),
+        (True, {}, True),
+        (True, None, True),
+        (False, {"_faked": False}, False),
+        (False, {"_faked": None}, False),
+        (False, {}, False),
+        (False, None, False),
+    ],
+)
+def test_discovery_device_is_faked_by_the_scan_or_the_schema(
+    scan: bool, traits: dict[str, Any] | None, faked: bool
+) -> None:
+    # Arrange: ramses_cc sets it for a remote added with its action only
+    coordinator = _coordinator()
+    if traits is not None:
+        coordinator.entry.options["schema"]["03:150000"] = traits
+    entry = _scan_entry("03:150000")
+    entry.to_dict.return_value["faked"] = scan
+    coordinator.discovery_manager.get_devices.return_value = [entry]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 21})
+
+    # Assert
+    (_, result) = conn.results[0]
+    assert result["devices"][0]["faked"] is faked
+
+
 def test_discovery_devices_carry_the_schema_owner() -> None:
     # Arrange: one device in the schema with an owner, one not in it
     coordinator = _coordinator()

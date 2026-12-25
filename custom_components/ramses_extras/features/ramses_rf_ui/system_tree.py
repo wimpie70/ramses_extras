@@ -25,10 +25,11 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+from ramses_rf.schemas import SZ_REMOTES, SZ_SENSORS
 
 from .accept_gate import CONTROLLER_PREFIXES, accepted_in_schema
 from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
-from .zone_assign import SZ_ORPHANS, zone_index
+from .zone_assign import SZ_ORPHANS, is_fan, is_ventilation, zone_index
 
 SZ_SYSTEM: Final = "system"
 SZ_APPLIANCE_CONTROL: Final = "appliance_control"
@@ -40,6 +41,7 @@ SZ_HTG_VALVE: Final = "heating_valve"
 CONTROLLER_TYPE: Final = "CTL"
 GATEWAY_TYPE: Final = "HGI"
 SZ_PREFERRED_TYPE: Final = "_preferred_type"
+SZ_BOUND_TRAIT: Final = "_bound"
 # The pool status of a gateway, as ramses_cc reports it.
 POOL_STATUS_KEYS: Final = (
     "port_name",
@@ -196,13 +198,17 @@ def _zone_device_ids(zone: Any) -> tuple[str | None, list[str]]:
 
 
 def placements(schema: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
-    """Return where the schema has each device of a heating system.
+    """Return where the schema has each device.
+
+    In a heating system that is under its controller, in a ventilation
+    system under its fan.
 
     :param schema: The system schema of the config entry options.
     :type schema: Mapping[str, Any]
-    :returns: (controller id, zone index) by device id.  The index is
-        None for a device of the controller that is in no zone: the
-        appliance control, the hot water, a UFH controller, an orphan.
+    :returns: (controller or fan id, zone index) by device id.  The
+        index is None for a device of the controller that is in no zone
+        (the appliance control, the hot water, a UFH controller, an
+        orphan), and for one of a fan.
     :rtype: dict[str, tuple[str, str | None]]
     """
     placed: dict[str, tuple[str, str | None]] = {}
@@ -221,9 +227,20 @@ def placements(schema: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
             *(dhw.get(key) for key in (SZ_SENSOR, SZ_DHW_VALVE, SZ_HTG_VALVE)),
             *(system.get(SZ_UFH_SYSTEM) or {}),
             *(system.get(SZ_ORPHANS) or []),
+            # The lists of a fan.
+            *(system.get(SZ_REMOTES) or []),
+            *(system.get(SZ_SENSORS) or []),
         ):
             if dev_id:
                 placed.setdefault(dev_id, (ctl_id, None))
+    # The fan a remote or sensor is bound to.  On a FAN entry itself,
+    # ``_bound`` names the preferred (often faked) REM or DIS that
+    # ramses_rf uses to send commands to the fan — a fan is under nothing.
+    for dev_id, traits in systems:
+        fan_id = traits.get(SZ_BOUND_TRAIT)
+        if isinstance(fan_id, str) and _DEVICE_ID.match(fan_id):
+            if not is_fan(traits):
+                placed.setdefault(dev_id, (fan_id, None))
     return placed
 
 
@@ -440,6 +457,7 @@ def build_system_tree(
             if hint and hint in zone_ids
             else None
         )
+        node["ventilation"] = is_ventilation(schema, dev_id, device_types.get(dev_id))
         return node
 
     other_ids = sorted(

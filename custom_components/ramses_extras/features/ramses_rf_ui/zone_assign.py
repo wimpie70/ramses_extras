@@ -17,7 +17,14 @@ import re
 from collections.abc import Mapping
 from typing import Any, Final
 
-from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+from ramses_rf.const import (
+    DEV_TYPE_MAP,
+    SZ_ACTUATORS,
+    SZ_SENSOR,
+    SZ_ZONES,
+    DevType,
+)
+from ramses_rf.schemas import SZ_REMOTES, SZ_SENSORS
 
 from .accept_gate import owner_choices, root_owner
 from .const import SZ_CLASS_TRAIT, SZ_DEVICE_COMMENTS, SZ_MAIN_TCS
@@ -49,6 +56,18 @@ ZONE_DEVICE_TYPES: Final[dict[str, tuple[str, str]]] = {
     "BDR": (ROLE_ACTUATOR, "Relay (BDR91)"),
 }
 RADIATOR_TYPES: Final = frozenset({"TRV", "TR0"})
+
+# The ventilation (HVAC) types of ramses_rf, by their short and long name
+# (``FAN``, ``ventilator``): a schema ``_class`` can be either.
+VENTILATION_TYPES: Final[frozenset[str]] = frozenset(
+    str(name).upper()
+    for name in (
+        DevType.HVC,
+        *DEV_TYPE_MAP.HVAC_SLUGS,
+        *DEV_TYPE_MAP.HVAC_SLUGS.values(),
+    )
+)
+FAN_TYPES: Final = frozenset({"FAN", "VENTILATOR"})
 
 # The zone classes ramses_rf accepts, with a name for the panel.
 ZONE_CLASSES: Final[dict[str, str]] = {
@@ -87,6 +106,45 @@ def zone_role(device_type: str | None) -> str | None:
     """
     entry = ZONE_DEVICE_TYPES.get(str(device_type or "").upper())
     return entry[0] if entry else None
+
+
+def is_fan(traits: Any) -> bool:
+    """Return whether a schema entry is the one of a fan.
+
+    :param traits: The entry of a device in the schema.
+    :type traits: Any
+    :returns: True if it has the lists of a fan (``remotes``,
+        ``sensors``) or the type of one.
+    :rtype: bool
+    """
+    if not isinstance(traits, dict):
+        return False
+    if SZ_REMOTES in traits or SZ_SENSORS in traits:
+        return True
+    return str(traits.get(SZ_CLASS_TRAIT) or "").upper() in FAN_TYPES
+
+
+def is_ventilation(
+    schema: Mapping[str, Any], device_id: str, seen_type: str | None = None
+) -> bool:
+    """Return whether a device is of a ventilation system.
+
+    A fan, a remote, a CO2 or humidity sensor: these go in no heating
+    zone and under no heating controller.
+
+    :param schema: The ramses_cc system schema: its ``_class`` counts.
+    :type schema: Mapping[str, Any]
+    :param device_id: The device to look at.
+    :type device_id: str
+    :param seen_type: The type ramses_rf gives it, for when the schema
+        has none.
+    :type seen_type: str | None
+    :rtype: bool
+    """
+    entry = schema.get(device_id)
+    traits = entry if isinstance(entry, dict) else {}
+    dev_type = traits.get(SZ_CLASS_TRAIT) or seen_type
+    return is_fan(traits) or str(dev_type or "").upper() in VENTILATION_TYPES
 
 
 def zone_index(value: Any) -> str | None:
@@ -207,6 +265,11 @@ def assign_to_zone(
             "not_zone_device",
             f"{device_id} ({device_type or 'unknown type'}) is not a zone "
             "sensor or actuator.",
+        )
+    if is_ventilation(schema, device_id):
+        raise ZoneAssignError(
+            "not_zone_device",
+            f"{device_id} is a ventilation device: it has no heating zone.",
         )
     if (idx := zone_index(index)) is None:
         raise ZoneAssignError("invalid_zone", f"{index} is not a zone index.")

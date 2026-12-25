@@ -606,3 +606,59 @@ def test_placements_of_a_schema_with_empty_parts() -> None:
     assert placements({}) == {}
     assert placements({"01:000001": {**empty, "zones": zones}}) == {}
     assert placements({"01:000001": {**empty, "zones": None}}) == {}
+
+
+def test_placements_have_the_devices_of_a_fan_under_it() -> None:
+    # Arrange: a fan with both lists, and devices that only say "_bound"
+    schema = {
+        "32:000001": {
+            "_class": "FAN",
+            "_bound": "37:000001",
+            "remotes": ["37:000001"],
+            "sensors": ["37:000002"],
+        },
+        "37:000001": {"_class": "REM", "_bound": "32:000009"},
+        "37:000003": {"_class": "REM", "_bound": "32:000001"},
+        "37:000004": {"_class": "REM", "_bound": None},
+        "32:000002": {"_class": "FAN", "_bound": "37:000005"},
+        "32:000003": {"remotes": [], "_bound": "37:000006"},
+        "32:000004": {"_class": "FAN", "_bound": ["37:000001"], "remotes": None},
+        "32:000005": {"_class": "HUM", "_bound": "not an id"},
+        "orphans_hvac": ["32:000005"],
+    }
+
+    # Act / Assert: the list of a fan wins from "_bound", and a fan is
+    # under nothing, also when it names its remote
+    assert placements(schema) == {
+        "37:000001": ("32:000001", None),
+        "37:000002": ("32:000001", None),
+        "37:000003": ("32:000001", None),
+    }
+
+
+def test_other_devices_say_which_are_of_ventilation() -> None:
+    # Arrange: known by the schema, by ramses_rf only, and heat devices
+    schema = {
+        **SCHEMA,
+        "37:000001": {"_class": "REM"},
+        "32:000002": {"remotes": ["37:000001"]},
+        "04:000003": {"_class": "TRV"},
+    }
+    devices = [
+        SimpleNamespace(id="37:000004", _SLUG="CO2"),
+        SimpleNamespace(id="13:000005", _SLUG="BDR"),
+        SimpleNamespace(id="32:000002", _SLUG="DEV"),
+    ]
+
+    # Act
+    tree = build_system_tree(schema, devices, {})
+
+    # Assert
+    assert {d["id"]: d["ventilation"] for d in tree["other_devices"]} == {
+        "32:155617": True,
+        "37:000001": True,
+        "32:000002": True,
+        "37:000004": True,
+        "04:000003": False,
+        "13:000005": False,
+    }

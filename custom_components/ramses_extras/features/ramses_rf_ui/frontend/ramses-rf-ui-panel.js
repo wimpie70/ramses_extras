@@ -348,7 +348,8 @@ const actionsFor = (d) => {
   }
 };
 
-// Heat devices go under a controller; HVAC devices (fans, remotes) do not.
+// Heat devices go under a controller; ventilation devices (fans, remotes)
+// do not: the scan entry says which those are.
 const HEAT_TYPES = new Set([
   "TRV", "TR0", "THM", "DTS", "DT2", "RND", "HCW", "BDR", "OTB", "DHW",
   "UFC", "RFG", "JIM", "JST",
@@ -361,19 +362,24 @@ const HEAT_PREFIXES = [
 const isController = (d) =>
   /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
 
+/** The parent of its remotes and sensors, as a controller is of its own. */
+const isFan = (d) => d.likely_type === "FAN";
+
 /** Accepted, and in the schema since: also when it is lost by now. */
 const isAccepted = (d) => d.in_schema && d.status !== "new";
 
 /**
- * The controller and zone of a device: of an accepted one where the
- * schema has it, else where the scan saw it (`seen`). Nothing for a
- * controller: it is not bound to anything, the scan has a device it
- * controls there.
+ * The controller and zone of a device, or its fan: of an accepted one
+ * where the schema has it, else where the scan saw it (`seen`). Nothing
+ * for a controller or fan: it is not bound to anything, the scan can have
+ * one of its own devices there.
  */
 const boundTo = (d) => {
   if (isController(d)) return {};
+  // Before the type: the scan can take a remote for a fan, by its id.
   if (isAccepted(d) && d.schema_bound_to)
     return { id: d.schema_bound_to, zone: d.schema_zone_index };
+  if (isFan(d)) return {};
   return { id: d.bound_to, zone: d.zone_index, seen: true };
 };
 
@@ -383,7 +389,7 @@ const placeText = (id, zone) =>
 /**
  * The Bound to cell. A new device shows where the scan saw it; one in
  * the schema where the schema has it, or what was "seen" when it has no
- * controller there yet.
+ * controller or fan there yet.
  */
 const boundCell = (d) => {
   const { id, zone, seen } = boundTo(d);
@@ -397,7 +403,7 @@ const boundCell = (d) => {
   }
   if (!place) return '<td class="mono">–</td>';
   if (seen && isAccepted(d))
-    return `<td class="mono muted" title="Seen in its packets. The schema has no controller for it.">seen: ${esc(place)}</td>`;
+    return `<td class="mono muted" title="Seen in its packets. The schema has no controller or fan for it.">seen: ${esc(place)}</td>`;
   const packets = placeText(d.bound_to, d.zone_index);
   const hint = seen
     ? "Seen in its packets"
@@ -420,6 +426,8 @@ const acceptBlock = (d, accepted) => {
   if (id.startsWith("18:")) return null;
   if (isController(d))
     return accepted.hgi ? null : "Accept the gateway (HGI) first.";
+  // By its type first: a fan can have an id that starts as a heat device's.
+  if (d.ventilation) return null;
   const heat =
     HEAT_TYPES.has(d.likely_type) ||
     HEAT_PREFIXES.some((p) => id.startsWith(p));
