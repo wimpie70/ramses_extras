@@ -3262,7 +3262,6 @@ class RamsesRfUiPanel extends HTMLElement {
     const vent = this._tab === "ventilation";
     const gws = this._tab === "gateways";
     const treeTab = home || vent || gws;
-    const listTab = this._tab === "devices" || this._tab === "health";
     const filters =
       this._tab === "devices"
         ? `<div class="filters">${STATUSES.map(

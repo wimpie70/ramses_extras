@@ -327,8 +327,7 @@ const panelWith = (tab, tree, narrow = false) => {
   return { panel, root };
 };
 
-const tabsIn = (root) =>
-  [...root.querySelectorAll('nav [data-tab]')].map((b) => b.dataset.tab);
+const tabsIn = (root) => [...root.querySelectorAll('nav [data-tab]')].map((b) => b.dataset.tab);
 
 describe('panel tab visibility', () => {
   const heating = {
@@ -349,13 +348,7 @@ describe('panel tab visibility', () => {
 
   test('Ventilation appears with a fan, next to Home', () => {
     const { root } = panelWith('home', treeOf([fan()], { systems: [heating] }));
-    expect(tabsIn(root)).toEqual([
-      'home',
-      'ventilation',
-      'gateways',
-      'devices',
-      'health',
-    ]);
+    expect(tabsIn(root)).toEqual(['home', 'ventilation', 'gateways', 'devices', 'health']);
   });
 
   test('Home is hidden in a ventilation-only house', () => {
