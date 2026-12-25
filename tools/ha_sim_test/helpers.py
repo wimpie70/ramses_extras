@@ -348,6 +348,7 @@ async def ws_send(
     current_token = token
     last_err: Exception | None = None
     extras_waited = False
+    cc_waited = False
     for attempt in range(retries + 1):
         try:
             return await _ws_send_once(current_token, msg)
@@ -370,8 +371,25 @@ async def ws_send(
                 extras_waited = True
                 wait_for_ramses_extras_ready(timeout=90)
                 continue
-            if not is_extras_not_ready and (
-                "unknown_command" in err or "WS error:" in err
+            # "not_loaded" ("RAMSES RF is not loaded") for a ramses_extras
+            # command means ramses_cc is mid-reload — transient, it comes
+            # back within seconds.  Wait for it once, then retry.
+            is_cc_reloading = "not_loaded" in err and str(
+                msg.get("type", "")
+            ).startswith("ramses_extras/")
+            if is_cc_reloading and not cc_waited:
+                cc_waited = True
+                wait_for(
+                    is_ramses_cc_loaded,
+                    timeout=30,
+                    interval=1,
+                    msg="for ramses_cc after not_loaded",
+                )
+                continue
+            if (
+                not is_extras_not_ready
+                and not is_cc_reloading
+                and ("unknown_command" in err or "WS error:" in err)
             ):
                 raise
             # On auth_invalid, refresh the token before retrying.
@@ -1370,6 +1388,62 @@ def wait_for_entity_state(
         msg=f"for {entity_id} state"
         + (f" == {expected!r}" if expected else " to be set"),
         floor=5.0,
+    )
+
+
+def entity_state(token: str, entity_id: str) -> str | None:
+    """Return the current state of *entity_id*, or None when not found.
+
+    ``"unavailable"``/``"unknown"`` are ordinary states; None means the
+    entity does not exist in the state machine at all (404) — e.g. it was
+    removed by a config-entry unload.
+    """
+    req = urllib.request.Request(
+        f"{get_current_instance().ha_url}/api/states/{entity_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        resp = urllib.request.urlopen(req, timeout=5)
+        return json.loads(resp.read()).get("state")
+    except urllib.error.HTTPError:
+        return None
+    except Exception:
+        return "err"  # transient — not evidence of an unload
+
+
+def wait_for_entity_reload_cycle(
+    token: str,
+    entity_id: str,
+    *,
+    timeout: int = 25,
+) -> bool:
+    """Wait until *entity_id* disappears or goes unavailable.
+
+    Discriminating evidence that a ramses_cc reload actually *happened*:
+    when the config entry unloads, its entities are removed from the
+    state machine (404) or go ``unavailable``.  Polling the stored schema
+    cannot make this distinction — options land in ``.storage`` whether
+    or not the reload ran — so a suppressed reload (ramses_cc issue 1513,
+    a stale ``suppress_reload`` credit swallowing the listener) is
+    invisible to schema checks but fails this one.
+
+    Must be called immediately after the write that should trigger the
+    reload, and only when the entity was available before the write.
+    Polls at 0.5s because the unavailable window is a few seconds.
+    """
+
+    def _gone() -> bool:
+        # Removal (None) is certain evidence of an unload; "unavailable"
+        # is the transient teardown state observed in practice.  "unknown"
+        # is an ordinary sensor state and proves nothing.
+        state = entity_state(token, entity_id)
+        return state is None or state == "unavailable"
+
+    return wait_for(
+        _gone,
+        timeout=timeout,
+        interval=0.5,
+        msg=f"for {entity_id} to unload (reload evidence)",
     )
 
 
