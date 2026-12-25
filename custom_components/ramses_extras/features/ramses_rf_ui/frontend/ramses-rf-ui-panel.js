@@ -3179,6 +3179,11 @@ class RamsesRfUiPanel extends HTMLElement {
     }
 
     if (settings) {
+      // The blue gear does not show on a header of the same blue.
+      const gear = this.shadowRoot.getElementById("open-settings");
+      const { color } = window.getComputedStyle(gear);
+      const header = window.getComputedStyle(gear.parentElement).backgroundColor;
+      gear.classList.toggle("on-blue", color === header);
       this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
       this._settings.show();
     }
@@ -3375,12 +3380,8 @@ ${HOME_STYLE}
   #refresh svg, #open-settings svg {
     width: 22px; height: 22px; fill: currentColor;
   }
-  #open-settings { border-radius: 8px; }
-  /* As the tab that is open. Its own background: the header can be blue. */
-  #open-settings.on {
-    color: var(--primary-color); background: var(--card-background-color);
-    box-shadow: inset 0 0 0 2px var(--primary-color);
-  }
+  #open-settings.on { color: var(--primary-color); }
+  #open-settings.on-blue { background: var(--card-background-color); }
   #refresh-every {
     font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
     border: 1px solid currentColor; background: transparent; color: inherit;

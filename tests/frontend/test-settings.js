@@ -245,6 +245,29 @@ describe('The gear', () => {
     expect($('nav .tab.on').dataset.tab).toBe('home');
   });
 
+  test('has a background only on a header of its own color', async () => {
+    await openPanel('home');
+    let header = 'rgb(3, 169, 244)';
+    const real = window.getComputedStyle;
+    const spy = jest.spyOn(window, 'getComputedStyle').mockImplementation((el, ...args) => {
+      if (el.id === 'open-settings') return { color: 'rgb(3, 169, 244)' };
+      if (el.matches('header')) return { backgroundColor: header };
+      return real.call(window, el, ...args);
+    });
+    try {
+      const gear = () => $('#open-settings');
+      await click(gear());
+      expect(gear().className).toBe('icon on on-blue');
+      await click(gear());
+      expect(gear().className.trim()).toBe('icon');
+      header = 'rgb(28, 28, 28)';
+      await click(gear());
+      expect(gear().className).toBe('icon on');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('stands where a text says how to turn the device scan on', async () => {
     scan = { ...scan, scan_enabled: false, devices: [] };
     await openPanel('devices');
