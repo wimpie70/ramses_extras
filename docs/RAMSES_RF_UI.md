@@ -95,7 +95,8 @@ Open **RAMSES RF UI** in the sidebar.
 | Part                      | What it does                                                                      |
 | ------------------------- | --------------------------------------------------------------------------------- |
 | **RAMSES RF** title, ☰   | ☰ opens the Home Assistant sidebar on a narrow screen.                           |
-| ⟳                         | Reloads everything now (it also refreshes by itself every 30 s).                  |
+| ⟳                         | Reloads everything now. It turns at each refresh, also when that is by itself.    |
+| **30 s**                  | How often the panel [refreshes by itself](#refresh-caching-and-browser-history).  |
 | **Home**                  | Controllers, zones, devices, gateways. Also where the system is edited.           |
 | **Device management** _N_ | The devices the passive scan found; _N_ is how many.                              |
 | **Health** _N_            | Devices with a problem; _N_ is how many.                                          |
@@ -1026,6 +1027,16 @@ dashboard.
 - The panel reloads its data every **30 s**, and at once with ⟳ or after an
   edit; the dashboard card every **60 s**. Temperatures, demand and modes
   update live with the entity states.
+- ⟳ turns while the data is loaded, and at least once. It stays still when your
+  device is set to show less movement.
+- The list next to ⟳ sets how often the panel does that by itself: every 5, 10,
+  15, 20, 25 or 30 s, every minute or every 10 minutes. New devices, alerts and
+  changes made elsewhere show that much later at most. It only asks Home
+  Assistant: nothing is sent to the controller or the devices, however often it is.
+- Nothing refreshes by itself where you do not see it: while the browser tab is
+  hidden (you are on another tab, the browser is minimised, or the app is in the
+  background), on another page of Home Assistant, and while the Settings tab is
+  open. It does **at once** when you come back. The dashboard card does the same.
 - The view is only drawn again when something on it changes, and not while you
   click, drag a device, have a mode list or a dialog open, or type an owner.
 - While `ramses_cc` starts or reloads, or Home Assistant restarts, the last
@@ -1036,8 +1047,8 @@ dashboard.
 - Each tab has its own browser history entry (`#home`, `#devices`,
   `#health`, `#settings`): the browser's Back button goes to the tab you were
   on, and a link or reload opens that tab.
-- Kept per browser: the selected controller, **Show learned**, and **Zones
-  per row**.
+- Kept per browser: the selected controller, **Show learned**, **Zones per
+  row**, and how often the panel refreshes by itself.
 
 ---
 

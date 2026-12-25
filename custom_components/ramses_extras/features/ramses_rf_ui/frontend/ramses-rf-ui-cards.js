@@ -76,6 +76,16 @@ class RamsesRfUiHomeCard extends HTMLElement {
     this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
     this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
+    // The browser tab is hidden, or shown again.
+    this._onSeen = () => {
+      if (document.hidden) {
+        this._lights.stop();
+        return;
+      }
+      this._startTimer();
+      this._fetchAnew();
+      this._refresh();
+    };
   }
 
   setConfig(config) {
@@ -99,12 +109,30 @@ class RamsesRfUiHomeCard extends HTMLElement {
   connectedCallback() {
     const again = Boolean(this._hass);
     adoptEarlyProps(this, ["hass", "layout"]);
-    this._timer = setInterval(() => this._fetch(), TREE_REFRESH_MS);
+    document.addEventListener("visibilitychange", this._onSeen);
+    this._startTimer();
     // Back on the page: what changed meanwhile.
-    if (again) this._fetch();
+    if (again) this._fetchAnew();
+  }
+
+  _startTimer() {
+    clearInterval(this._timer);
+    this._timer = setInterval(() => this._poll(), TREE_REFRESH_MS);
+  }
+
+  /** Fetch by itself: not in a hidden browser tab, which nobody sees. */
+  _poll() {
+    if (!document.hidden) this._fetch();
+  }
+
+  /** Fetch after a pause: RAMSES RF gets its time to reload from now on. */
+  _fetchAnew() {
+    this._wait = new ReloadWait();
+    this._fetch();
   }
 
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._onSeen);
     clearInterval(this._timer);
     clearTimeout(this._retry);
     this._timer = null;
@@ -122,7 +150,7 @@ class RamsesRfUiHomeCard extends HTMLElement {
     }
     clearTimeout(this._retry);
     if (this._wait.waiting && this._timer)
-      this._retry = setTimeout(() => this._fetch(), RELOAD_RETRY_MS);
+      this._retry = setTimeout(() => this._poll(), RELOAD_RETRY_MS);
     this._refresh();
   }
 
@@ -136,8 +164,9 @@ class RamsesRfUiHomeCard extends HTMLElement {
     }, 1000);
   }
 
-  /** Redraw for new data: only when it looks different. */
+  /** Redraw for new data: only when it looks different, and is seen. */
   _refresh() {
+    if (document.hidden) return;
     // Don't close a mode/preset select under the user's mouse, or redraw
     // between the press and the release of a click.
     if (homeBusy(this.shadowRoot) || this._drawer.pressed) this._queue();

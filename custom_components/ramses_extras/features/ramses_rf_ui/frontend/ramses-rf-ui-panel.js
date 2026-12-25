@@ -24,6 +24,7 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  noteOpening,
   defaultController,
   defaultZone,
   defaultZoneType,
@@ -45,6 +46,7 @@ const {
   Drawer,
   missingCount,
   PacketLights,
+  RefreshTurn,
   ReloadWait,
   RELOAD_NOTE,
   RELOAD_RETRY_MS,
@@ -59,7 +61,19 @@ const {
 // The ramses_cc integration this talks to: set by Ramses Extras in this
 // file's URL (default ramses_cc).
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
-const REFRESH_MS = 30000;
+// How often the page refreshes by itself, in seconds.
+const REFRESH_KEY = `${DOMAIN}.refresh`;
+const REFRESH_EVERY = [
+  [5, "5 s"],
+  [10, "10 s"],
+  [15, "15 s"],
+  [20, "20 s"],
+  [25, "25 s"],
+  [30, "30 s"],
+  [60, "1 min"],
+  [600, "10 min"],
+];
+const REFRESH_DEFAULT = 30;
 // How long a save waits for RAMSES RF to finish reloading.
 const WRITE_WAIT_MS = 30000;
 const WRITE_RETRY_MS = 1500;
@@ -74,6 +88,11 @@ const BELL_PATH =
   "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32" +
   "V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 " +
   "2v1h16v-1l-2-2z";
+
+// Material "refresh".
+const REFRESH_PATH =
+  "M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 " +
+  "0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
 
 const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
 
@@ -835,7 +854,9 @@ class RamsesRfUiPanel extends HTMLElement {
     this._treeError = null;
     this._queued = false;
     this._drawer = new Drawer(STYLE);
+    this._drawnTab = null;
     this._lights = new PacketLights(this.shadowRoot);
+    this._turn = new RefreshTurn();
     this._wait = new ReloadWait();
     this._retry = null;
     // Taken off the page: nothing is loaded or drawn any more.
@@ -872,11 +893,23 @@ class RamsesRfUiPanel extends HTMLElement {
     // The buttons of the Gateways card: the one running, and its result.
     this._gatewayAction = { busy: null, note: null, error: null };
     this._timer = null;
+    // Chosen in this browser.
+    const every = localStorage.getItem(REFRESH_KEY);
+    this._refreshEvery = REFRESH_EVERY.some(([s]) => String(s) === every)
+      ? Number(every)
+      : REFRESH_DEFAULT;
     this._loading = false;
     this._settings = new SettingsView();
     this._onPop = (e) => this._popTab(e);
     this._onKey = (e) => {
       if (e.key === "Escape") this._closeDialog();
+    };
+    // The browser tab is hidden, or shown again.
+    this._onSeen = () => {
+      if (document.hidden) this._lights.stop();
+      if (this._unseen) return;
+      this._loadAnew();
+      this._refresh();
     };
   }
 
@@ -897,10 +930,13 @@ class RamsesRfUiPanel extends HTMLElement {
 
   /** Another tab: without the dialog and the errors of the one before. */
   _showTab(tab) {
+    const before = this._tab;
     this._tab = tab;
     this._noDialog();
     this._error = null;
     this._treeNote = null;
+    // Nothing was loaded meanwhile.
+    if (before === "settings") this._loadAnew();
   }
 
   /** Back or Forward between two tab entries of this panel. */
@@ -947,7 +983,7 @@ class RamsesRfUiPanel extends HTMLElement {
    */
   _refresh() {
     // An open settings form is never redrawn.
-    if (this._tab === "settings" || this._gone) return;
+    if (this._unseen || this._gone) return;
     if (this._inUse()) this._queueRefresh();
     else this._render(true);
   }
@@ -985,10 +1021,36 @@ class RamsesRfUiPanel extends HTMLElement {
     history.replaceState({ ...history.state, [TAB_STATE]: this._tab }, "");
     window.addEventListener("popstate", this._onPop);
     window.addEventListener("keydown", this._onKey);
+    document.addEventListener("visibilitychange", this._onSeen);
     this._gone = false;
     this._render();
-    this._timer = setInterval(() => this._load(), REFRESH_MS);
-    if (this._hass) this._load();
+    this._startTimer();
+    if (this._hass) this._loadAnew();
+  }
+
+  /** Refresh by itself, as often as chosen. */
+  _startTimer() {
+    clearInterval(this._timer);
+    this._timer = setInterval(() => this._poll(), this._refreshEvery * 1000);
+  }
+
+  /**
+   * Whether new data would not be seen: in a hidden browser tab, and on the
+   * Settings tab, which shows none of it.
+   */
+  get _unseen() {
+    return document.hidden || this._tab === "settings";
+  }
+
+  /** Load by itself: only when that is seen. */
+  _poll() {
+    if (!this._unseen) this._load();
+  }
+
+  /** Load after a pause: RAMSES RF gets its time to reload from now on. */
+  _loadAnew() {
+    this._wait = new ReloadWait();
+    this._load();
   }
 
   disconnectedCallback() {
@@ -999,12 +1061,16 @@ class RamsesRfUiPanel extends HTMLElement {
     this._lights.stop();
     window.removeEventListener("popstate", this._onPop);
     window.removeEventListener("keydown", this._onKey);
+    document.removeEventListener("visibilitychange", this._onSeen);
     this._settings.close();
   }
 
   async _load() {
     if (!this._hass || this._loading || this._gone) return;
     this._loading = true;
+    // The next one by itself: that long after this one.
+    this._startTimer();
+    this._turn.start(this.shadowRoot);
     // Home needs only the tree: draw it as soon as it is here.
     const learned = this._learned;
     const tree = this._hass
@@ -1044,10 +1110,11 @@ class RamsesRfUiPanel extends HTMLElement {
     } finally {
       await tree;
       this._loading = false;
+      this._turn.stop(this.shadowRoot);
       // RAMSES RF is reloading: ask again soon.
       clearTimeout(this._retry);
       if (this._wait.waiting && !this._gone)
-        this._retry = setTimeout(() => this._load(), RELOAD_RETRY_MS);
+        this._retry = setTimeout(() => this._poll(), RELOAD_RETRY_MS);
       this._refresh();
     }
   }
@@ -1151,7 +1218,7 @@ class RamsesRfUiPanel extends HTMLElement {
         this._noDialog();
       }
       for (const wait of [3000, 10000, 30000]) {
-        setTimeout(() => this._load(), wait);
+        setTimeout(() => this._poll(), wait);
       }
     } catch (err) {
       const text = errorText(err);
@@ -2605,7 +2672,15 @@ class RamsesRfUiPanel extends HTMLElement {
         ${this._narrow ? '<button class="icon" id="menu" title="Menu">☰</button>' : ""}
         <h1>RAMSES RF</h1>
         <span class="spacer"></span>
-        <button class="icon" id="refresh" title="Refresh">⟳</button>
+        <button class="icon" id="refresh" title="Refresh now" aria-label="Refresh now"><svg
+          viewBox="0 0 24 24" aria-hidden="true"><path d="${REFRESH_PATH}"/></svg></button>
+        <select id="refresh-every" aria-label="Automatic refresh"
+          title="How often this page refreshes by itself">${REFRESH_EVERY.map(
+            ([s, text]) =>
+              `<option value="${s}" ${
+                s === this._refreshEvery ? "selected" : ""
+              }>${text}</option>`,
+          ).join("")}</select>
       </header>
       <nav>
         <button class="tab ${home ? "on" : ""}" data-tab="home">Home${missing}</button>
@@ -2670,9 +2745,20 @@ class RamsesRfUiPanel extends HTMLElement {
         ${this._faked ? fakedDialog(this._hass, this._tree, this._faked) : ""}`
         }
       </main>`;
+    // What is scrolled sideways on a phone stays where it is: the tabs, and
+    // the list of the same tab.
+    const wide = ["nav", this._drawnTab === this._tab ? ".table-wrap" : null]
+      .filter(Boolean)
+      .map((sel) => [sel, this.shadowRoot.querySelector(sel)?.scrollLeft]);
     const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
     this._lights.update(this._hass);
     if (!drawn) return;
+    this._drawnTab = this._tab;
+    this._turn.show(this.shadowRoot);
+    for (const [sel, left] of wide) {
+      const el = left ? this.shadowRoot.querySelector(sel) : null;
+      if (el) el.scrollLeft = left;
+    }
 
     if (settings) {
       this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
@@ -2697,6 +2783,18 @@ class RamsesRfUiPanel extends HTMLElement {
         this._render();
         this._load();
       });
+    const every = root.getElementById("refresh-every");
+    if (every) {
+      noteOpening(every);
+      every.addEventListener("change", () => {
+        // Done choosing: let the view update again.
+        every.blur();
+        this._refreshEvery = Number(every.value);
+        localStorage.setItem(REFRESH_KEY, every.value);
+        this._startTimer();
+        this._load();
+      });
+    }
     root
       .getElementById("menu")
       ?.addEventListener("click", () =>
@@ -2854,6 +2952,16 @@ ${HOME_STYLE}
   }
   button:disabled { opacity: .5; cursor: default; }
   .icon { font-size: 20px; width: 40px; height: 40px; }
+  #refresh { display: grid; place-items: center; }
+  #refresh svg { width: 22px; height: 22px; fill: currentColor; }
+  #refresh-every {
+    font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
+    border: 1px solid currentColor; background: transparent; color: inherit;
+    opacity: .85;
+  }
+  #refresh-every option {
+    background: var(--card-background-color); color: var(--primary-text-color);
+  }
   nav {
     display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
     padding: 8px 16px;
