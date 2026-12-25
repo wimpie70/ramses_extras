@@ -924,12 +924,25 @@ export const systemName = (hass, sys) =>
     sys.id,
   );
 
-/** Chips to pick one controller, or all of them. */
-const systemPicker = (hass, systems, selected) => {
-  const chip = (id, label, extra) =>
+/**
+ * The count in the corner of a tab or controller button: the faked sensors
+ * a heads-up asks to power cycle a controller for. Nothing for none.
+ */
+export const missingCount = (n) => {
+  if (!n) return "";
+  const text = `${n} faked sensor${n === 1 ? "" : "s"} not detected: power cycle the controller`;
+  return `<span class="missing-count" role="img" title="${text}" aria-label="${text}">${n}</span>`;
+};
+
+/**
+ * Chips to pick one controller, or all of them.
+ * @param {string[]} [missingIn] The zones that miss their faked sensor.
+ */
+const systemPicker = (hass, systems, selected, missingIn = []) => {
+  const chip = (id, label, extra, corner = "") =>
     `<button class="filter ${selected === id ? "on" : ""}" data-system="${esc(
       id,
-    )}">${label}${extra ? ` <span>${extra}</span>` : ""}</button>`;
+    )}">${label}${extra ? ` <span>${extra}</span>` : ""}${corner}</button>`;
   return `<div class="filters system-picker">${chip(
     "all",
     "All controllers",
@@ -940,6 +953,7 @@ const systemPicker = (hass, systems, selected) => {
         sys.id,
         withId(systemName(hass, sys), sys.id),
         `🔥 ${heatingCount(hass, sys)}/${sys.zones.length}`,
+        missingCount(missingIn.filter((z) => z.startsWith(`${sys.id}_`)).length),
       ),
     )
     .join("")}</div>`;
@@ -1917,7 +1931,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     pick === "all" ? tree.systems : tree.systems.filter((s) => s.id === pick);
   const parts = shown.map((s) => systemCard(hass, s, { ...opts, many }));
   if (many && opts.controllerButtons !== false)
-    parts.unshift(systemPicker(hass, tree.systems, pick));
+    parts.unshift(systemPicker(hass, tree.systems, pick, opts.missingIn));
   // Only where the caller offers them (the panel, not the dashboard card).
   const tools = [];
   if (typeof opts.learned === "boolean")
@@ -2106,6 +2120,14 @@ export const HOME_STYLE = `
   .zone.heating { border-top-color: var(--state-climate-heat-color, #ff8100); }
   .zone.dhw { border-top-color: var(--info-color, #039be5); }
   .zone.missing-sensor { border-color: var(--error-color, #db4437); }
+  .tab, .filter { position: relative; }
+  .tab .missing-count, .filter .missing-count {
+    position: absolute; top: -4px; right: 0; box-sizing: border-box;
+    min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+    font-size: 11px; font-weight: 600; line-height: 16px; text-align: center;
+    background: var(--error-color, #db4437); color: #fff;
+  }
+  .filter .missing-count { top: -7px; right: -6px; }
   .zone-tools {
     display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
   }

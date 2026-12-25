@@ -42,6 +42,7 @@ const {
   fakedTypes,
   GATEWAY_ACTIONS,
   Drawer,
+  missingCount,
   PacketLights,
   ReloadWait,
   RELOAD_NOTE,
@@ -2583,6 +2584,7 @@ class RamsesRfUiPanel extends HTMLElement {
       .map((text) => `<div class="error">${esc(text)}</div>`)
       .join("");
     const waiting = this._wait.waiting ? RELOAD_NOTE : "";
+    const missing = missingCount(this._missingFaked().length);
 
     // Keep focus and caret in the search box across re-renders.
     const active = this.shadowRoot.activeElement;
@@ -2596,10 +2598,10 @@ class RamsesRfUiPanel extends HTMLElement {
         <button class="icon" id="refresh" title="Refresh">⟳</button>
       </header>
       <nav>
-        <button class="tab ${home ? "on" : ""}" data-tab="home">Home</button>
+        <button class="tab ${home ? "on" : ""}" data-tab="home">Home${missing}</button>
         <button class="tab ${
           this._tab === "devices" ? "on" : ""
-        }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}</button>
+        }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}</button>
         <button class="tab ${
           this._tab === "health" ? "on" : ""
         }" data-tab="health">Health <span>${healthCount}</span></button>

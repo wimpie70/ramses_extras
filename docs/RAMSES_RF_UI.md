@@ -106,6 +106,10 @@ A blue bell with a number on **Device management** means that so many new
 devices wait to be [accepted](#the-accept-order). It shows on every tab, and
 goes away once you have accepted or discarded them all.
 
+A red number in the corner of **Home** and **Device management** means that so
+many faked sensors are not detected, and that their controller needs a
+[power cycle](#power-cycle-the-controller).
+
 <a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="640" alt="The tabs of the panel: Device management with 24 devices and a blue bell with the number 2"/></a>
 
 ---
@@ -537,7 +541,11 @@ as a new device, a heads-up asks you to power cycle that controller:
   have a red edge;
 - in Device management, on the line of the controller.
 
-<a href="ramses-rf-ui/power-cycle.png"><img src="ramses-rf-ui/power-cycle.png" width="900" alt="The heads-up to power cycle a controller, above it on Home, with a red edge on the zone that misses its faked sensor"/></a>
+A red number counts the sensors it is about: in the corner of the **Home** and
+**Device management** tabs for all controllers, and at the top of Home on the button
+of each controller, when there are several.
+
+<a href="ramses-rf-ui/power-cycle.png"><img src="ramses-rf-ui/power-cycle.png" width="900" alt="The heads-up to power cycle a controller, above it on Home, with a red edge on the zone that misses its faked sensor, and a red 1 on the tabs and on the button of the controller"/></a>
 
 1. Switch the controller off and on again.
 2. Click **I have power cycled my controller**. The heads-up goes away, also in

@@ -995,6 +995,84 @@ describe('Device management', () => {
       confirmed.mockRestore();
     });
 
+    describe('is counted in the corner', () => {
+      const water = { ...missing, id: WATER, name: '', zone: `${CTL}_HW` };
+      const other = { ...missing, id: '03:000009', zone: `${OTHER}_02` };
+      const count = (sel) => root.querySelector(`${sel} .missing-count`)?.textContent ?? null;
+      /** On the tabs, and on the buttons of the controllers (only on Home). */
+      const onTabs = () =>
+        ['home', 'devices', 'health', 'settings'].map((t) => count(`[data-tab="${t}"]`));
+      const onButtons = () => ['all', CTL, OTHER].map((id) => count(`[data-system="${id}"]`));
+
+      beforeEach(() => {
+        tree.faked_restorable = [missing, water, other, { ...was, id: '03:000008', seen: true }];
+      });
+
+      test('of Home and Device management, and of each controller', async () => {
+        await openPanel();
+        expect(onTabs()).toEqual(['3', '3', null, null]);
+        expect(onButtons()).toEqual([null, '2', '1']);
+        const says = (sel) =>
+          root.querySelector(`${sel} .missing-count`).getAttribute('aria-label');
+        expect(says('[data-tab="home"]')).toBe(
+          '3 faked sensors not detected: power cycle the controller'
+        );
+        expect(says(`[data-system="${OTHER}"]`)).toBe(
+          '1 faked sensor not detected: power cycle the controller'
+        );
+
+        // Also of the controllers that are not looked at now.
+        await click(`[data-system="${OTHER}"]`);
+        expect(onButtons()).toEqual([null, '2', '1']);
+        for (const tab of ['devices', 'health']) {
+          await click(`[data-tab="${tab}"]`);
+          expect(onTabs()).toEqual(['3', '3', null, null]);
+        }
+      });
+
+      test('until that controller was power cycled', async () => {
+        answers['faked/power_cycled'] = async () => {
+          const rest = tree.faked_restorable.map((s) =>
+            s.zone.startsWith(CTL) ? { ...s, missing: false } : s
+          );
+          tree = { ...tree, faked_restorable: rest };
+        };
+        await openPanel();
+        await click('[data-power-cycled]');
+        expect(sent).toEqual([PRESSED]);
+        expect(onTabs()).toEqual(['1', '1', null, null]);
+        expect(onButtons()).toEqual([null, null, '1']);
+      });
+
+      test('not when there is nothing to power cycle for', async () => {
+        tree.faked_restorable = [
+          { ...missing, missing: false },
+          { ...was, lost: true },
+        ];
+        await openPanel();
+        expect(root.querySelectorAll('[data-system]')).toHaveLength(3);
+        expect(root.querySelector('.missing-count')).toBeNull();
+      });
+
+      test('in the colour of the heads-up', async () => {
+        await openPanel();
+        const css = [...root.querySelectorAll('style')].map((el) => el.textContent).join('');
+        const rule = (sel) => css.split(sel)[1].split('}')[0];
+        const colour = /var\(--error-color, #\w+\)/;
+        const wanted = rule('.note.missing-faked {').match(colour)[0];
+        expect(rule('.tab .missing-count, .filter .missing-count {')).toContain(
+          `background: ${wanted}`
+        );
+      });
+
+      test('not on the dashboard', () => {
+        const card = document.createElement('div');
+        card.innerHTML = renderHome(hass, tree, null);
+        expect(card.querySelectorAll('[data-system]')).toHaveLength(3);
+        expect(card.querySelector('.missing-count')).toBeNull();
+      });
+    });
+
     test('is not on the dashboard, which has no buttons for it', () => {
       const card = document.createElement('div');
       card.innerHTML = renderHome(hass, tree, null);

@@ -307,7 +307,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     reports the sensor. When its zone is back in the schema for 5 minutes
     without it, the zone gets a red edge and a heads-up on the controller,
     on Home and in Device management, asks you to power cycle the
-    controller. One that is not reported for a month is **lost**: an
+    controller. A red number on these two tabs and on the controller's
+    button on Home counts them. One that is not reported for a month is
+    **lost**: an
     alert says so, and **Forget** gets rid of it. Binding, sending and
     removing are the `ramses_cc` actions
     `bind_device`, `put_room_temp`, `put_dhw_temp` and `remove_device`. The
