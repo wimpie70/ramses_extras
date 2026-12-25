@@ -147,9 +147,10 @@ documented in PR 417 itself.
      subscriptions for readings; polling only as fallback;
   4. RF airtime is a budget — passive dashboard reads must never
      trigger active interrogation of devices.
-  Note: PR 421 (configurable refresh intervals) is a stopgap on this
-  path — review feedback should point at the visibility/event-driven
-  direction.
+  Note: PR 421 implements the visibility-aware part of this (no
+  loading, drawing or polling in hidden browser tabs or on the
+  settings tab, catch-up on return, configurable interval) — what
+  remains for later is the push-over-poll direction.
 - Decide how dashboard views and standalone cards share code
   (embed same web components? duplicated? — one source of truth
   preferred).
@@ -257,7 +258,7 @@ still open.
 | step | task | owner | depends on | issue | PR |
 |---|---|---|---|---|---|
 | 1a | [x] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 (M) |
-| 1b | [ ] Merge PR 419, then 420 | W | 1a | #418 | #419, #420 |
+| 1b | [ ] Merge PR 419, then 420 (420 needs T's conflict resolution vs 417 first) | W | 1a | #418 | #419 (M), #420 |
 | 1c | [ ] Merge PR 421 with the visibility question settled | W+T | — (independent) | — | #421 |
 | 1d | [ ] Ventilation/device fixes of issue 416 land — W takes the HVAC part, starting after the merges | W | 1a, 1b | #416 | — |
 | 1f | [ ] Real-world validation of faking on real controllers before building further on it | W + early adopters | 1a, 1b | — | — |
