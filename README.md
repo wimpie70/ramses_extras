@@ -304,8 +304,12 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     not. After the system schema was cleared, **Restore faked** on the
     device puts the sensor back in its zone, with the Home Assistant sensor
     it had: no need to bind it again. It is there as soon as the controller
-    reports the sensor. One that is not reported for a month is **lost**: an
-    alert says so, and **Forget** gets rid of it. Binding, sending and removing are the `ramses_cc` actions
+    reports the sensor. When its zone is back in the schema for 5 minutes
+    without it, the zone gets a red edge and a heads-up on the controller,
+    on Home and in Device management, asks you to power cycle the
+    controller. One that is not reported for a month is **lost**: an
+    alert says so, and **Forget** gets rid of it. Binding, sending and
+    removing are the `ramses_cc` actions
     `bind_device`, `put_room_temp`, `put_dhw_temp` and `remove_device`. The
     gateway must be an evofw3 type: a Honeywell HGI80 cannot do this.
   - **M mark**: a device changed by hand in the panel (put in a zone,

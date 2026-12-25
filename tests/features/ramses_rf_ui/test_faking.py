@@ -35,6 +35,7 @@ ws_faked_bind = inspect.unwrap(websocket_commands.ws_faked_bind)
 ws_faked_source = inspect.unwrap(websocket_commands.ws_faked_source)
 ws_faked_restore = inspect.unwrap(websocket_commands.ws_faked_restore)
 ws_faked_forget = inspect.unwrap(websocket_commands.ws_faked_forget)
+ws_faked_power_cycled = inspect.unwrap(websocket_commands.ws_faked_power_cycled)
 
 
 def _schema() -> dict[str, Any]:
@@ -1099,6 +1100,7 @@ async def test_a_faked_sensor_is_restored_after_the_schema_was_cleared() -> None
         # Not reported since the first check without it.
         "seen": False,
         "lost": False,
+        "missing": False,
         "since": (house.now - timedelta(minutes=1)).isoformat(),
     }
     assert (water["id"], water["kind"]) == (WATER, "dhw")
@@ -1391,12 +1393,15 @@ async def test_ws_discovery_devices_with_what_was_faked() -> None:
     assert _rows(house, other).keys() == {VALVE}
 
 
-@pytest.mark.parametrize("run", [ws_faked_restore, ws_faked_forget])
+@pytest.mark.parametrize(
+    "run", [ws_faked_restore, ws_faked_forget, ws_faked_power_cycled]
+)
 async def test_restore_and_forget_while_the_feature_is_off(run: Any) -> None:
     # Arrange
     house = _House(_cleared())
     conn = _Connection()
     msg = {"id": 1, "device_id": ROOM, "zone_id": f"{CTL}_00", "source": HALL}
+    msg["controller_id"] = CTL
 
     # Act
     await run(house.hass, conn, msg)
@@ -1487,3 +1492,213 @@ async def test_the_zone_a_sensor_was_in_is_remembered() -> None:
     house.entry.options = {"schema": _schema()}
     await house.check(feed)
     assert [s["zone"] for s in feed.restorable({})] == [f"{CTL}_00", f"{CTL}_HW"]
+
+
+# ---- A zone that is back without its faked sensor ----------------------
+
+
+def _with(
+    zones: dict[str, Any] | None = None, *, hot_water: bool = False
+) -> dict[str, Any]:
+    """Return a schema that was cleared, with only these zones back."""
+    schema = _cleared()
+    schema[CTL]["zones"] = zones or {}
+    schema[CTL].pop("stored_hotwater", None)
+    if hot_water:
+        schema[CTL]["stored_hotwater"] = {"hotwater_valve": "13:000001"}
+    return schema
+
+
+async def _reset(schema: dict[str, Any]) -> tuple[_House, Any]:
+    """Return a house whose schema was cleared, and is this one now."""
+    house = _House(_placed())
+    _with_layout(house)
+    feed = house.feed({ROOM: HALL, WATER: HALL})
+    await house.check(feed)
+    house.entry.options = {"schema": schema}
+    return house, feed
+
+
+def _missing(house: _House) -> list[str]:
+    """Return the sensors the panel asks to power cycle a controller for."""
+    return [s["id"] for s in _tree(house)["faked_restorable"] if s["missing"]]
+
+
+async def _power_cycled(house: _House, controller: str = CTL) -> None:
+    conn = _Connection()
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        msg = {"id": 1, "controller_id": controller}
+        await ws_faked_power_cycled(house.hass, conn, msg)
+    assert (conn.results, conn.errors) == ([None], [])
+
+
+async def test_a_zone_misses_its_sensor_5_minutes_after_it_is_back() -> None:
+    # Arrange: the controller is back, but none of its zones
+    house, feed = await _reset(_with())
+    await house.check(feed, 60)
+    assert _missing(house) == []
+
+    # Act / Assert: the zone is detected, and then the hot water too
+    house.entry.options = {"schema": _with({"00": {}})}
+    await house.check(feed)
+    assert _missing(house) == []
+    house.entry.options = {"schema": _with({"00": {}}, hot_water=True)}
+    await house.check(feed, 4)
+    assert _missing(house) == []
+    await house.check(feed, 1)
+    assert _missing(house) == [ROOM]
+    await house.check(feed, 4)
+    assert _missing(house) == [ROOM, WATER]
+
+    # Gone again: the zone at once, and it starts anew when it is back
+    house.entry.options = {"schema": _with()}
+    assert _missing(house) == []
+    await house.check(feed)
+    house.entry.options = {"schema": _with({"00": {}})}
+    await house.check(feed, 4)
+    assert _missing(house) == []
+
+
+@pytest.mark.parametrize(
+    "zone", [{"sensor": VALVE, "actuators": [VALVE]}, {"sensor": THERMOSTAT}]
+)
+async def test_missing_also_when_the_zone_has_another_sensor(
+    zone: dict[str, Any],
+) -> None:
+    house, feed = await _reset(_with({"00": zone}))
+    await house.check(feed)
+    await house.check(feed, 5)
+    assert _missing(house) == [ROOM]
+
+
+async def test_not_missing_once_it_is_detected() -> None:
+    # Arrange
+    house, feed = await _reset(_with({"00": {}}))
+    await house.check(feed)
+    await house.check(feed, 5)
+    assert _missing(house) == [ROOM]
+
+    # Act: ramses_rf hears it; it is not accepted yet
+    heard = house.now.astimezone().replace(tzinfo=None).isoformat()
+    _rows(house, {"device_id": ROOM, "status": "new", "last_seen": heard})
+
+    # Assert: at once, not only at the next check
+    assert (_missing(house), _state_of(house)) == ([], SEEN)
+
+    # After a restart it is not heard yet, but it still waits to be accepted
+    _rows(house)
+    waits = {**_with({"00": {}}), "device_comments": {ROOM: "new"}}
+    house.entry.options = {"schema": waits}
+    assert _missing(house) == []
+    await house.check(feed, 10)
+    house.entry.options = {"schema": _with({"00": {}})}
+    assert _missing(house) == []
+
+    # Accepted, as a real sensor
+    house.entry.options = {"schema": _with({"00": {"sensor": ROOM}})}
+    await house.check(feed, 10)
+    assert _missing(house) == []
+
+
+async def test_not_missing_when_it_is_lost_forgotten_or_removed() -> None:
+    # Arrange
+    house, feed = await _reset(_with({"00": {}}, hot_water=True))
+    await house.check(feed)
+    house.coordinator.removed_devices.add(WATER)
+    await house.check(feed, 5)
+    assert _missing(house) == [ROOM]
+
+    # Act / Assert
+    await house.check(feed, 30 * DAYS)
+    assert (_missing(house), _state_of(house)) == ([], IS_LOST)
+    house, feed = await _reset(_with({"00": {}}))
+    await house.check(feed)
+    await house.check(feed, 5)
+    await feed.async_forget(ROOM)
+    assert _missing(house) == []
+
+
+async def test_power_cycled_is_for_the_sensors_of_that_controller() -> None:
+    # Arrange: one under each of two controllers
+    other = "34:000002"
+    house = _House(_placed())
+    _with_layout(house)
+    house.entry.options["schema"][CTL2] = {"zones": {"00": {"sensor": other}}}
+    house.entry.options["schema"][other] = {"_class": "RND", "_faked": True}
+    feed = house.feed({})
+    await house.check(feed)
+    house.entry.options = {"schema": {**_with({"00": {}}), CTL2: {"zones": {"00": {}}}}}
+    await house.check(feed)
+    await house.check(feed, 5)
+    assert _missing(house) == [ROOM, other]
+
+    # Act
+    await _power_cycled(house, CTL2)
+
+    # Assert
+    assert _missing(house) == [ROOM]
+
+
+async def test_power_cycled_is_not_for_a_zone_that_comes_back_later() -> None:
+    # Arrange: the button is pressed before the hot water is back
+    house, feed = await _reset(_with({"00": {}}))
+    await house.check(feed)
+    await house.check(feed, 5)
+    await _power_cycled(house)
+
+    # Act
+    house.entry.options = {"schema": _with({"00": {}}, hot_water=True)}
+    await house.check(feed)
+    await house.check(feed, 5)
+
+    # Assert
+    assert _missing(house) == [WATER]
+
+
+async def test_after_a_power_cycle_the_rest_of_the_flow_goes_on() -> None:
+    # Arrange
+    house, feed = await _reset(_with({"00": {}}))
+    await house.check(feed)
+    await house.check(feed, 5)
+
+    # Act
+    await _power_cycled(house)
+
+    # Assert: not asked again, also over a restart, but not forgotten
+    assert (_missing(house), _state_of(house)) == ([], WAITING)
+    house.store.async_load.return_value = house.store.async_save.await_args.args[0]
+    feed = house.feed({})
+    with patch.object(faking, "async_track_time_interval"):
+        await feed.async_start()
+    await house.check(feed, 60)
+    await house.check(feed, 60)
+    assert _missing(house) == []
+    # Nothing reports it for a month: lost, as always
+    await house.check(feed, 30 * DAYS)
+    assert _state_of(house) == IS_LOST
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_asks_again_when_it_was_detected_and_is_gone_again(listed: bool) -> None:
+    # Arrange: detected after the power cycle: accepted, or only heard
+    house, feed = await _reset(_with({"00": {}}))
+    await house.check(feed)
+    await house.check(feed, 5)
+    await _power_cycled(house)
+    if listed:
+        house.entry.options = {"schema": _cleared(ROOM, _class="THM")}
+        await house.check(feed)
+    else:
+        last = (house.now + timedelta(seconds=30)).astimezone().replace(tzinfo=None)
+        _rows(house, {"device_id": ROOM, "last_seen": last.isoformat()})
+        await house.check(feed)
+        assert _state_of(house) == SEEN
+
+    # Act: another reset; or RAMSES RF reloads, and forgets what it heard
+    _rows(house)
+    house.entry.options = {"schema": _with({"00": {}})}
+    await house.check(feed)
+    await house.check(feed, 5)
+
+    # Assert
+    assert _missing(house) == [ROOM]

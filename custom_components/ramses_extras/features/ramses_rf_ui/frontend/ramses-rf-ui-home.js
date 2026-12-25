@@ -835,7 +835,9 @@ const zoneBox = (hass, zone, opts = {}) => {
       : "";
   return `<div class="zone ${zone.learned ? "learned-zone" : ""} ${heating ? "heating" : ""} ${
     unavailable ? "unavailable" : ""
-  } ${opts.arrange ? "arranging" : ""}" data-drop-zone="${esc(zone.id)}" ${
+  } ${opts.arrange ? "arranging" : ""} ${
+    opts.missing ? "missing-sensor" : ""
+  }" data-drop-zone="${esc(zone.id)}" ${
     opts.arrange ? `draggable="true" data-drag-zone="${esc(zone.id)}"` : ""
   }>
       ${arrange}${tools}
@@ -888,10 +890,10 @@ const zoneBox = (hass, zone, opts = {}) => {
     </div>`;
 };
 
-const dhwBox = (hass, dhw, edit = false) => {
+const dhwBox = (hass, dhw, edit = false, missing = false) => {
   const r = readings(statesOf(hass, dhw.entities));
   const w = r.waterHeater;
-  return `<div class="zone dhw">
+  return `<div class="zone dhw ${missing ? "missing-sensor" : ""}">
       <div class="zone-head ${w ? "click" : ""}" ${moreInfo(w)}>
         <div>
           <div class="zone-name">${esc(nameOf(w, "Hot water"))}</div>
@@ -1074,6 +1076,7 @@ const systemCard = (hass, sys, opts = {}) => {
   const heatingZones = heatingCount(hass, sys);
   const name = sys.schema_name || nameOf(c, "Controller");
   return `<section class="system">
+      ${opts.noteOf?.(sys.id) ?? ""}
       <div class="system-head ${c ? "click" : ""}" ${moreInfo(c)}>
         <span class="dtype big-type">${esc(sys.type || "CTL")}</span>
         <div class="system-title">
@@ -1114,12 +1117,17 @@ const systemCard = (hass, sys, opts = {}) => {
               edit,
               controller: sys.id,
               arrange: arranging,
+              missing: opts.missingIn?.includes(z.id),
               first: n === 0,
               last: n === sys.zones.length - 1,
             }),
           )
           .join("")}
-        ${sys.dhw ? dhwBox(hass, sys.dhw, edit) : ""}
+        ${
+          sys.dhw
+            ? dhwBox(hass, sys.dhw, edit, opts.missingIn?.includes(`${sys.id}_HW`))
+            : ""
+        }
       </div>`
           : `<p class="muted no-zones">No zones yet.</p>`
       }
@@ -2097,6 +2105,7 @@ export const HOME_STYLE = `
   }
   .zone.heating { border-top-color: var(--state-climate-heat-color, #ff8100); }
   .zone.dhw { border-top-color: var(--info-color, #039be5); }
+  .zone.missing-sensor { border-color: var(--error-color, #db4437); }
   .zone-tools {
     display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
   }

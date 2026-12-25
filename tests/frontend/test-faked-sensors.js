@@ -879,6 +879,130 @@ describe('Device management', () => {
     });
   });
 
+  describe('a zone that is back without its faked sensor', () => {
+    const OTHER = '01:200000';
+    const missing = { ...was, seen: false, lost: false, missing: true };
+    const alerts = (at = root) => [...at.querySelectorAll('[role="alert"]')];
+    const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+    const red = () => [...root.querySelectorAll('.missing-sensor')].map((z) => z.dataset.dropZone);
+    const section = (id) =>
+      [...root.querySelectorAll('section.system')].find((s) => s.textContent.includes(id));
+    const PRESSED = { type: `${WS}/faked/power_cycled`, controller_id: CTL };
+
+    beforeEach(() => {
+      tree = { ...makeTree(), faked_restorable: [missing] };
+      const [system] = tree.systems;
+      tree.systems.push({
+        ...system,
+        id: OTHER,
+        main: false,
+        zones: [{ ...system.zones[2], id: `${OTHER}_02` }],
+      });
+      found = [seen(CTL), seen(OTHER), seen('34:000001')];
+    });
+
+    test('asks on Home, above that controller, with a red zone', async () => {
+      await openPanel();
+      expect(alerts()).toHaveLength(1);
+      expect(section(CTL).firstElementChild).toBe(alerts()[0]);
+      expect(text(alerts()[0])).toContain(
+        'Please power cycle this controller, to have its faked sensor detected again:'
+      );
+      expect(text(alerts()[0].querySelector('li'))).toBe(`Bath ${ROOM}, in zone 02 Forget`);
+      expect(red()).toEqual([`${CTL}_02`]);
+      // Nothing to just hide it.
+      expect([...alerts()[0].querySelectorAll('button')].map(text)).toEqual([
+        'Forget',
+        'I have power cycled my controller',
+      ]);
+    });
+
+    test('asks in Device management, on the line of that controller', async () => {
+      await openTab('devices');
+      const rows = [...root.querySelectorAll('tbody tr')];
+      const asks = rows.findIndex((r) => alerts(r).length);
+      expect(alerts()).toHaveLength(1);
+      expect(rows).toHaveLength(4);
+      expect(rows[asks - 1].cells[0].textContent).toContain(CTL);
+      // Only there: Health also lists it, for another reason.
+      found[0] = seen(CTL, { status: 'lost' });
+      await click('[data-tab="health"]');
+      await panel._load();
+      expect(root.querySelector('tbody').textContent).toContain(CTL);
+      expect(alerts()).toEqual([]);
+    });
+
+    test('asks once for the room and hot water sensors of a controller', async () => {
+      const water = { ...missing, id: WATER, name: '', zone: `${CTL}_HW` };
+      const other = { ...missing, id: '03:000009', zone: `${OTHER}_02` };
+      tree.faked_restorable = [missing, water, other];
+      await openPanel();
+      expect(alerts()).toHaveLength(2);
+      const [mine, others] = [alerts(section(CTL)), alerts(section(OTHER))];
+      expect(text(mine[0])).toContain('to have its faked sensors detected again');
+      expect([...mine[0].querySelectorAll('li')].map(text)).toEqual([
+        `Bath ${ROOM}, in zone 02 Forget`,
+        `${WATER}, in the hot water Forget`,
+      ]);
+      expect(text(others[0].querySelector('li'))).toContain('03:000009');
+      expect(section(CTL).querySelector('.zone.dhw').className).toContain('missing-sensor');
+      expect(section(OTHER).querySelector('.zone.dhw').className).not.toContain('missing-sensor');
+    });
+
+    test('has no heads-up or red zone for one that is not missing', async () => {
+      tree.faked_restorable = [{ ...missing, missing: false }];
+      await openPanel();
+      expect(alerts()).toEqual([]);
+      expect(red()).toEqual([]);
+      await click('[data-tab="devices"]');
+      expect(alerts()).toEqual([]);
+    });
+
+    test.each(['home', 'devices'])('is gone once the power cycle is confirmed: %s', async (tab) => {
+      answers['faked/power_cycled'] = async () => {
+        tree = { ...tree, faked_restorable: [{ ...missing, missing: false }] };
+      };
+      await openTab(tab);
+      await click('[data-power-cycled]');
+      expect(sent).toEqual([PRESSED]);
+      expect(alerts()).toEqual([]);
+      expect(red()).toEqual([]);
+    });
+
+    test('stays, and says why, when that was not saved', async () => {
+      let refuse;
+      answers['faked/power_cycled'] = () =>
+        new Promise((_, reject) => {
+          refuse = () => reject({ message: 'Not running' });
+        });
+      await openPanel();
+      await click('[data-power-cycled]');
+      // Not twice.
+      expect(root.querySelector('[data-power-cycled]').disabled).toBe(true);
+      refuse();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(root.querySelector('.error').textContent).toBe(`Controller ${CTL}: Not running`);
+      expect(root.querySelector('[data-power-cycled]').disabled).toBe(false);
+      expect(alerts()).toHaveLength(1);
+    });
+
+    test.each(['home', 'devices'])('can be forgotten there, after a warning: %s', async (tab) => {
+      const confirmed = jest.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      await openTab(tab);
+      await click('[role="alert"] [data-action="forget"]');
+      expect(confirmed.mock.calls[0][0]).toContain(`Forget the faked sensor ${ROOM}?`);
+      expect(sent).toEqual([{ type: `${WS}/faked/forget`, device_id: ROOM }]);
+      confirmed.mockRestore();
+    });
+
+    test('is not on the dashboard, which has no buttons for it', () => {
+      const card = document.createElement('div');
+      card.innerHTML = renderHome(hass, tree, null);
+      expect(alerts(card)).toEqual([]);
+      expect(card.querySelector('.missing-sensor')).toBeNull();
+    });
+  });
+
   test('says that it was not restored, also on the tab opened meanwhile', async () => {
     tree = { ...makeTree(), faked_restorable: [was] };
     found = [wasSeen('accepted')];

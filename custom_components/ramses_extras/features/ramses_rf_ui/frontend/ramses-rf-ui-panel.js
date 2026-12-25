@@ -104,7 +104,7 @@ const ACTIONS = {
       "entities stay in Home Assistant: delete the device there if you do " +
       "not need it any more.",
   },
-  // Of a lost faked sensor: not a device of ramses_cc.
+  // Of a lost or missing faked sensor: not a device of ramses_cc.
   forget: {
     label: "Forget",
     confirm:
@@ -114,6 +114,15 @@ const ACTIONS = {
       "Home Assistant sensor. After that it is gone for good, and shows as " +
       "a new, real device.\n\nIf the controller still has it, unbind it there.",
   },
+};
+
+/** A faked sensor that is gone, and its zone, as `<li>` text. */
+const goneFaked = (s, words) => {
+  const index = s.zone.split("_")[1];
+  const place = index === "HW" ? "the hot water" : `zone ${index}`;
+  return `${s.name ? `${esc(s.name)} ` : ""}<span class="mono">${esc(
+    s.id,
+  )}</span>, ${words} ${esc(place)}`;
 };
 
 const ago = (iso) => {
@@ -2283,13 +2292,12 @@ class RamsesRfUiPanel extends HTMLElement {
     const lost = this._lostFaked().filter((s) => !this._lostDismissed.has(s.id));
     if (!lost.length) return "";
     const list = lost
-      .map((s) => {
-        const [ctl, index] = s.zone.split("_");
-        const place = index === "HW" ? "the hot water" : `zone ${index}`;
-        return `<li>${s.name ? `${esc(s.name)} ` : ""}<span class="mono">${esc(
-          s.id,
-        )}</span>, last seen in ${esc(place)} of <span class="mono">${esc(ctl)}</span></li>`;
-      })
+      .map(
+        (s) =>
+          `<li>${goneFaked(s, "last seen in")} of <span class="mono">${esc(
+            s.zone.split("_")[0],
+          )}</span></li>`,
+      )
       .join("");
     return `<div class="note heads-up lost-faked" role="alert"><div>
       <strong>Faked sensor lost</strong><ul>${list}</ul>
@@ -2300,6 +2308,59 @@ class RamsesRfUiPanel extends HTMLElement {
       <button class="act" data-dismiss-lost-note
         title="Hide this. The sensor is not forgotten.">Dismiss</button>
     </div>`;
+  }
+
+  /** The faked sensors whose zone is back, but that are not detected yet. */
+  _missingFaked() {
+    return (this._tree?.faked_restorable ?? []).filter((s) => s.missing);
+  }
+
+  /**
+   * The heads-up for a controller with a zone that is back, but without
+   * the faked sensor it had, or nothing. It stays until the user says that
+   * the controller was power cycled, or the sensor is detected.
+   */
+  _powerCycleNote(ctl) {
+    const missing = this._missingFaked().filter((s) =>
+      s.zone.startsWith(`${ctl}_`),
+    );
+    if (!missing.length) return "";
+    const list = missing
+      .map(
+        (s) =>
+          `<li>${goneFaked(s, "in")} <button class="act" data-action="forget"
+            data-id="${esc(s.id)}" ${this._busy.has(s.id) ? "disabled" : ""}>Forget</button></li>`,
+      )
+      .join("");
+    return `<div class="note heads-up missing-faked" role="alert"><div>
+      <strong>Please power cycle this controller, to have its faked
+      ${missing.length > 1 ? "sensors" : "sensor"} detected again:</strong>
+      <ul>${list}</ul>
+      The zone is back in the system schema, but the sensor is not. It usually
+      is detected after a power cycle: then use <b>Restore faked</b>. If the
+      controller no longer has it, use <b>Forget</b>.</div>
+      <button class="act" data-power-cycled="${esc(ctl)}" ${
+        this._busy.has(ctl) ? "disabled" : ""
+      }>I have power cycled my controller</button>
+    </div>`;
+  }
+
+  /** Do not ask to power cycle this controller any more. */
+  async _powerCycled(ctl) {
+    this._busy.add(ctl);
+    this._render();
+    try {
+      await this._write({
+        type: "ramses_extras/ramses_rf_ui/faked/power_cycled",
+        controller_id: ctl,
+      });
+      this._error = null;
+    } catch (err) {
+      this._error = `Controller ${ctl}: ${errorText(err)}`;
+    } finally {
+      this._busy.delete(ctl);
+      await this._load();
+    }
   }
 
   /** The heads-up itself, or nothing when no device needs it. */
@@ -2438,8 +2499,10 @@ class RamsesRfUiPanel extends HTMLElement {
       )
       .join("");
     const name = this._nameOf(d.device_id) || d.name;
+    const note =
+      this._tab === "devices" ? this._powerCycleNote(d.device_id) : "";
     return `
-      <tr>
+      <tr ${note ? 'class="noted"' : ""}>
         <td>${
           name
             ? `<div class="dev-name">${esc(name)}</div>
@@ -2470,7 +2533,7 @@ class RamsesRfUiPanel extends HTMLElement {
         <td class="actions">${
           busy ? (isNew ? "" : "…") : weakButtons + (isNew ? "" : buttons)
         }</td>
-      </tr>`;
+      </tr>${note ? `<tr><td class="row-note" colspan="8">${note}</td></tr>` : ""}`;
   }
 
   /** The devices of the Device management or Health tab. */
@@ -2567,6 +2630,8 @@ class RamsesRfUiPanel extends HTMLElement {
                   this._system,
                   {
                     editable: Boolean(this._hass?.user?.is_admin),
+                    noteOf: (ctl) => this._powerCycleNote(ctl),
+                    missingIn: this._missingFaked().map((s) => s.zone),
                     assign: this._assign,
                     addZone: this._addZone,
                     renameZone: this._renameZone,
@@ -2722,6 +2787,13 @@ class RamsesRfUiPanel extends HTMLElement {
         this._dismissLostNote();
         this._render();
       });
+    root
+      .querySelectorAll("[data-power-cycled]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._powerCycled(b.dataset.powerCycled),
+        ),
+      );
     root.querySelectorAll("[data-fix-gateway]").forEach((b) =>
       b.addEventListener("click", () =>
         this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
@@ -2819,7 +2891,7 @@ ${HOME_STYLE}
     border-color: var(--primary-color); color: var(--primary-color);
   }
   .table-wrap {
-    overflow-x: auto;
+    overflow-x: auto; container-type: inline-size;
     background: var(--card-background-color);
     border-radius: var(--ha-card-border-radius, 12px);
     border: 1px solid var(--divider-color);
@@ -2829,7 +2901,13 @@ ${HOME_STYLE}
     text-align: left; padding: 10px 12px; vertical-align: middle;
     border-bottom: 1px solid var(--divider-color);
   }
-  tr:last-child td { border-bottom: none; }
+  tr:last-child td, tr.noted td { border-bottom: none; }
+  /* As wide as what is in view: the table itself can be wider. */
+  .row-note { padding-top: 0; }
+  .row-note .note {
+    position: sticky; left: 12px; margin: 0; box-sizing: border-box;
+    width: calc(100cqw - 24px);
+  }
   th {
     font-weight: 500; font-size: 12px; text-transform: uppercase;
     color: var(--secondary-text-color);
@@ -2856,7 +2934,11 @@ ${HOME_STYLE}
     border-left-color: var(--warning-color, #ffa600);
   }
   .note.heads-up > div { flex: 1; min-width: 0; }
-  .lost-faked ul { margin: 4px 0; padding-left: 20px; }
+  .lost-faked ul, .missing-faked ul { margin: 4px 0; padding-left: 20px; }
+  .note.missing-faked {
+    flex-wrap: wrap; border-left-color: var(--error-color, #db4437);
+  }
+  .note.missing-faked > div { flex-basis: 260px; }
   .chip {
     display: inline-block; font-size: 12px; padding: 1px 8px;
     margin: 1px 2px 1px 0; border-radius: 10px;

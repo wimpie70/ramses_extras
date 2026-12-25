@@ -505,7 +505,8 @@ every faked sensor that was in a zone: its id, device type, name and zone, and
 
 1. Wait until the controller reports the sensor again: RAMSES RF then lists it as
    a real one, in its zone or under _Other devices_. **Sync topology** on the
-   gateway (HGI) speeds that up.
+   gateway (HGI) can speed that up. If it is not reported, you are asked to
+   [power cycle the controller](#power-cycle-the-controller).
 2. Click **Restore faked** on the sensor: the orange icon at the right in its zone
    (picture below), or the button under _Other devices_, in Device management and
    in Health. Whether it is new, accepted or removed there does not matter.
@@ -524,6 +525,33 @@ RF integration once in Home Assistant.
 
 A sensor that you removed with **Remove** is not offered. A new faked sensor is
 remembered within a minute after it is bound.
+
+##### Power cycle the controller
+
+After a schema reset, RAMSES RF finds the zones again, but a controller does not
+always report the faked sensor by itself. When a zone (or the hot water) is back in
+the system schema for **5 minutes** and its faked sensor is not detected, not even
+as a new device, a heads-up asks you to power cycle that controller:
+
+- on Home, in the section of the controller, above its name. The zones it is about
+  have a red edge;
+- in Device management, on the line of the controller.
+
+<a href="ramses-rf-ui/power-cycle.png"><img src="ramses-rf-ui/power-cycle.png" width="900" alt="The heads-up to power cycle a controller, above it on Home, with a red edge on the zone that misses its faked sensor"/></a>
+
+1. Switch the controller off and on again.
+2. Click **I have power cycled my controller**. The heads-up goes away, also in
+   other browsers and after a restart of Home Assistant. There is no other way to
+   hide it, but it also goes away by itself when the sensor is detected.
+3. When the controller reports the sensor, use **Restore faked** as above.
+
+Nothing is added to the system schema until the controller reports the sensor. If
+it no longer has the sensor, for example because you reset the zone on it, click
+**Forget** in the heads-up, and [add and bind a new one](#faked-sensors).
+
+If the sensor is still not reported, nothing more is asked, and it is lost after
+one month. When it was detected and disappears again, for example after another
+schema reset, the heads-up is back.
 
 ##### Lost, and forgotten
 
