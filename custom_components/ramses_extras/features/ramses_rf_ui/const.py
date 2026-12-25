@@ -90,6 +90,7 @@ RAMSES_RF_UI_WEBSOCKET_COMMANDS: dict[str, str] = {
     "faked_source": "ramses_extras/ramses_rf_ui/faked/source",
     "faked_restore": "ramses_extras/ramses_rf_ui/faked/restore",
     "faked_forget": "ramses_extras/ramses_rf_ui/faked/forget",
+    "faked_power_cycled": "ramses_extras/ramses_rf_ui/faked/power_cycled",
 }
 RAMSES_RF_UI_DEVICE_ENTITY_MAPPING: dict[str, dict[str, list[str]]] = {}
 RAMSES_RF_UI_CARD_CONFIGS: list[dict[str, Any]] = []

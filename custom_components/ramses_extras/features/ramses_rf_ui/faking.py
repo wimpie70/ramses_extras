@@ -16,8 +16,9 @@ in Home Assistant's storage
 (``.storage/ramses_extras_ramses_rf_ui_faked``).  So are the type, name
 and zone of each: a controller keeps a sensor that was bound when the
 schema is cleared, so :func:`restore_sensor` can put it back as it was,
-once the controller reports it.  One that nothing reports for
-``LOST_AFTER`` is lost.
+once the controller reports it.  When its zone is back for
+``MISSING_AFTER`` but nothing reported the sensor, the panel asks to power
+cycle the controller.  One that nothing reports for ``LOST_AFTER`` is lost.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
-from ramses_rf.const import SZ_SENSOR
+from ramses_rf.const import SZ_SENSOR, SZ_ZONES
 
 from .accept_gate import SZ_DISABLED, SZ_OWNER, SZ_SKIPPED, root_owner
 from .cc import (
@@ -78,6 +79,8 @@ SZ_FAKED: Final = "_faked"
 # forgot it.  Neither is there for one that is in the schema.
 SZ_GONE: Final = "gone"
 SZ_FORGOTTEN: Final = "forgotten"
+# When the user power cycled its controller, to have it reported.
+SZ_CYCLED: Final = "cycled"
 
 ACTION_BIND: Final = "bind_device"
 CODE_BIND: Final = "1FC9"
@@ -95,6 +98,11 @@ FEED_CHECK: Final = timedelta(minutes=1)
 FEED_REPEAT: Final = timedelta(minutes=15)
 # A smaller change waits for the repeat.
 FEED_CHANGE: Final = 0.1
+
+# Its zone is there this long without it: ask to power cycle the controller.
+# ramses_rf asks the controllers for their sensors 2 minutes after a start,
+# and not every controller answers.
+MISSING_AFTER: Final = timedelta(minutes=5)
 
 # Not reported for this long: lost.
 LOST_AFTER: Final = timedelta(days=30)
@@ -350,6 +358,26 @@ def place_sensor(
     return new
 
 
+def has_zone(schema: Mapping[str, Any], zone_id: str) -> bool:
+    """Return whether a schema has a zone, or the hot water of a controller.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param zone_id: ``<controller>_<zone index>``, or ``<controller>_HW``
+        for its hot water.
+    :type zone_id: str
+    :returns: Whether it is there.
+    :rtype: bool
+    """
+    ctl_id, _, index = zone_id.rpartition("_")
+    system = schema.get(ctl_id)
+    if not isinstance(system, Mapping):
+        return False
+    if index == DHW_INDEX:
+        return SZ_DHW_SYSTEM in system
+    return index in (system.get(SZ_ZONES) or {})
+
+
 class BindError(RuntimeError):
     """The faked sensor was not bound; the text says why."""
 
@@ -480,6 +508,8 @@ class FakedSensorFeed:
         self._sent: dict[str, tuple[float, datetime]] = {}
         # Faked sensor -> why nothing is sent now.
         self._problems: dict[str, str] = {}
+        # Since when a zone is there without the faked sensor it had.
+        self._missing: dict[str, datetime] = {}
         self._busy = False
         self._unsub: CALLBACK_TYPE | None = None
 
@@ -502,7 +532,7 @@ class FakedSensorFeed:
                     },
                     **{
                         key: str(known[key])
-                        for key in (SZ_GONE, SZ_FORGOTTEN)
+                        for key in (SZ_GONE, SZ_FORGOTTEN, SZ_CYCLED)
                         if known.get(key)
                     },
                 }
@@ -563,6 +593,26 @@ class FakedSensorFeed:
             self.sensors[dev_id] = {**self.sensors[dev_id], SZ_FORGOTTEN: now}
         await self._async_save()
 
+    async def async_power_cycled(
+        self, schema: Mapping[str, Any], controller_id: str
+    ) -> None:
+        """Do not ask to power cycle a controller any more: it was done.
+
+        Until a sensor that is missing now was reported, and is gone again.
+
+        :param schema: The ramses_cc system schema.
+        :type schema: Mapping[str, Any]
+        :param controller_id: The controller.
+        :type controller_id: str
+        :rtype: None
+        """
+        now = dt_util.utcnow().isoformat()
+        for was in self.restorable(schema):
+            if was["missing"] and was[SZ_ZONE].startswith(f"{controller_id}_"):
+                dev_id = was["id"]
+                self.sensors[dev_id] = {**self.sensors[dev_id], SZ_CYCLED: now}
+        await self._async_save()
+
     async def _async_save(self) -> None:
         """Save what must outlive a restart and a cleared schema."""
         await self._store.async_save(
@@ -590,6 +640,8 @@ class FakedSensorFeed:
             back = dev_id in listed and gone and now - gone >= RESTART
             if back or _is_heard(heard.get(dev_id), gone, forgotten):
                 known.pop(SZ_FORGOTTEN, None)
+            if dev_id in listed or _is_heard(heard.get(dev_id), gone):
+                known.pop(SZ_CYCLED, None)
             if dev_id not in listed:
                 known[SZ_GONE] = (gone or now).isoformat()
             kept[dev_id] = known
@@ -648,11 +700,29 @@ class FakedSensorFeed:
             return
         self._busy = True
         try:
-            await self._async_remember(coordinator.entry.options.get(CONF_SCHEMA) or {})
+            schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+            await self._async_remember(schema)
+            self._note_missing(coordinator, schema)
             for dev_id, source in list(self.sources.items()):
                 await self._async_send(coordinator, dev_id, source)
         finally:
             self._busy = False
+
+    def _note_missing(
+        self, coordinator: CcCoordinator, schema: Mapping[str, Any]
+    ) -> None:
+        """Keep since when zones are there without the faked sensor they had."""
+        now = dt_util.utcnow()
+        # Removed on purpose, with the ramses_cc action.
+        removed = getattr(coordinator, "removed_devices", ())
+        self._missing = {
+            was["id"]: self._missing.get(was["id"], now)
+            for was in self.restorable(schema)
+            if not was["seen"]
+            and was["id"] not in str(schema)
+            and was["id"] not in removed
+            and has_zone(schema, was[SZ_ZONE])
+        }
 
     async def _async_send(
         self, coordinator: CcCoordinator, dev_id: str, source: str
@@ -738,9 +808,10 @@ class FakedSensorFeed:
         :type schema: Mapping[str, Any]
         :returns: Of each its ``id``, ``kind``, ``type``, ``name``, the
             ``zone`` it was in, and the ``source`` it had; whether it was
-            ``seen`` since it was gone, whether it is ``lost``, and
-            ``since`` when nothing reported it (None while it is in a
-            list).
+            ``seen`` since it was gone, whether it is ``lost``, whether
+            it is ``missing`` (its zone is back without it, and its
+            controller was not power cycled yet), and ``since`` when
+            nothing reported it (None while it is in a list).
         :rtype: list[dict[str, Any]]
         """
         now = dt_util.utcnow()
@@ -756,6 +827,13 @@ class FakedSensorFeed:
                     since = last
                 if lost := now - since >= LOST_AFTER:
                     seen = False
+            missing = (
+                not (seen or lost or SZ_CYCLED in was)
+                # Also not among the devices that wait to be accepted.
+                and dev_id not in str(schema)
+                and now - self._missing.get(dev_id, now) >= MISSING_AFTER
+                and has_zone(schema, was[SZ_ZONE])
+            )
             found.append(
                 {
                     "id": dev_id,
@@ -764,6 +842,7 @@ class FakedSensorFeed:
                     "source": self.sources.get(dev_id),
                     "seen": seen,
                     "lost": lost,
+                    "missing": missing,
                     "since": since.isoformat() if since else None,
                 }
             )

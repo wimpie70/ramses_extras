@@ -32,6 +32,8 @@
 - ``ramses_extras/ramses_rf_ui/faked/restore``: put one back that is no
   longer in the schema, for example because that was cleared.
 - ``ramses_extras/ramses_rf_ui/faked/forget``: do not offer that.
+- ``ramses_extras/ramses_rf_ui/faked/power_cycled``: the controller of a
+  missing one was power cycled, so do not ask for it any more.
 
 All read the coordinator of the loaded ramses_cc config entry.  Actions
 on devices (accept, discard, enable, ...) are not duplicated: the panel
@@ -144,6 +146,7 @@ WS_FAKED_BIND: Final = "ramses_extras/ramses_rf_ui/faked/bind"
 WS_FAKED_SOURCE: Final = "ramses_extras/ramses_rf_ui/faked/source"
 WS_FAKED_RESTORE: Final = "ramses_extras/ramses_rf_ui/faked/restore"
 WS_FAKED_FORGET: Final = "ramses_extras/ramses_rf_ui/faked/forget"
+WS_FAKED_POWER_CYCLED: Final = "ramses_extras/ramses_rf_ui/faked/power_cycled"
 
 # How often to look whether a gateway received packets, while a page asks.
 PACKET_CHECK: Final = timedelta(seconds=1)
@@ -1442,6 +1445,37 @@ async def ws_faked_forget(
     if (feed := _feed_for(hass, connection, msg)) is None:
         return
     await feed.async_forget(msg["device_id"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_FAKED_POWER_CYCLED,
+        probatio.Required("controller_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_faked_power_cycled(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Do not ask to power cycle a controller any more: the user did.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    if (feed := _feed_for(hass, connection, msg)) is None:
+        return
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    await feed.async_power_cycled(schema, msg["controller_id"])
     connection.send_result(msg["id"])
 
 
