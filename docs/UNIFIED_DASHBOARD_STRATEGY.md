@@ -1,0 +1,298 @@
+# Unified Dashboard Strategy (WORKING DRAFT)
+
+Status: **draft for iteration** — updated: 2026-12-25 17:05.
+Started 2026-12-25, after the arrival of
+Tchirana's rf_ui PR stack. Nothing here is decided yet; checkboxes track
+agreed/executed steps as they happen. This document lives in the repo so
+contributors (especially Tchirana) can comment on direction before writing
+code, and so the reasoning does not get buried across issue threads.
+
+## Vision
+
+One dashboard inside Home Assistant where a user sees and manages their
+whole RAMSES system — heat and HVAC — instead of today's scattered
+configuration surface:
+
+- the RAMSES RF UI panel grows from a heating-schema tool into **the**
+  extras dashboard
+- configuration happens in the panel itself (JS-driven UI), not through
+  nested HA config flows, which are too rigid for the shapes we need
+  (drag-drop topology, device pickers, live feedback)
+- the existing Lovelace cards (HVAC fan card, device status card, …)
+  **keep working** — the dashboard is an addition, not a migration that
+  breaks anyone's setup
+
+## Background: two kinds of "virtual device"
+
+A key architectural fact that shapes everything below — we already have
+two different virtual-device models, and they are *not* redundant:
+
+| | config-space virtuals (HVAC, existing) | schema-space fakes (heat, new) |
+|---|---|---|
+| examples | external temp/humidity sensors, areas, DIY valves with zones | faked thermostat / DHW sensor |
+| defined in | extras config — invisible in the ramses schema | ramses schema — visible everywhere |
+| control executed by | extras automation logic in Python | the appliance's own firmware |
+| ceiling | multi-sensor areas, valve logic, schedules — things no fan understands | exactly one sensor feeding one zone |
+| multi-device aggregation | software arbiter — highest/weighted demand computed in Python, complexity grows per case | **hardware-native**: multiple sensors report, the appliance itself applies max/cumulative logic (demonstrated on Orcon: several RF CO2 sensors, fan follows the highest demand) |
+
+Consequences:
+
+- **The backends cannot converge** — an Orcon has no concept of an area
+  or a DIY valve network, so software control loops are permanently
+  necessary. RF-injection only ever covers the simple single-sensor
+  slice.
+- **What can and should converge is the surface** — one UI where both
+  kinds are visible and managed, regardless of which layer implements
+  them.
+- The real asymmetry today: schema-space fakes appear in topology views
+  automatically; config-space HVAC constructs are invisible there.
+
+Related existing docs: `CONFIGURATION_STRATEGY.md` (structured config
+model — this strategy refines its "config flow is the main way" into
+"the dashboard is the main way", keeping the same backend model ideas),
+`FAN_CONTROL_ARCHITECTURE.md`, `RAMSES_RF_UI.md`.
+
+## Design principles
+
+1. **Converge the surface, not the backends.** Heat faking and HVAC
+   control loops stay different implementation layers; the user should
+   not need to know or care which serves a feature.
+2. **The panel is the primary config UI.** HA config flow remains for
+   initial setup and feature toggles, but rich configuration moves into
+   the dashboard. No divergent duplicate paths: each thing is configured
+   in exactly one place.
+3. **rf_ui owns topology/identity/binding; control features own
+   behaviour.** Schema, device placement, ownership, faked-device
+   registration vs. automation logic, arbiters, cards.
+4. **No breaking change for existing card users.** Cards keep working
+   as standalone Lovelace cards even where the dashboard embeds
+   equivalent views.
+5. **Upstream dependencies are explicit.** Anything requiring ramses_cc
+   / ramses_rf support is tracked as such, with links, not assumed.
+6. **The dashboard writes the same structured config everything else
+   reads.** Extras already has a full-config save/export/import
+   mechanism (`framework/helpers/config/`: `build_exportable_config` /
+   `export_config_to_yaml`, validated import). The dashboard is a
+   frontend over **that** model — it must never invent parallel
+   persistence. Litmus test: anything configured in the panel must
+   survive an export → import round-trip unchanged. This is also how
+   the advanced-settings export stays meaningful as config moves into
+   the panel.
+7. **Sensors are shared resources, not per-domain property.** One
+   physical or virtual sensor can serve heat and HVAC at the same time
+   — e.g. a temperature sensor feeding a faked zone thermostat *and*
+   appearing in a ventilation area definition; a humidity sensor driving
+   a control loop *and* being displayed in the heat topology. The UI
+   should present a sensor once, with its consumers across both domains
+   visible — not duplicate it per feature. This is the user-visible
+   expression of the two virtual-device layers converging.
+
+## Workstreams
+
+### A. rf_ui foundation — land what exists (in flight)
+
+The review/merge queue as of 2026-12-25:
+
+- PR 417 — faked room/DHW sensors (foundation of the stack)
+  https://github.com/wimpie70/ramses_extras/pull/417
+  - note: must merge with a merge commit, not squash (stacking)
+- PR 419 — power-cycle heads-up for lost faked sensors
+  https://github.com/wimpie70/ramses_extras/pull/419 (after 417)
+- PR 420 — accept-controller fix
+  https://github.com/wimpie70/ramses_extras/pull/420 (after 419)
+- PR 421 — panel refresh interval
+  https://github.com/wimpie70/ramses_extras/pull/421 (anytime)
+- issue 416 — four ventilation/device fixes (on Tchirana's fork,
+  not yet a PR)
+  https://github.com/wimpie70/ramses_extras/issues/416
+
+Known hard limitation to document/user-guide: **faked sensors only work
+in RF2 zones** — RAMSES-III is encrypted and out of scope (see ramses_rf
+issue https://github.com/ramses-rf/ramses_rf/issues/332). Already
+documented in PR 417 itself.
+
+### B. The unified dashboard
+
+- **HVAC tab in the panel** — first proposed in issue 416: one card
+  per fan with its remotes/sensors, readings the heat home leaves out.
+  Only shows when ventilation devices exist. This is the natural first
+  expansion of the panel beyond heat.
+- **Config-space constructs in the topology view** — areas, virtual
+  sensors, DIY valves should appear in the device tree even though they
+  are not in the ramses schema (the tree already merges non-schema
+  annotations — `manual` markers, ownership — the pattern exists).
+- **Admin levels** — the panel is `require_admin` today end-to-end.
+  Think through what a non-admin view should be (read-only? per-tab?).
+  Open question, no design yet.
+- **JS-config migration path** — inventory of what is configured
+  where today (config flow / feature yaml / panel), then move one
+  feature as the pilot. Candidate order TBD — pick something small and
+  self-contained first to prove the pattern. Whatever moves must write
+  into the same structured config model the existing save/export/import
+  machinery round-trips (design principle 6) — including a check that
+  export/import still validates after panel-made changes.
+- **Sensor-consumers view** — a place in the dashboard where one
+  sensor shows everything it feeds, across heat and HVAC (faked-zone
+  bindings, area definitions, control loops). Both a UI piece and a
+  data-model question: today consumers are scattered across feature
+  configs and the ramses schema.
+- **Refresh model** — tabs must not refresh all the time:
+  1. never when invisible — neither when the browser tab is hidden
+     (`document.visibilityState`) nor when the panel is not the active
+     HA view (`disconnectedCallback`); per-client by construction, so
+     nothing happens server-side when no browser has it open;
+  2. only the visible tab within the panel fetches its data;
+  3. push over poll where possible — the ws connection already exists:
+     backend invalidation events on schema writes, entity state
+     subscriptions for readings; polling only as fallback;
+  4. RF airtime is a budget — passive dashboard reads must never
+     trigger active interrogation of devices.
+  Note: PR 421 (configurable refresh intervals) is a stopgap on this
+  path — review feedback should point at the visibility/event-driven
+  direction.
+- Decide how dashboard views and standalone cards share code
+  (embed same web components? duplicated? — one source of truth
+  preferred).
+
+Feature placement in the dashboard, as currently envisioned: the
+**ramses_debugger** belongs in it (a natural tab — debugging belongs
+next to the system view); the **floorplan helper** joins at a later
+stage (work in progress, its own direction); the **device simulator**
+stays separate — it is a development/testing tool, not part of a user
+dashboard.
+
+### C. HVAC-side faking (mostly upstream-dependent)
+
+Community evidence (Tweakers GoT forums, Dec 2026 research): **real
+demand exists and people already do this the hard way** — users bind
+fake CO2 sensors by hand-crafted `bind_device` YAML (offering `1298` /
+`31E0` / `21E0` / `10E0` / `1FC9`), one report of three faked sensors in
+three bedrooms driving stepless fan control; the Homey ecosystem has the
+same as a headline feature ("Homey behaves as a real CO2 sensor on the
+RAMSES bus"). Users struggle with binding parameters today — the
+product opportunity is not making it possible but making it accessible.
+
+**But the value splits per fan architecture — this shapes everything:**
+
+- **Sensor-driven fans (Orcon-style auto mode)**: the fan reacts to the
+  injected CO2/humidity *values* with its own vendor-tuned control.
+  Faking delegates control to firmware: stepless, hardware-native
+  max-of-sensors aggregation across rooms, sane degradation when HA is
+  down. **This is where faking genuinely wins over software loops.**
+- **Demand-driven fans (Itho-style)**: the fan *ignores* raw CO2 value
+  messages (`1298` is "puur ter informatie"); it reacts only to `31E0`
+  vent-demand percentages, with the control logic living in the remote.
+  Faking values is pointless there — you would carry the control loop
+  yourself either way, which is **exactly what extras' control features
+  already do**. No upstream work needed, nothing to build.
+
+Consequences: HVAC faking is scoped to sensor-driven architectures only;
+demand-driven fans stay with the existing control features. Any UI for
+this must know which kind of fan it is looking at.
+
+- ramses_cc/ramses_rf feature request: inject-as-sensor for CO2 /
+  humidity values (HVAC equivalent of `put_room_temp`/`put_dhw_temp`).
+  Does not exist today; README advertises emulation for remotes only.
+  Include the working Orcon `bind_device` parameter set from the GoT
+  thread as a starting point.
+- Research: confirm which fan families are sensor-driven vs
+  demand-driven (Orcon, Itho, Vasco, ClimaRad, Nuaire) — community
+  knowledge + real-hardware testing (wimpie70 has hardware, Tchirana
+  does not).
+- Only then: panel/UI design for HVAC fakes — a small slice for
+  sensor-driven fans, **not** a replacement for the software control
+  loops, which remain the answer for demand-driven hardware and for
+  anything fans cannot express (areas, DIY valves, schedules).
+
+### D. Collaboration
+
+Keep it lightweight: we split tasks and keep track of who does what —
+this document's checkboxes carry an owner once work starts. No formal
+governance needed at this size. I'm a big favour of minimal 2 people who
+review code before merging. That's what works on Ramses RF as well:
+today I do a lot of PR's there, but there's always Egbert who does the
+final checks.
+But I'm always open for new ideas and also on input on the roadmap.
+
+## Explicit non-goals (for now)
+
+- RAMSES-III / encrypted protocol support — impossible today, upstream
+  territory, no need to design around it in _extras.
+- Replacing the software control loops (`humidity_control`,
+  `co2_control`) — they express things hardware-native control never can.
+- Migrating users off existing cards.
+
+## Open questions (unassigned)
+
+1. Admin levels: what should non-admin users see/do in the dashboard?
+2. Which feature pilots the JS-config migration?
+3. Should the dashboard eventually be the *only* panel extras registers,
+   with feature cards reachable inside it — or do feature panels stay
+   separate entries?
+4. How do fan parameter settings (2411 params / fan config) fit —
+   appliance settings are a third concern next to topology and control:
+   a per-device settings view in the dashboard?
+5. Translations: the dashboard needs i18n — English-only is not an
+   option for a community that is largely Dutch. How do panel strings
+   get translated (HA translation machinery does not cover custom panel
+   JS), and who maintains them? Much harder to retrofit, so decide
+   early.
+
+## Proposed roadmap
+
+Sequencing proposal — open for discussion, nothing here is a commitment.
+Logic: land what exists first, validate in the real world, then expand
+the panel domain by domain, then migrate config. Upstream items run on
+their own clock and gate what depends on them.
+
+task-Owners: **W** = wimpie70, **T** = Tchirana, **E** = Egbert/upstream,
+**open** = unassigned or to be discussed. "Depends on" lists the steps
+that must finish first — everything without a dependency can start in
+parallel. PR references carry a status suffix once they progress:
+**(M)** = merged, **(P)** = published in a release — no suffix means
+still open.
+
+### Phase 1 — land and stabilize the faking stack (next release)
+
+| step | task | owner | depends on | issue | PR |
+|---|---|---|---|---|---|
+| 1a | [x] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 (M) |
+| 1b | [ ] Merge PR 419, then 420 | W | 1a | #418 | #419, #420 |
+| 1c | [ ] Merge PR 421 with the visibility question settled | W+T | — (independent) | — | #421 |
+| 1d | [ ] Ventilation/device fixes of issue 416 land — W takes the HVAC part, starting after the merges | W | 1a, 1b | #416 | — |
+| 1f | [ ] Real-world validation of faking on real controllers before building further on it | W + early adopters | 1a, 1b | — | — |
+| 1g | [ ] upstream: ramses_cc PR 1514 (suppress_reload — affects rf_ui schema editing), PR 1512, ramses_rf PR 1436 | E | — (Egbert's queue, not ours) | — | ramses-rf/ramses_cc#1514 (M), ramses-rf/ramses_cc#1512 (M), ramses-rf/ramses_rf#1436 (M) |
+
+### Phase 2 — the panel becomes the dashboard
+
+| step | task | owner | depends on | issue | PR |
+|---|---|---|---|---|---|
+| 2a | [ ] Ventilation tab — first expansion beyond heat (issue 416's tab idea) | open | 1d | #416 | — |
+| 2b | [ ] Refresh model done properly — visibility-aware, push where possible (supersedes the 421 stopgap) | open | 1c | — | #421 (superseded) |
+| 2c | [ ] Admin levels — decide what non-admin users see; panel is admin-only end-to-end today | open (design first) | — | — | — |
+| 2d | [ ] Config-space constructs in topology view — areas, virtual sensors, DIY valves next to schema devices | open | — | — | — |
+| 2e | [ ] Translations/i18n for the panel — decide the machinery early, before strings accumulate | open | — | — | — |
+
+### Phase 3 — unified configuration
+
+| step | task | owner | depends on | issue | PR |
+|---|---|---|---|---|---|
+| 3a | [ ] JS-config pilot — one small feature moves config into the panel; acceptance: export/import round-trip still validates | open | 2a (panel direction settled) | — | — |
+| 3b | [ ] Sensor-consumers view — needs data-model work tracking consumers across feature configs and the schema | open | — (design can start early) | — | — |
+| 3c | [ ] Per-device settings view — fan parameters (2411) and friends | open | 2a | — | — |
+
+### Track C — HVAC faking (opportunistic, upstream-gated)
+
+Runs parallel to all phases, mostly waiting on upstream:
+
+| step | task | owner | depends on | issue | PR |
+|---|---|---|---|---|---|
+| Ca | [ ] File ramses_cc/ramses_rf feature request (inject-as-sensor for CO2/humidity) — file early, upstream lead time is long | W | — | to file | — |
+| Cb | [ ] Fan-architecture inventory: which families are sensor-driven vs demand-driven | W (hardware) + community | — | — | — |
+| Cc | [ ] Build the sensor-driven slice in the panel | open | Ca lands upstream, Cb | — | — |
+
+### Release anchoring
+
+Deliberately unspecified: 0.28.0 just shipped and deserves a quiet
+stabilization window. Phase 1 is the natural content of the next minor
+release whenever it's ready — no dates, order matters more than speed.

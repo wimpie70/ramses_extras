@@ -173,6 +173,17 @@ def _zone_name(zone_schema: Any) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
+def is_faked(traits: Any) -> bool:
+    """Return whether a schema entry is of a faked (virtual) device.
+
+    :param traits: The schema entry of the device.
+    :type traits: Any
+    :returns: True when it has ``_faked: true``.
+    :rtype: bool
+    """
+    return isinstance(traits, Mapping) and traits.get("_faked") is True
+
+
 def _zone_device_ids(zone: Any) -> tuple[str | None, list[str]]:
     """Return the sensor id and the actuator ids ramses_rf has."""
     sensor = getattr(getattr(zone, "sensor", None), "id", None)
@@ -228,6 +239,8 @@ def build_system_tree(
     include_runtime: bool = False,
     runtime_zones: Iterable[Any] = (),
     with_port: bool = False,
+    feeds: Mapping[str, Mapping[str, Any]] | None = None,
+    were_faked: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return the heating systems and the other devices as a tree.
 
@@ -255,6 +268,12 @@ def build_system_tree(
     :param with_port: Also give the port or address of each gateway,
         without its login.
     :type with_port: bool
+    :param feeds: What each faked sensor sends, by device id (see
+        ``faking.py``).
+    :type feeds: Mapping[str, Mapping[str, Any]] | None
+    :param were_faked: The zone id of each faked sensor that is no longer
+        one in the schema, by device id.
+    :type were_faked: Mapping[str, str] | None
     :returns: ``systems``, ``gateways`` and ``other_devices``, each a
         list of nodes.
     :rtype: dict[str, Any]
@@ -282,6 +301,9 @@ def build_system_tree(
             "weak_signal": (weak_signal or {}).get(dev_id),
             "learned": learned,
             "schema_name": _zone_name(schema.get(dev_id)),
+            "faked": is_faked(schema.get(dev_id)),
+            "feed": (feeds or {}).get(dev_id),
+            "was_faked": (were_faked or {}).get(dev_id),
         }
 
     runtime = _runtime_zones(runtime_zones) if include_runtime else {}

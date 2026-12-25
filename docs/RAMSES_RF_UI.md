@@ -42,6 +42,7 @@ It comes as:
   - [Make main controller](#make-main-controller)
   - [Arrange zones](#arrange-zones)
   - [Order the devices of a zone](#order-the-devices-of-a-zone)
+  - [Faked sensors](#faked-sensors)
   - [The M mark and the tag icon](#the-m-mark-and-the-tag-icon)
   - [What an edit does (schema only)](#what-an-edit-does-schema-only)
 - [Device management](#device-management)
@@ -106,6 +107,10 @@ A blue bell with a number on **Device management** means that so many new
 devices wait to be [accepted](#the-accept-order). It shows on every tab, and
 goes away once you have accepted or discarded them all.
 
+A red number in the corner of **Home** and **Device management** means that so
+many faked sensors are not detected, and that their controller needs a
+[power cycle](#power-cycle-the-controller).
+
 <a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="640" alt="The tabs of the panel: Device management with 24 devices and a blue bell with the number 2"/></a>
 
 ---
@@ -144,7 +149,8 @@ _Only the second controller, "Annex", selected._
   `auto`, as the controller offers) and preset (`none`, `eco`, `away`, …)
   right here. They call the Home Assistant climate services.
 - **Zones heating** _x / y_: how many zones are heating, of how many.
-- **Rename**, **Make main controller**, **Add zone**, **Arrange zones**:
+- **Rename**, **Make main controller**, **Add faked sensor**, **Add zone**,
+  **Arrange zones**:
   see [Editing the system](#editing-the-system). **Add zone** only shows
   while the controller has a free zone number.
 - **System devices**: the devices of the controller itself, such as the
@@ -186,6 +192,7 @@ Every device of the zone is one line:
 | Id         | The RAMSES id, such as `04:056057`.                                                                                                   |
 | **sensor** | The zone's temperature sensor (on wider boxes).                                                                                       |
 | **M**      | Changed by hand in the panel; hover to see what: see [the M mark](#the-m-mark-and-the-tag-icon).                                      |
+| **faked**  | A virtual sensor (**F** where there is no room for the word): see [Faked sensors](#faked-sensors).                                    |
 | Reading    | The temperature, and for a valve or relay its heat demand: `20.9° · 48%`.                                                             |
 | Battery    | Green: normal, red: low, grey: not reported, with the level when the device sends it.                                                 |
 
@@ -207,6 +214,10 @@ of a zone (`orphans_heat`).
   **Add to zone** will suggest it.
 - **Add to zone**: opens the zone dialog
   ([Put a device in a zone](#put-a-device-in-a-zone)).
+- **Restore faked**: on a device that was a [faked sensor](#restore-a-faked-sensor)
+  and no longer is one in the schema, instead of **Add to zone**.
+- **Bind**: on a [faked sensor](#faked-sensors) that is not bound yet, instead of
+  **Add to zone**.
 - The whole section is a drop target: drop a zone's device here to take it
   out of its zone.
 
@@ -425,6 +436,165 @@ is a small **⇅** on the line between two of them. Click it to swap the two:
 
 To move a device to **another zone**, drag it there as before.
 
+### Faked sensors
+
+A faked sensor is a **virtual** device: `ramses_cc` sends the temperature of a
+Home Assistant sensor to the controller, as a real thermostat or hot water
+sensor does. So a zone can follow any temperature sensor Home Assistant knows.
+
+There are two kinds: a **room sensor** for a zone and a **hot water sensor**.
+You pick which device it pretends to be, from the types that fit:
+
+| For       | Device type                        | Its id starts with |
+| --------- | ---------------------------------- | ------------------ |
+| A zone    | Thermostat (`THM`)                 | `03:`              |
+| A zone    | Digital thermostat, DTS92 (`DTS`)  | `12:`              |
+| A zone    | Digital thermostat, DTS92E (`DT2`) | `22:`              |
+| A zone    | Round thermostat, TR87RF (`RND`)   | `34:`              |
+| Hot water | Hot water sensor (`DHW`)           | `07:`              |
+
+They all do the same: only the id, which the controller sees, is different. If the
+controller does not accept one, remove it and add another type. Radiator valves and
+relays cannot be faked. The gateway must be able to send as another device: an
+evofw3 type can, a Honeywell HGI80 cannot.
+
+**This works only for RF2 zones**: in a zone with an RF3 device, faking does not
+work. It was tested on two controllers with RF3 enabled firmware.
+
+<a href="ramses-rf-ui/dialog-faked.png"><img src="ramses-rf-ui/dialog-faked.png" width="900" alt="The dialog to add a faked sensor, and the dialog to bind it"/></a>
+
+1. Click **Add faked sensor** on the controller. Pick the zone (or the hot
+   water), the device type, the Home Assistant sensor the temperature comes from,
+   and a name if you like. A zone that has a sensor already cannot be picked: take that sensor
+   out first. **Add sensor** puts the device in the schema, and `ramses_cc`
+   reloads.
+
+   **Temperature from** is a search. Click it and type a part of the name or the
+   entity id, for example `guest shelf`: the order of the words, capitals and
+   accents do not matter. Then click the sensor in the list, or use the arrow
+   keys and Enter. **None: nothing is sent**, the first in the list, is for when
+   you do not want to pick a sensor yet. It works the same when you pick another
+   sensor later, and in **Restore faked**.
+
+   <a href="ramses-rf-ui/dialog-faked-search.png"><img src="ramses-rf-ui/dialog-faked-search.png" width="460" alt="The search for a Home Assistant temperature sensor in the dialog"/></a>
+
+2. The controller does not know the sensor yet. On the controller, start binding
+   the sensor **of the same zone** (in its installer menu), then click **Bind**.
+3. The request is not sent to one controller: every controller in range hears it,
+   and the one that is binding answers, for the zone it is binding. The panel reads
+   both from the answer, puts the sensor **there**, and tells you when that is not
+   what you picked. `ramses_cc` reloads once more. Without an answer nothing
+   changes: start binding on the controller again and click **Bind** again.
+4. **Check that the controller shows the sensor as bound.** The panel knows that
+   the controller answered, not that it finished: only the controller shows that.
+   If it does not, click the **faked** mark and bind again.
+
+You can close the dialog in between: the sensor waits under _Other devices_, with
+a **Bind** button. It does not have to be accepted in Device management: you added
+it yourself, so it is **accepted** from the start.
+
+From then on its temperature is sent when it changed by 0.1 °C or more (looked at
+once a minute), and at least every 15 minutes. **When the Home Assistant sensor
+is unavailable nothing is sent**, not an old temperature. The controller then
+sees a sensor that went quiet, as with an empty battery.
+
+The **faked** mark on the device:
+
+- **blue**: its temperature is being sent;
+- **orange**: nothing is sent, because it is not bound, has no Home Assistant
+  sensor, that sensor is unavailable, or it is no longer a faked sensor in the
+  schema (see below). Hover to see which.
+
+It has the same colour in Device management. Click the mark on Home to pick
+another Home Assistant sensor, bind again or **Remove** the sensor. Removing it
+does not unbind it on the controller: do that there.
+
+#### Restore a faked sensor
+
+When the system schema is cleared, your faked sensors are gone from it, but the
+controller still has them and waits for their temperature. Ramses Extras remembers
+every faked sensor that was in a zone: its id, device type, name and zone, and
+**the Home Assistant sensor it takes its temperature from**.
+
+<a href="ramses-rf-ui/dialog-restore.png"><img src="ramses-rf-ui/dialog-restore.png" width="460" alt="The dialog to restore a faked sensor"/></a>
+
+1. Wait until the controller reports the sensor again: RAMSES RF then lists it as
+   a real one, in its zone or under _Other devices_. **Sync topology** on the
+   gateway (HGI) can speed that up. If it is not reported, you are asked to
+   [power cycle the controller](#power-cycle-the-controller).
+2. Click **Restore faked** on the sensor: the orange icon at the right in its zone
+   (picture below), or the button under _Other devices_, in Device management and
+   in Health. Whether it is new, accepted or removed there does not matter.
+3. The zone and the Home Assistant sensor are filled in as they were; you can
+   change them. Click **Restore**.
+
+<a href="ramses-rf-ui/restore-faked.png"><img src="ramses-rf-ui/restore-faked.png" width="900" alt="The Restore faked icon on a sensor in its zone, and the button on one under Other devices"/></a>
+
+The sensor gets the same id as before, so you do not have to bind it again: its
+temperature is sent again within a minute or two. If the controller no longer has
+it, bind it again.
+
+`ramses_cc` only knows a faked sensor after a reload, and it can skip that reload.
+If the **faked** mark stays orange for longer than two minutes, reload the RAMSES
+RF integration once in Home Assistant.
+
+A sensor that you removed with **Remove** is not offered. A new faked sensor is
+remembered within a minute after it is bound.
+
+##### Power cycle the controller
+
+After a schema reset, RAMSES RF finds the zones again, but a controller does not
+always report the faked sensor by itself. When a zone (or the hot water) is back in
+the system schema for **5 minutes** and its faked sensor is not detected, not even
+as a new device, a heads-up asks you to power cycle that controller:
+
+- on Home, in the section of the controller, above its name. The zones it is about
+  have a red edge;
+- in Device management, on the line of the controller.
+
+A red number counts the sensors it is about: in the corner of the **Home** and
+**Device management** tabs for all controllers, and at the top of Home on the button
+of each controller, when there are several.
+
+<a href="ramses-rf-ui/power-cycle.png"><img src="ramses-rf-ui/power-cycle.png" width="900" alt="The heads-up to power cycle a controller, above it on Home, with a red edge on the zone that misses its faked sensor, and a red 1 on the tabs and on the button of the controller"/></a>
+
+1. Switch the controller off and on again.
+2. Click **I have power cycled my controller**. The heads-up goes away, also in
+   other browsers and after a restart of Home Assistant. There is no other way to
+   hide it, but it also goes away by itself when the sensor is detected.
+3. When the controller reports the sensor, use **Restore faked** as above.
+
+Nothing is added to the system schema until the controller reports the sensor. If
+it no longer has the sensor, for example because you reset the zone on it, click
+**Forget** in the heads-up, and [add and bind a new one](#faked-sensors).
+
+If the sensor is still not reported, nothing more is asked, and it is lost after
+one month. When it was detected and disappears again, for example after another
+schema reset, the heads-up is back.
+
+##### Lost, and forgotten
+
+When nothing reports the sensor for **one month**, it is **lost**. Home, Device
+management and Health then show an alert with the zone it was last seen in, and it
+is in Device management with the status **lost**.
+
+<a href="ramses-rf-ui/faked-lost.png"><img src="ramses-rf-ui/faked-lost.png" width="900" alt="The alert about a lost faked sensor, and its row in Device management"/></a>
+
+- If the controller still has it, press **Sync topology** on the gateway (HGI).
+  As soon as it is reported, it is not lost any more and you can restore it.
+- **Dismiss** only hides the alert, in this browser. The sensor stays remembered.
+- **Forget**, on its row in Device management, gets rid of it, after a warning. If
+  the controller still has it, unbind it there.
+
+A forgotten sensor is kept for one month, out of sight. If it is reported again in
+that time, **Restore faked** is back, with its zone and Home Assistant sensor.
+After that month it is gone for good, and shows as a new, real device. The dialog
+of Restore faked has the same **Forget**.
+
+Adding, binding, sending and removing use the `ramses_cc` actions `bind_device`,
+`put_room_temp`, `put_dhw_temp` and `remove_device`. Do not also send temperatures
+to the same sensor with an automation.
+
 ### The M mark and the tag icon
 
 - **M** (orange) on a device: it was changed by hand in the panel: put in a
@@ -468,7 +638,8 @@ Every edit above changes the `ramses_cc` **system schema**, exactly as
 _Settings → System schema_ would, after checking it. `ramses_cc` then reloads
 to apply it.
 
-Nothing is sent to the controller or the devices:
+Nothing is sent to the controller or the devices, except for a
+[faked sensor](#faked-sensors), which is bound and sends its temperature:
 
 - a zone added here does not exist on the controller;
 - a moved or removed device keeps its binding in the controller;
@@ -525,6 +696,9 @@ devices and are not listed.
   what the radio scan saw.
 - **seen:** _controller · zone_, in grey: the schema has no controller for the
   device yet, and this is what the radio scan saw. Put it in a zone on Home.
+- **last seen in:** _controller · zone_, in grey: a device that was a
+  [faked sensor](#restore-a-faked-sensor), and this is the zone it had. The
+  controller has not said yet where it is now.
 - A **controller** always shows –: it is not bound to anything.
 
 ### Accept, Discard, Enable, Disable, Remove
@@ -534,7 +708,13 @@ devices and are not listed.
 | new            | **Accept**: add it to the schema. **Discard**: ignore it (after a confirmation).                                                                         |
 | accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation).           |
 
-These call the `ramses_cc` services, as its _Review discovered devices_ does.
+**Accept** and **Discard** are next to the status, the other buttons at the end of
+the row. A device that was a [faked sensor](#restore-a-faked-sensor) also has
+**Restore faked** next to its status, or only **Forget** when it is **lost**.
+
+These call the `ramses_cc` services, as its _Review discovered devices_ does. An
+accepted device that `ramses_cc` keeps no record of, such as a faked sensor, only
+has **Remove**.
 
 **Remove** changes the schema only: the device and its entities stay in Home
 Assistant until you [delete them there](#delete-a-zone).
@@ -748,9 +928,9 @@ demand and modes update live.
 
 ### What it does not do
 
-The card has none of the editing tools: no Edit device, Add zone, Rename,
-Delete, Arrange zones, ⇅, Show learned, drag and drop, Device management, Health
-or Settings. Those change the system schema, and stay in the panel. The zone
+The card has none of the editing tools: no Edit device, Add faked sensor,
+Add zone, Rename, Delete, Arrange zones, ⇅, Show learned, drag and drop, Device
+management, Health or Settings. Those change the system schema, and stay in the panel. The zone
 order you set with **Arrange zones**, and the device order you set with **⇅** in
 the panel, are used by the card too.
 
@@ -880,6 +1060,11 @@ passive device scan**. If a red notice says a gateway is left out, see
 The panel changes the `ramses_cc` schema only. Bind the device to the zone on
 the controller itself (as the device's manual says); the schema then
 matches it.
+
+**My faked sensor does not bind.**
+The controller must be waiting for a sensor when you click **Bind**, and the
+gateway must be one that can send as another device (not an HGI80). Start binding
+on the controller first, then click **Bind** right away.
 
 **A zone I deleted came back.**
 It is still on the controller, so `ramses_rf` still hears it. With **Show

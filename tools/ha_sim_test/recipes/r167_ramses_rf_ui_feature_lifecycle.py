@@ -15,7 +15,11 @@ FAN/REM/CO2 HVAC devices):
   ``systems/tree`` reflects it (the original order is restored).
 - ``zones/add`` / ``zones/delete`` create and remove a zone in the
   ramses_cc schema — each save triggers a ramses_cc reload, so the
-  stored schema is checked after the reload too.
+  stored schema is checked after the reload too.  The first write is
+  additionally checked for *reload evidence* (ramses_cc issue 1513):
+  a canary entity must leave the state machine / go unavailable —
+  the stored-options checks alone cannot tell a real reload from one
+  swallowed by a stale ``suppress_reload`` credit.
 - ``zones/assign`` moves a TRV between zones and back; ``zones/remove``
   puts a device in ``orphans_heat`` and a re-assign puts it back.
 - Devices and zones changed by hand get a ``manual`` marker in the
@@ -62,6 +66,7 @@ from pathlib import Path
 from ..base import Recipe, RecipeContext
 from ..const import CTL, DHW, FAN, HGI, HGI_2, TRV
 from ..helpers import (
+    entity_state,
     get_current_instance,
     get_schema,
     is_ha_ready,
@@ -69,6 +74,7 @@ from ..helpers import (
     load_profile_yaml,
     wait_for,
     wait_for_async,
+    wait_for_entity_reload_cycle,
     ws_send,
 )
 from ..profile import mixed_yaml
@@ -533,6 +539,18 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
 
         # --- 6. zones/add + zones/delete ------------------------------------
         ctx.log_section("Recipe 167: schema writes (zone add/delete)")
+
+        # Reload-evidence probe (ramses_cc issue 1513): a schema write is
+        # an external options change and MUST be followed by a real
+        # ramses_cc reload — the running system, not just the stored
+        # options.  When a stale ``suppress_reload`` credit (leaked by a
+        # startup write before the listener was registered) swallows the
+        # reload, only this entity-level check notices: the canary never
+        # leaves the state machine.  Probe must be available pre-write for
+        # the check to discriminate.
+        canary = f"sensor.{CTL.replace(':', '_')}_03_heat_demand"
+        canary_pre = entity_state(ctx.token, canary)
+
         try:
             result = await self._ws(
                 ctx,
@@ -551,6 +569,25 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
             )
         except RuntimeError as e:
             ctx.check("zones/add creates a zone in the schema", False, str(e)[:120])
+
+        # Issue 1513 regression check: the write above MUST cause a real
+        # reload — the canary entity leaves the state machine or goes
+        # unavailable during unload.  Schema-in-.storage checks below pass
+        # even when the reload is swallowed, so they cannot catch this.
+        # "unknown" is a valid pre-state: the entity exists, so its
+        # disappearance still discriminates.  Only skip when the entity
+        # is missing/unreadable or already unavailable.
+        if canary_pre not in (None, "unavailable", "err"):
+            ctx.check(
+                "zones/add is followed by a real ramses_cc reload (issue 1513)",
+                wait_for_entity_reload_cycle(ctx.token, canary, timeout=25),
+                f"canary={canary} pre-write state={canary_pre}",
+            )
+        else:
+            print(
+                f"  note: reload-evidence check skipped, canary {canary} "
+                f"not available pre-write (state={canary_pre})"
+            )
 
         # Each schema save triggers a ramses_cc reload.  The .storage
         # flush is debounced too, so poll the stored options until the
