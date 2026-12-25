@@ -79,9 +79,10 @@ def test_tree_comes_from_the_schema_only() -> None:
     assert [d["id"] for d in system["dhw"]["devices"]] == ["07:045960"]
     assert system["devices"][0]["role"] == "appliance_control"
 
-    # the FAN is in no system; the gateway is left out
-    assert [d["id"] for d in tree["other_devices"]] == ["32:155617"]
-    assert tree["other_devices"][0]["type"] == "FAN"
+    # the FAN is a ventilation system; the gateway is left out
+    assert [v["id"] for v in tree["ventilation"]] == ["32:155617"]
+    assert tree["ventilation"][0]["type"] == "FAN"
+    assert tree["other_devices"] == []
 
 
 def test_tree_empty() -> None:
@@ -91,6 +92,7 @@ def test_tree_empty() -> None:
     # Assert
     assert tree == {
         "systems": [],
+        "ventilation": [],
         "gateways": [],
         "other_devices": [],
         "device_names": {},
@@ -637,11 +639,13 @@ def test_placements_have_the_devices_of_a_fan_under_it() -> None:
 
 
 def test_other_devices_say_which_are_of_ventilation() -> None:
-    # Arrange: known by the schema, by ramses_rf only, and heat devices
+    # Arrange: placed fans/remotes go in ventilation; unassigned ones stay
+    # in other_devices with ventilation=True alongside heat orphans
     schema = {
         **SCHEMA,
         "37:000001": {"_class": "REM"},
         "32:000002": {"remotes": ["37:000001"]},
+        "29:000006": {"_class": "REM"},
         "04:000003": {"_class": "TRV"},
     }
     devices = [
@@ -654,11 +658,74 @@ def test_other_devices_say_which_are_of_ventilation() -> None:
     tree = build_system_tree(schema, devices, {})
 
     # Assert
+    assert [v["id"] for v in tree["ventilation"]] == [
+        "32:000002",
+        "32:155617",
+    ]
+    assert [r["id"] for r in tree["ventilation"][0]["remotes"]] == ["37:000001"]
     assert {d["id"]: d["ventilation"] for d in tree["other_devices"]} == {
-        "32:155617": True,
-        "37:000001": True,
-        "32:000002": True,
+        "29:000006": True,
         "37:000004": True,
         "04:000003": False,
         "13:000005": False,
     }
+
+
+def test_ventilation_system_from_orcon_schema_excludes_foreign_fan() -> None:
+    # Arrange: real Orcon layout with physical REM, faked command REM,
+    # DIS, CO2 sensor, and a neighbour's blocked FAN (not-me)
+    schema = {
+        "_owner": "me",
+        "29:176861": {"_class": "REM", "_owner": "me"},
+        "32:153289": {
+            "_bound": "37:168270",
+            "_class": "FAN",
+            "_name": "Attic Orcon",
+            "_owner": "me",
+            "_scheme": "orcon",
+            "remotes": ["29:176861", "37:168270", "37:169161"],
+            "sensors": ["37:126776"],
+        },
+        "37:126776": {"_class": "CO2", "_owner": "me"},
+        "37:154519": {"_class": "FAN", "_owner": "not-me"},
+        "37:168270": {
+            "_class": "REM",
+            "_faked": True,
+            "_owner": "me",
+        },
+        "37:169161": {"_class": "DIS", "_owner": "me"},
+        "37:199999": {"_class": "HUM", "_bound": "32:153289", "_owner": "me"},
+    }
+    entities = _entities(
+        ("32:153289", "climate.fan_32_153289"),
+        ("32:153289-fan_info", "sensor.32_153289_fan_info"),
+        ("37:126776-co2_level", "sensor.37_126776_co2_level"),
+    )
+
+    # Act
+    tree = build_system_tree(schema, [], entities)
+
+    # Assert: only our FAN is in ventilation; neighbour's is excluded
+    (fan,) = tree["ventilation"]
+    assert fan["id"] == "32:153289"
+    assert fan["accepted"] is True
+    assert fan["scheme"] == "orcon"
+    assert fan["bound_remote"] == "37:168270"
+    assert fan["schema_name"] == "Attic Orcon"
+    assert fan["entities"] == [
+        "climate.fan_32_153289",
+        "sensor.32_153289_fan_info",
+    ]
+    assert [
+        (r["id"], r["type"], r["faked"], r["bound_command"]) for r in fan["remotes"]
+    ] == [
+        ("29:176861", "REM", False, False),
+        ("37:168270", "REM", True, True),
+        ("37:169161", "DIS", False, False),
+    ]
+    assert [(s["id"], s["type"]) for s in fan["sensors"]] == [
+        ("37:126776", "CO2"),
+        ("37:199999", "HUM"),
+    ]
+    assert fan["sensors"][0]["entities"] == ["sensor.37_126776_co2_level"]
+    assert tree["other_devices"] == []

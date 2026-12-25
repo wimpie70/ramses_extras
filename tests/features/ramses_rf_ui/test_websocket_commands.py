@@ -1506,3 +1506,75 @@ def test_every_command_is_registered() -> None:
         if key.startswith("WS_")
     }
     assert names == set(RAMSES_RF_UI_WEBSOCKET_COMMANDS.values())
+
+
+def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
+    # Arrange: a FAN in schema with hvac_fan_card enabled, an area sensor,
+    # an extras entity in hass.states, and an active arbiter demand
+    from custom_components.ramses_extras.framework.helpers.fan_speed_arbiter import (
+        FanSpeedArbiter,
+    )
+
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "_owner": "me",
+        "32:153289": {
+            "_class": "FAN",
+            "_owner": "me",
+            "_scheme": "orcon",
+            "remotes": ["37:168270"],
+        },
+        "37:168270": {"_class": "REM", "_faked": True, "_owner": "me"},
+    }
+    hass = _hass(coordinator)
+    extras_entry = SimpleNamespace(
+        data={"enabled_features": {"hvac_fan_card": True}},
+        options={
+            "sensor_control": {
+                "area_sensors": {
+                    "32_153289": [
+                        {
+                            "area_id": "bathroom",
+                            "label": "Bathroom",
+                            "enabled": True,
+                            "temperature_entity": "sensor.bath_temp",
+                            "humidity_entity": "sensor.bath_rh",
+                            "area_co2_enabled": True,
+                            "co2_entity": "sensor.bath_co2",
+                        }
+                    ]
+                }
+            }
+        },
+    )
+    arbiter = FanSpeedArbiter(hass)
+    arbiter.set_manual_override_state(
+        "32:153289", source_id="card", requested_speed="fan_high"
+    )
+    hass.data["ramses_extras"] = {
+        "config_entry": extras_entry,
+        "enabled_features": {"hvac_fan_card": True, "sensor_control": True},
+        "fan_speed_arbiter": arbiter,
+    }
+    state_map = {
+        "sensor.fan_control_mode_32_153289": SimpleNamespace(state="manual"),
+        "sensor.bath_temp": SimpleNamespace(state="22.1"),
+        "sensor.bath_rh": SimpleNamespace(state="68"),
+        "sensor.bath_co2": SimpleNamespace(state="810"),
+    }
+    hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 42})
+
+    # Assert
+    (_, tree) = conn.results[0]
+    assert tree["hvac_fan_card_enabled"] is True
+    (fan,) = tree["ventilation"]
+    assert "sensor.fan_control_mode_32_153289" in fan["entities"]
+    assert len(fan["areas"]) == 1
+    assert fan["areas"][0]["label"] == "Bathroom"
+    assert fan["areas"][0]["humidity_entity"] == "sensor.bath_rh"
+    assert fan["control"]["control_mode"] == "manual_override"
+    assert fan["control"]["resolved_command"] == "fan_high"
