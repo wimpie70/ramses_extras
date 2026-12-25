@@ -346,6 +346,9 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   Accepting goes in order: a controller can only be accepted once a gateway
   (HGI) is, and heating devices (TRV, thermostats, relays) once a controller
   is; until then their Accept button is off and says what to accept first.
+  Accepting a controller keeps the other new devices in the list. Accepting a
+  gateway, or a device of another owner, reloads `ramses_cc`: the list is then
+  empty until the devices are heard again.
   The **Owner** column shows the `_owner` of a device in the schema. Only a
   gateway (HGI) can be given any owner name: a field when it is accepted, a ✎
   button afterwards. Giving a gateway an owner also sets the schema's own owner
