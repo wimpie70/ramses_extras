@@ -23,6 +23,7 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
+  noteOpening,
   defaultController,
   defaultZone,
   defaultZoneType,
@@ -50,7 +51,19 @@ const {
 // The ramses_cc integration this talks to: set by Ramses Extras in this
 // file's URL (default ramses_cc).
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
-const REFRESH_MS = 30000;
+// How often the page refreshes by itself, in seconds.
+const REFRESH_KEY = `${DOMAIN}.refresh`;
+const REFRESH_EVERY = [
+  [5, "5 s"],
+  [10, "10 s"],
+  [15, "15 s"],
+  [20, "20 s"],
+  [25, "25 s"],
+  [30, "30 s"],
+  [60, "1 min"],
+  [600, "10 min"],
+];
+const REFRESH_DEFAULT = 30;
 // How long a save waits for RAMSES RF to finish reloading.
 const WRITE_WAIT_MS = 30000;
 const WRITE_RETRY_MS = 1500;
@@ -795,6 +808,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._treeError = null;
     this._queued = false;
     this._drawer = new Drawer(STYLE);
+    this._drawnTab = null;
     this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
     this._retry = null;
@@ -833,6 +847,11 @@ class RamsesRfUiPanel extends HTMLElement {
     // The buttons of the Gateways card: the one running, and its result.
     this._gatewayAction = { busy: null, note: null, error: null };
     this._timer = null;
+    // Chosen in this browser.
+    const every = localStorage.getItem(REFRESH_KEY);
+    this._refreshEvery = REFRESH_EVERY.some(([s]) => String(s) === every)
+      ? Number(every)
+      : REFRESH_DEFAULT;
     this._loading = false;
     this._settings = new SettingsView();
     this._onPop = (e) => this._popTab(e);
@@ -950,8 +969,14 @@ class RamsesRfUiPanel extends HTMLElement {
     window.addEventListener("keydown", this._onKey);
     this._gone = false;
     this._render();
-    this._timer = setInterval(() => this._load(), REFRESH_MS);
+    this._startTimer();
     if (this._hass) this._load();
+  }
+
+  /** Refresh by itself, as often as chosen. */
+  _startTimer() {
+    clearInterval(this._timer);
+    this._timer = setInterval(() => this._load(), this._refreshEvery * 1000);
   }
 
   disconnectedCallback() {
@@ -2171,7 +2196,14 @@ class RamsesRfUiPanel extends HTMLElement {
         ${this._narrow ? '<button class="icon" id="menu" title="Menu">☰</button>' : ""}
         <h1>RAMSES RF</h1>
         <span class="spacer"></span>
-        <button class="icon" id="refresh" title="Refresh">⟳</button>
+        <select id="refresh-every" aria-label="Automatic refresh"
+          title="How often this page refreshes by itself">${REFRESH_EVERY.map(
+            ([s, text]) =>
+              `<option value="${s}" ${
+                s === this._refreshEvery ? "selected" : ""
+              }>Auto: ${text}</option>`,
+          ).join("")}</select>
+        <button class="icon" id="refresh" title="Refresh now">⟳</button>
       </header>
       <nav>
         <button class="tab ${home ? "on" : ""}" data-tab="home">Home</button>
@@ -2231,9 +2263,19 @@ class RamsesRfUiPanel extends HTMLElement {
         ${this._renderList()}`
         }
       </main>`;
+    // What is scrolled sideways on a phone stays where it is: the tabs, and
+    // the list of the same tab.
+    const wide = ["nav", this._drawnTab === this._tab ? ".table-wrap" : null]
+      .filter(Boolean)
+      .map((sel) => [sel, this.shadowRoot.querySelector(sel)?.scrollLeft]);
     const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
     this._lights.update(this._hass);
     if (!drawn) return;
+    this._drawnTab = this._tab;
+    for (const [sel, left] of wide) {
+      const el = left ? this.shadowRoot.querySelector(sel) : null;
+      if (el) el.scrollLeft = left;
+    }
 
     if (settings) {
       this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
@@ -2258,6 +2300,18 @@ class RamsesRfUiPanel extends HTMLElement {
         this._render();
         this._load();
       });
+    const every = root.getElementById("refresh-every");
+    if (every) {
+      noteOpening(every);
+      every.addEventListener("change", () => {
+        // Done choosing: let the view update again.
+        every.blur();
+        this._refreshEvery = Number(every.value);
+        localStorage.setItem(REFRESH_KEY, every.value);
+        this._startTimer();
+        this._load();
+      });
+    }
     root
       .getElementById("menu")
       ?.addEventListener("click", () =>
@@ -2402,6 +2456,14 @@ ${HOME_STYLE}
   }
   button:disabled { opacity: .5; cursor: default; }
   .icon { font-size: 20px; width: 40px; height: 40px; }
+  #refresh-every {
+    font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
+    border: 1px solid currentColor; background: transparent; color: inherit;
+    opacity: .85;
+  }
+  #refresh-every option {
+    background: var(--card-background-color); color: var(--primary-text-color);
+  }
   nav {
     display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
     padding: 8px 16px;
