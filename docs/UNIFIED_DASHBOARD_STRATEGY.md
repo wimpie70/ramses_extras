@@ -1,6 +1,6 @@
 # Unified Dashboard Strategy (WORKING DRAFT)
 
-Status: **draft for iteration** — updated: 2026-12-25 12:50.
+Status: **draft for iteration** — updated: 2026-12-25 13:05.
 Started 2026-12-25, after the arrival of
 Tchirana's rf_ui PR stack. Nothing here is decided yet; checkboxes track
 agreed/executed steps as they happen. This document lives in the repo so
@@ -259,7 +259,7 @@ still open.
 | 1a | [ ] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 |
 | 1b | [ ] Merge PR 419, then 420 | W | 1a | #418 | #419, #420 |
 | 1c | [ ] Merge PR 421 with the visibility question settled | W+T | — (independent) | — | #421 |
-| 1d | [ ] Ventilation/device fixes of issue 416 arrive as PR and land | **open — ask T who does this** | — | #416 | — |
+| 1d | [ ] Ventilation/device fixes of issue 416 land — W takes the HVAC part, starting after the merges | W | 1a, 1b | #416 | — |
 | 1f | [ ] Real-world validation of faking on real controllers before building further on it | W + early adopters | 1a, 1b | — | — |
 | 1g | [ ] upstream: ramses_cc PR 1514 (suppress_reload — affects rf_ui schema editing), PR 1512, ramses_rf PR 1436 | E | — (Egbert's queue, not ours) | — | ramses-rf/ramses_cc#1514 (M), ramses-rf/ramses_cc#1512 (M), ramses-rf/ramses_rf#1436 (M) |
 
