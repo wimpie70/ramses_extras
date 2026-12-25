@@ -23,6 +23,15 @@
   zones of a controller (see ``layout.py``); the schema is not changed.
 - ``ramses_extras/ramses_rf_ui/gateways/packets``: a subscription that
   tells which gateways just received a packet.
+- ``ramses_extras/ramses_rf_ui/faked/add``: add a faked room or hot water
+  sensor (see ``faking.py``).
+- ``ramses_extras/ramses_rf_ui/faked/bind``: bind it to a controller in
+  binding mode, and put it in its zone or under the hot water.
+- ``ramses_extras/ramses_rf_ui/faked/source``: the Home Assistant sensor
+  it takes its temperature from.
+- ``ramses_extras/ramses_rf_ui/faked/restore``: put one back that is no
+  longer in the schema, for example because that was cleared.
+- ``ramses_extras/ramses_rf_ui/faked/forget``: do not offer that.
 
 All read the coordinator of the loaded ramses_cc config entry.  Actions
 on devices (accept, discard, enable, ...) are not duplicated: the panel
@@ -35,7 +44,7 @@ calls the ramses_cc services, so the same validation applies.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
@@ -48,21 +57,38 @@ from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
 from .accept_gate import (
+    ACCEPTED,
     CONTROLLER_PREFIXES,
+    accepted_in_schema,
     accepted_roles,
     foreign_gateways,
     owner_choices,
     root_owner,
 )
 from .cc import (
-    CC_DOMAIN,
     ORDER_SCHEMA,
     STRIP_TRAITS,
     CcApiError,
     CcCoordinator,
-    CcDiscoveryManager,
+    devices_left,
+    loaded_coordinator,
+    scan_entries,
+    scan_manager,
 )
-from .const import SZ_DEVICE_COMMENTS
+from .const import LOST, SZ_DEVICE_COMMENTS
+from .faking import (
+    DHW_INDEX,
+    KINDS,
+    TYPE_PREFIXES,
+    FakedSensorFeed,
+    add_sensor,
+    async_bind,
+    get_feed,
+    new_device_id,
+    place_sensor,
+    restore_sensor,
+    sensor_kind,
+)
 from .health import (
     CONF_SCHEMA,
     WEAK_SIGNAL_ACTIONS,
@@ -73,6 +99,7 @@ from .health import (
 from .layout import get_layout, sort_devices, sort_zones
 from .system_tree import (
     build_system_tree,
+    is_faked,
     packet_counts,
     placements,
     scan_zone_hints,
@@ -112,6 +139,11 @@ WS_ZONE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/order"
 WS_DEVICE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/device_order"
 WS_ZONE_ADD: Final = "ramses_extras/ramses_rf_ui/zones/add"
 WS_GATEWAY_PACKETS: Final = "ramses_extras/ramses_rf_ui/gateways/packets"
+WS_FAKED_ADD: Final = "ramses_extras/ramses_rf_ui/faked/add"
+WS_FAKED_BIND: Final = "ramses_extras/ramses_rf_ui/faked/bind"
+WS_FAKED_SOURCE: Final = "ramses_extras/ramses_rf_ui/faked/source"
+WS_FAKED_RESTORE: Final = "ramses_extras/ramses_rf_ui/faked/restore"
+WS_FAKED_FORGET: Final = "ramses_extras/ramses_rf_ui/faked/forget"
 
 # How often to look whether a gateway received packets, while a page asks.
 PACKET_CHECK: Final = timedelta(seconds=1)
@@ -120,6 +152,8 @@ ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
 ERR_INVALID_SCHEMA: Final = "invalid_schema"
 ERR_CC_TOO_OLD: Final = "ramses_cc_too_old"
+ERR_BIND_FAILED: Final = "bind_failed"
+ERR_INVALID_SOURCE: Final = "invalid_source"
 
 
 def _send_edit_error(
@@ -137,19 +171,6 @@ def _send_edit_error(
     connection.send_error(msg["id"], code, str(err))
 
 
-def _loaded_coordinator(hass: HomeAssistant) -> CcCoordinator | None:
-    """Return the coordinator of the loaded ramses_cc entry, if any."""
-    for entry in hass.config_entries.async_loaded_entries(CC_DOMAIN):
-        coordinator: CcCoordinator | None = getattr(
-            entry,
-            "runtime_data",
-            None,
-        )
-        if coordinator is not None:
-            return coordinator
-    return None
-
-
 def _coordinator_for(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> CcCoordinator | None:
@@ -165,7 +186,7 @@ def _coordinator_for(
             "The RAMSES RF UI feature is not enabled",
         )
         return None
-    if (coordinator := _loaded_coordinator(hass)) is not None:
+    if (coordinator := loaded_coordinator(hass)) is not None:
         return coordinator
     connection.send_error(
         msg["id"],
@@ -204,7 +225,7 @@ def ws_discovery_devices(
     if (coordinator := _coordinator_for(hass, connection, msg)) is None:
         return
 
-    manager = _scan_manager(coordinator)
+    manager = scan_manager(coordinator)
     if manager is None:
         connection.send_result(
             msg["id"],
@@ -213,8 +234,12 @@ def ws_discovery_devices(
         return
 
     schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    feed = get_feed(hass)
     devices = sorted(
-        _with_schema(_scan_devices(coordinator), schema),
+        _with_restorable(
+            _with_schema(_scan_devices(coordinator), schema),
+            feed.restorable(schema) if feed else [],
+        ),
         key=lambda device: str(device["device_id"]),
     )
     connection.send_result(
@@ -266,9 +291,11 @@ def ws_systems_tree(
         return
 
     schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    feed = get_feed(hass)
+    restorable = feed.restorable(schema) if feed else []
     tree = build_system_tree(
         schema if isinstance(schema, dict) else {},
-        coordinator.devices,
+        devices_left(coordinator, schema),
         coordinator.entities,
         active_weak_signals(coordinator),
         active_hgi=_str_or_none(_safe(lambda: coordinator.active_hgi_id)),
@@ -278,6 +305,8 @@ def ws_systems_tree(
         runtime_zones=coordinator.zones,
         # The address of a gateway is not for every dashboard user.
         with_port=connection.user.is_admin,
+        feeds=feed.status(schema) if feed else None,
+        were_faked={sensor["id"]: sensor["zone"] for sensor in restorable},
     )
     mismatches = zone_name_mismatches(coordinator)
     for system in tree["systems"]:
@@ -307,6 +336,12 @@ def ws_systems_tree(
         {"type": dev_type, "role": role, "name": name}
         for dev_type, (role, name) in ZONE_DEVICE_TYPES.items()
     ]
+    tree["faked_restorable"] = restorable
+    tree["faked_types"] = [
+        {"type": dev_type, "kind": kind, "prefix": prefix, "name": name}
+        for kind, faked in KINDS.items()
+        for dev_type, (prefix, name) in faked.types.items()
+    ]
     connection.send_result(msg["id"], tree)
 
 
@@ -335,7 +370,7 @@ def ws_gateway_packets(
     """
 
     def read() -> dict[str, int]:
-        coordinator = _loaded_coordinator(hass)
+        coordinator = loaded_coordinator(hass)
         if coordinator is None:
             return {}
         return packet_counts(
@@ -384,26 +419,6 @@ def _list_or_empty(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _scan_manager(coordinator: CcCoordinator) -> CcDiscoveryManager | None:
-    """Return the passive device scan; None when it is off or absent."""
-    # getattr: older ramses_cc versions have no discovery_manager.
-    manager: CcDiscoveryManager | None = getattr(
-        coordinator,
-        "discovery_manager",
-        None,
-    )
-    return manager
-
-
-def _all_scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
-    """Return every scan entry, devices and zone-id carriers alike."""
-    manager = _scan_manager(coordinator)
-    if manager is None:
-        return []
-    entries = [entry.to_dict() for entry in manager.get_devices()]
-    return [entry for entry in entries if isinstance(entry, dict)]
-
-
 def _is_child_id(device_id: Any) -> bool:
     """Return whether an id is a zone or circuit id, not a device.
 
@@ -415,12 +430,27 @@ def _is_child_id(device_id: Any) -> bool:
 
 
 def _scan_devices(coordinator: CcCoordinator) -> list[dict[str, Any]]:
-    """Return the passive device scan entries of real devices."""
-    return [
-        entry
-        for entry in _all_scan_entries(coordinator)
-        if not _is_child_id(entry.get("device_id"))
-    ]
+    """Return the passive device scan entries of real devices.
+
+    ramses_cc keeps no record of a device that was in the schema before
+    it was heard, such as a faked sensor, and then gives it the status of
+    a new one.  It is not: as ramses_cc's own review does, one of ours in
+    the schema counts as accepted.  ``recorded`` is False for a device
+    without a record: ramses_cc cannot disable it.
+    """
+    manager = scan_manager(coordinator)
+    recorded = manager.metadata if manager else {}
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    devices = []
+    for entry in scan_entries(coordinator):
+        dev_id = str(entry.get("device_id"))
+        if _is_child_id(dev_id):
+            continue
+        entry = {**entry, "recorded": dev_id in recorded}
+        if not entry["recorded"] and accepted_in_schema(schema, dev_id):
+            entry.update(status=ACCEPTED, enabled=True)
+        devices.append(entry)
+    return devices
 
 
 def _scan_zone_evidence(coordinator: CcCoordinator) -> dict[str, str]:
@@ -463,7 +493,7 @@ def zone_name_mismatches(
     :rtype: dict[str, dict[str, str]]
     """
     found: dict[str, dict[str, str]] = {}
-    for entry in _all_scan_entries(coordinator):
+    for entry in scan_entries(coordinator):
         zone_id, note = entry.get("device_id"), entry.get("name_mismatch")
         if not (_is_child_id(zone_id) and isinstance(note, str) and note):
             continue
@@ -596,15 +626,17 @@ async def _save_schema(
     new_schema: dict[str, Any],
     *,
     devices: Iterable[str] = (),
-) -> None:
+    result: dict[str, Any] | None = None,
+) -> bool:
     """Validate and save a ramses_cc schema; ramses_cc then reloads.
 
     The devices changed are marked as changed by hand (``M`` in the
-    panel).
+    panel).  What is in ``result`` goes out with the new schema.  Returns
+    whether it was saved.
     """
     if (problem := _schema_problem(new_schema)) is not None:
         connection.send_error(msg["id"], ERR_INVALID_SCHEMA, problem)
-        return
+        return False
     new_schema = _ordered(new_schema)
     old_schema = entry.options.get(CONF_SCHEMA) or {}
     hass.config_entries.async_update_entry(
@@ -614,7 +646,8 @@ async def _save_schema(
         await layout.async_mark_manual(
             devices, old_schema=old_schema, new_schema=new_schema
         )
-    connection.send_result(msg["id"], {"schema": new_schema})
+    connection.send_result(msg["id"], {"schema": new_schema, **(result or {})})
+    return True
 
 
 @websocket_api.require_admin
@@ -728,8 +761,8 @@ def _with_schema(devices: list[_Entry], schema: Any) -> list[_Entry]:
     """Add what the schema has on each scan entry.
 
     The scan data only has what was seen in the packets: not the
-    ``_owner`` of the schema entry, nor the controller and zone the
-    device was put in.
+    ``_owner`` of the schema entry, that it is faked there, nor the
+    controller and zone the device was put in.
     """
     schema = schema if isinstance(schema, dict) else {}
     placed = placements(schema)
@@ -742,12 +775,48 @@ def _with_schema(devices: list[_Entry], schema: Any) -> list[_Entry]:
             {
                 **device,
                 "in_schema": isinstance(entry, dict),
+                "faked": bool(device.get("faked")) or is_faked(entry),
                 "schema_owner": owner if isinstance(owner, str) else None,
                 "schema_bound_to": ctl_id,
                 "schema_zone_index": index,
             }
         )
     return out
+
+
+def _with_restorable(
+    devices: list[_Entry], restorable: list[dict[str, Any]]
+) -> list[_Entry]:
+    """Mark the devices that were faked sensors, and add the lost ones.
+
+    ``restorable`` is whether one was seen since it was gone: before that
+    there is nothing to restore it for.
+    """
+    left = {sensor["id"]: sensor for sensor in restorable}
+    out = []
+    for device in devices:
+        if was := left.pop(device["device_id"], None):
+            device = {**device, "was_faked": was["zone"], "restorable": was["seen"]}
+            if was["lost"]:
+                device.update(status=LOST, enabled=True)
+        out.append(device)
+    return out + [
+        {
+            "device_id": was["id"],
+            "name": was["name"],
+            "likely_type": was["type"],
+            "status": LOST,
+            "enabled": True,
+            "recorded": False,
+            "in_schema": False,
+            "faked": False,
+            "was_faked": was["zone"],
+            "restorable": False,
+            "last_seen": was["since"],
+        }
+        for was in left.values()
+        if was["lost"]
+    ]
 
 
 @websocket_api.require_admin
@@ -1103,6 +1172,286 @@ async def ws_device_order(
         return
     await layout.async_set_device_order(msg["zone_id"], msg["order"])
     connection.send_result(msg["id"], {"order": msg["order"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_FAKED_ADD,
+        probatio.Required("device_type"): probatio.In(list(TYPE_PREFIXES)),
+        probatio.Optional("name", default=""): str,
+        probatio.Optional("source"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_faked_add(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add a faked room or hot water sensor; the result has its id.
+
+    Which of the two it is follows from its device type.
+    It is in no zone until it is bound.  Writes the ramses_cc system
+    schema; ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    source = msg.get("source")
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    if source and _source_refused(connection, msg, coordinator, schema, source):
+        return
+    known = [str(getattr(dev, "id", "")) for dev in coordinator.devices]
+    known += [str(dev.get("device_id")) for dev in _scan_devices(coordinator)]
+    device_type = msg["device_type"]
+    dev_id = new_device_id(device_type, schema, known)
+    new_schema = add_sensor(schema, dev_id, device_type, msg.get("name") or "")
+    _LOGGER.info("RAMSES RF UI: faked sensor %s (%s) added", dev_id, device_type)
+    saved = await _save_schema(
+        hass,
+        connection,
+        msg,
+        coordinator.entry,
+        new_schema,
+        result={"device_id": dev_id},
+    )
+    if saved and source and (feed := get_feed(hass)) is not None:
+        await feed.async_set_source(dev_id, source)
+
+
+def _source_refused(
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    coordinator: CcCoordinator,
+    schema: Mapping[str, Any],
+    source: str,
+) -> bool:
+    """Send an error for a source a faked sensor cannot have.
+
+    A faked sensor is not a source: it would repeat itself, or another
+    that repeats it.
+    """
+    faked = {
+        getattr(entity, "entity_id", None)
+        for unique_id, entity in coordinator.entities.items()
+        if sensor_kind(schema, str(unique_id).partition("-")[0])
+    }
+    if source.startswith("sensor.") and source not in faked:
+        return False
+    connection.send_error(
+        msg["id"],
+        ERR_INVALID_SOURCE,
+        f"{source} cannot be the source of a faked sensor.",
+    )
+    return True
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_FAKED_BIND,
+        probatio.Required("device_id"): str,
+        probatio.Required("zone_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_faked_bind(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Bind a faked sensor, and put it where it was bound.
+
+    A controller must be in binding mode.  Nothing is sent when the
+    sensor cannot go in the zone picked; the schema only changes once a
+    controller has answered.  The sensor goes where that controller says
+    (``zone_id`` in the result), which can be another place than the one
+    picked.  ramses_cc then reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    dev_id, zone_id = msg["device_id"], msg["zone_id"]
+    schema = entry.options.get(CONF_SCHEMA) or {}
+    try:
+        place_sensor(schema, dev_id, zone_id)
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    kind = str(sensor_kind(schema, dev_id))
+    try:
+        bound_to = await async_bind(
+            hass, coordinator, kind, dev_id, connection.context(msg)
+        )
+    # Whatever ramses_cc raises: the panel shows it.
+    except Exception as err:  # noqa: BLE001
+        text = str(err) or type(err).__name__
+        _LOGGER.info("RAMSES RF UI: %s was not bound: %s", dev_id, text)
+        connection.send_error(msg["id"], ERR_BIND_FAILED, text)
+        return
+    _LOGGER.info(
+        "RAMSES RF UI: %s: %s answered, %s was picked", dev_id, bound_to, zone_id
+    )
+    # Not the schema from before: it can have changed while binding.
+    schema = entry.options.get(CONF_SCHEMA) or {}
+    try:
+        new_schema = place_sensor(schema, dev_id, bound_to)
+    except ZoneAssignError as err:
+        ctl_id, _, index = bound_to.rpartition("_")
+        place = "hot water" if index == DHW_INDEX else f"zone {index}"
+        text = f"{ctl_id} answered, for its {place}, but it cannot be put there: {err}"
+        _send_edit_error(connection, msg, ZoneAssignError(err.code, text))
+        return
+    result = {"zone_id": bound_to}
+    if new_schema == schema:
+        connection.send_result(msg["id"], {"schema": schema, **result})
+        return
+    await _save_schema(hass, connection, msg, entry, new_schema, result=result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_FAKED_SOURCE,
+        probatio.Required("device_id"): str,
+        probatio.Required("source"): probatio.Any(str, None),
+    }
+)
+@websocket_api.async_response
+async def ws_faked_source(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Set where a faked sensor takes its temperature from; None for none.
+
+    The schema is not changed, so ramses_cc does not reload.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    if (feed := _feed_for(hass, connection, msg)) is None:
+        return
+    dev_id, source = msg["device_id"], msg["source"]
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    if source and sensor_kind(schema, dev_id) is None:
+        connection.send_error(
+            msg["id"], ERR_NOT_FOUND, f"{dev_id} is not a faked sensor"
+        )
+        return
+    if source and _source_refused(connection, msg, coordinator, schema, source):
+        return
+    await feed.async_set_source(dev_id, source)
+    connection.send_result(msg["id"], {"feed": feed.status(schema).get(dev_id)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_FAKED_RESTORE,
+        probatio.Required("device_id"): str,
+        probatio.Required("zone_id"): str,
+        probatio.Required("source"): probatio.Any(str, None),
+    }
+)
+@websocket_api.async_response
+async def ws_faked_restore(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Put a faked sensor back that is no longer in the schema.
+
+    It has the same id, so a controller that has it knows it: it is not
+    bound again.  Writes the ramses_cc system schema; ramses_cc then
+    reloads.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+    if (feed := _feed_for(hass, connection, msg)) is None:
+        return
+    dev_id, source = msg["device_id"], msg["source"]
+    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    was = next((s for s in feed.restorable(schema) if s["id"] == dev_id), None)
+    if was is None:
+        connection.send_error(
+            msg["id"], ERR_NOT_FOUND, f"There is no faked sensor {dev_id} to restore"
+        )
+        return
+    try:
+        new_schema = restore_sensor(schema, dev_id, was, msg["zone_id"])
+    except ZoneAssignError as err:
+        _send_edit_error(connection, msg, err)
+        return
+    if source and _source_refused(connection, msg, coordinator, new_schema, source):
+        return
+    _LOGGER.info("RAMSES RF UI: faked sensor %s restored", dev_id)
+    if await _save_schema(hass, connection, msg, coordinator.entry, new_schema):
+        await feed.async_set_source(dev_id, source)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_FAKED_FORGET,
+        probatio.Required("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_faked_forget(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Forget a faked sensor that is removed: do not offer to restore it.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (feed := _feed_for(hass, connection, msg)) is None:
+        return
+    await feed.async_forget(msg["device_id"])
+    connection.send_result(msg["id"])
+
+
+def _feed_for(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> FakedSensorFeed | None:
+    """Return the feed of the faked sensors, or send an error."""
+    if (feed := get_feed(hass)) is None:
+        connection.send_error(msg["id"], ERR_NOT_LOADED, "The RAMSES RF UI is off")
+    return feed
 
 
 def _schema_problem(schema: dict[str, Any]) -> str | None:

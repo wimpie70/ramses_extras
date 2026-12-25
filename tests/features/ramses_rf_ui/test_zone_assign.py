@@ -71,6 +71,26 @@ def test_valve_becomes_actuator_and_moves_from_other_zone() -> None:
     assert new["04:157419"] == {"_class": "TRV", "_owner": "me"}
 
 
+def test_moves_to_the_same_zone_number_of_another_controller() -> None:
+    # Arrange: heard on the first controller, in zone 00
+    schema = _schema()
+    schema["01:222222"] = {"_class": "CTL", "zones": {"00": {}}}
+    schema["device_comments"]["04:157419"] = (
+        "Likely TRV. bound to 01:087800. zone 00. RSSI -62."
+    )
+
+    # Act
+    new = assign_to_zone(schema, "04:157419", "TRV", "01:222222", "00")
+
+    # Assert: only there, and its comment does not put it back
+    assert new["01:087800"]["zones"]["00"]["actuators"] == []
+    assert new["01:222222"]["zones"]["00"]["actuators"] == ["04:157419"]
+    assert (
+        new["device_comments"]["04:157419"]
+        == "Likely TRV. bound to 01:222222. zone 00. RSSI -62."
+    )
+
+
 def test_new_zone_of_valves_gets_radiator_class() -> None:
     # Act
     new = assign_to_zone(_schema(), "04:000009", "TRV", "01:087800", "3")

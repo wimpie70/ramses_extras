@@ -24,6 +24,7 @@ from .const import SZ_CLASS_TRAIT, SZ_DEVICE_COMMENTS, SZ_MAIN_TCS
 
 SZ_OWNER_TRAIT: Final = "_owner"
 _COMMENT_ZONE: Final = re.compile(r"\bzone [0-9A-Fa-f]{2}\b")
+_COMMENT_CONTROLLER: Final = re.compile(r"\bbound to (?:01|23):\d{6}\b")
 _DEVICE_ID: Final = re.compile(r"^\d\d:\d{6}$")
 SZ_ZONE_CLASS: Final = "class"
 SZ_ZONE_NAME: Final = "_name"
@@ -114,8 +115,15 @@ def _without(items: list[Any], device_id: str) -> list[Any]:
     return [d for d in items if d != device_id]
 
 
-def _remove_device(schema: dict[str, Any], device_id: str) -> None:
-    """Take a device out of every zone and orphan list of a schema."""
+def remove_from_lists(schema: dict[str, Any], device_id: str) -> None:
+    """Take a device out of every zone and orphan list of a schema.
+
+    :param schema: The schema copy being edited.
+    :type schema: dict[str, Any]
+    :param device_id: The device to take out.
+    :type device_id: str
+    :rtype: None
+    """
     for key in (SZ_ORPHANS_HEAT, SZ_ORPHANS_HVAC):
         if isinstance(schema.get(key), list):
             schema[key] = _without(schema[key], device_id)
@@ -237,7 +245,7 @@ def assign_to_zone(
         and zone_role(old_type) != ROLE_SENSOR
     )
 
-    _remove_device(new, device_id)
+    remove_from_lists(new, device_id)
     if role == ROLE_SENSOR or stays_sensor:
         zone[SZ_SENSOR] = device_id
     if role == ROLE_ACTUATOR:
@@ -257,12 +265,12 @@ def assign_to_zone(
     new[device_id] = traits
     # Keep the device's comment on the new zone, as the ramses_cc
     # schema editor does: a stale "zone XX" would put it back in the
-    # old zone.
+    # old zone, a stale "bound to" in a zone of the old controller.
     comments = new.get(SZ_DEVICE_COMMENTS)
     if isinstance(comments, dict) and isinstance(comments.get(device_id), str):
-        comments[device_id] = _COMMENT_ZONE.sub(
-            f"zone {idx}",
-            comments[device_id],
+        comments[device_id] = _COMMENT_CONTROLLER.sub(
+            f"bound to {controller_id}",
+            _COMMENT_ZONE.sub(f"zone {idx}", comments[device_id]),
         )
     return new
 
@@ -571,7 +579,7 @@ def remove_from_zone(
     if zone_of(schema, device_id) is None:
         raise ZoneAssignError("not_in_zone", f"{device_id} is in no zone.")
     new = copy.deepcopy(dict(schema))
-    _remove_device(new, device_id)
+    remove_from_lists(new, device_id)
     orphans = new.get(SZ_ORPHANS_HEAT)
     new[SZ_ORPHANS_HEAT] = [
         *(orphans if isinstance(orphans, list) else []),
