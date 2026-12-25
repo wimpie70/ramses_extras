@@ -463,6 +463,16 @@ work. It was tested on two controllers with RF3 enabled firmware.
    and a name if you like. A zone that has a sensor already cannot be picked: take that sensor
    out first. **Add sensor** puts the device in the schema, and `ramses_cc`
    reloads.
+
+   **Temperature from** is a search. Click it and type a part of the name or the
+   entity id, for example `guest shelf`: the order of the words, capitals and
+   accents do not matter. Then click the sensor in the list, or use the arrow
+   keys and Enter. **None: nothing is sent**, the first in the list, is for when
+   you do not want to pick a sensor yet. It works the same when you pick another
+   sensor later, and in **Restore faked**.
+
+   <a href="ramses-rf-ui/dialog-faked-search.png"><img src="ramses-rf-ui/dialog-faked-search.png" width="460" alt="The search for a Home Assistant temperature sensor in the dialog"/></a>
+
 2. The controller does not know the sensor yet. On the controller, start binding
    the sensor **of the same zone** (in its installer menu), then click **Bind**.
 3. The request is not sent to one controller: every controller in range hears it,
