@@ -578,6 +578,44 @@ describe('panel: dialogs', () => {
   });
 });
 
+describe('panel: accepting a device', () => {
+  const GATEWAY = '18:123456';
+  /** Accepts a new device, and returns what ramses_cc is asked. */
+  const accept = async (device, data = {}, action = 'accept') => {
+    globalThis.confirm = window.confirm = () => true;
+    const devices = [{ device_id: device, status: 'new' }];
+    const list = () => ({ ...scan(), devices, accepted: { hgi: true, controller: true }, ...data });
+    const hass = makeHass({ 'discovery/devices': list });
+    const { root } = await open(openPanel, hass, 'devices');
+    root.querySelector(`[data-action="${action}"][data-id="${device}"]`).click();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(hass.callService).toHaveBeenCalledTimes(1);
+    return hass.callService.mock.calls[0];
+  };
+
+  test.each([CTL, A])('gives %s the owner at once, so RAMSES RF does not reload', async (id) => {
+    expect(await accept(id, { owner: 'home', root_owner: 'home' })).toEqual([
+      'ramses_cc',
+      'accept_discovered_device',
+      { device_id: id, owner: 'home' },
+    ]);
+  });
+
+  test('reloads for a gateway, or RAMSES RF cannot send', async () => {
+    expect((await accept(GATEWAY))[2]).toEqual({ device_id: GATEWAY });
+  });
+
+  test("reloads for another owner's device, to leave it out", async () => {
+    const data = { devices: [{ device_id: A, status: 'new', schema_owner: 'other' }] };
+    expect((await accept(A, data))[2]).toEqual({ device_id: A });
+  });
+
+  test('gives no owner with another action', async () => {
+    const [, service, data] = await accept(A, {}, 'discard');
+    expect([service, data]).toEqual(['discard_discovered_device', { device_id: A }]);
+  });
+});
+
 describe('panel: a change that waits for RAMSES RF to reload', () => {
   /** Refuses the first `times` calls, as while it reloads. */
   const busyFor = (times) => {

@@ -1996,12 +1996,21 @@ class RamsesRfUiPanel extends HTMLElement {
       if (!choice) return;
       setRoot = choice.setRoot;
     }
+    // ramses_cc can save the schema's own owner along with the accept.
+    // Saved after it, RAMSES RF reloads and forgets every device that is
+    // not accepted yet. A gateway needs that reload: ramses_cc cannot send
+    // through it before.
+    const withOwner =
+      action === "accept" &&
+      !deviceId.startsWith("18:") &&
+      owner === this._data?.root_owner;
     this._busy.add(deviceId);
     this._render();
     try {
       if (def.service)
         await this._hass.callService(DOMAIN, def.service, {
           device_id: deviceId,
+          ...(withOwner ? { owner } : {}),
         });
       this._error = null;
       this._owners.delete(deviceId);
