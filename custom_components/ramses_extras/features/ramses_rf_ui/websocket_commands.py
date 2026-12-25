@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, Final
 import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
@@ -199,6 +200,26 @@ def _coordinator_for(
     return None
 
 
+def _settings_facts(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return what the list of the settings says of the ramses_cc options.
+
+    Only these values, with the defaults of ramses_cc: the options also
+    hold the port, which can have a password in it.
+
+    :param options: The options of the ramses_cc config entry.
+    :type options: Mapping[str, Any]
+    :returns: The scan interval in seconds, whether the packet log is on
+        and for how many days it is kept.
+    :rtype: dict[str, Any]
+    """
+    log = options.get("packet_log") or {}
+    return {
+        "scan_interval": options.get(CONF_SCAN_INTERVAL, 60),
+        "packet_log": bool(log.get("enabled", True)),
+        "packet_log_days": log.get("packet_log_retention_days", 7),
+    }
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({probatio.Required("type"): WS_DISCOVERY_DEVICES})
 @callback
@@ -215,6 +236,7 @@ def ws_discovery_devices(
 
     ``scan_enabled`` is False when the passive device scan is off in
     the ramses_cc advanced features; ``devices`` is then empty.
+    ``settings`` is always there (see ``_settings_facts``).
 
     :param hass: Home Assistant instance.
     :type hass: HomeAssistant
@@ -228,11 +250,12 @@ def ws_discovery_devices(
     if (coordinator := _coordinator_for(hass, connection, msg)) is None:
         return
 
+    settings = _settings_facts(coordinator.entry.options)
     manager = scan_manager(coordinator)
     if manager is None:
         connection.send_result(
             msg["id"],
-            {"scan_enabled": False, "devices": []},
+            {"scan_enabled": False, "devices": [], "settings": settings},
         )
         return
 
@@ -255,6 +278,7 @@ def ws_discovery_devices(
             "owners": owner_choices(schema),
             "root_owner": root_owner(schema),
             "foreign_gateways": foreign_gateways(schema),
+            "settings": settings,
         },
     )
 

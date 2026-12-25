@@ -7,8 +7,8 @@ health and change the `ramses_cc` settings, all in one place.
 
 It comes as:
 
-- a **sidebar panel**, _RAMSES RF UI_, with four tabs: Home, Device
-  management, Health and Settings;
+- a **sidebar panel**, _RAMSES RF UI_, with three tabs: Home, Device
+  management and Health, and the settings behind a gear;
 - a **dashboard card**, `custom:ramses-rf-ui-home-card`, the Home view on
   any dashboard;
 - a **dashboard**, _RAMSES RF UI_, built for you with a view per controller.
@@ -82,8 +82,8 @@ What it needs:
 - A working `ramses_cc`. Nothing else is installed or changed on the
   `ramses_cc` side.
 - For **Device management** and **Health**: the `ramses_cc` passive device
-  scan. Turn it on in **Settings → Advanced features → Enable passive device
-  scan** (in the panel's own Settings tab, or the `ramses_cc` options). While
+  scan. Turn it on in ⚙ **→ Advanced features → Enable passive device
+  scan** (the gear in the panel, or the `ramses_cc` options). While
   it is off, Device management says so and links you there.
 - The sidebar panel is shown to users allowed to change Home Assistant
   settings. The dashboard card can go on any dashboard, for anyone.
@@ -97,10 +97,10 @@ Open **RAMSES RF UI** in the sidebar.
 | **RAMSES RF** title, ☰   | ☰ opens the Home Assistant sidebar on a narrow screen.                           |
 | ⟳                         | Reloads everything now. It turns at each refresh, also when that is by itself.    |
 | **30 s**                  | How often the panel [refreshes by itself](#refresh-caching-and-browser-history).  |
+| ⚙                         | The [settings](#settings): the `ramses_cc` options, inside the panel.             |
 | **Home**                  | Controllers, zones, devices, gateways. Also where the system is edited.           |
 | **Device management** _N_ | The devices the passive scan found; _N_ is how many.                              |
 | **Health** _N_            | Devices with a problem; _N_ is how many.                                          |
-| **Settings**              | The `ramses_cc` options, inside the panel.                                        |
 | Search box                | On Device management and Health: filters on name, id, type, controller and owner. |
 
 A blue bell with a number on **Device management** means that so many new
@@ -635,7 +635,7 @@ was changed, as it was before → as it is now:
 ### What an edit does (schema only)
 
 Every edit above changes the `ramses_cc` **system schema**, exactly as
-_Settings → System schema_ would, after checking it. `ramses_cc` then reloads
+⚙ _→ System schema_ would, after checking it. `ramses_cc` then reloads
 to apply it.
 
 Nothing is sent to the controller or the devices, except for a
@@ -855,20 +855,40 @@ With nothing wrong, the tab says **No health problems. 🎉**
 ## Settings
 
 The `ramses_cc` options (the same as **Settings → Devices & services →
-RAMSES RF → Configure**), inside the panel: the sections on the left, their
-sub-steps in a bar on top, Home Assistant's own form fields.
+RAMSES RF → Configure**), inside the panel. The gear ⚙ at the top right opens
+them: a list of the sections, and the one you pick next to it, with Home
+Assistant's own form fields.
 
 <a href="ramses-rf-ui/settings.png"><img src="ramses-rf-ui/settings.png" width="900"/></a>
 
-- Sections: Connection / Port, HGI Pool Management, Gateway configuration,
-  System schema, Advanced features, Packet log, Review discovered devices,
-  Review device health, Clear cache.
-- **Save** stores the section (**Settings saved.**) and shows it again with
-  the stored values; **Reset** drops your changes and reloads the section.
+| Group          | Sections                                                       |
+| -------------- | -------------------------------------------------------------- |
+| **Connection** | Connection / Port, HGI Pool Management, Gateway configuration  |
+| **System**     | System schema, Review discovered devices, Review device health |
+| **Tools**      | Advanced features, Packet log, Clear cache                     |
+
+- Under the name of a section is how it stands: how the gateway is connected, the
+  number of gateways, controllers and zones, how often it scans, whether the
+  device scan and the packet log are on. A blue number counts the new devices, an
+  orange one the devices that are lost, orphaned or have a weak signal.
+- Each field has its name and help next to it.
+- **Save** is grey until you change something in Gateway configuration, System
+  schema, Advanced features or Packet log. The section then says **Not saved yet**,
+  and **Reset** drops your changes. **Save** stores the section (**Settings
+  saved.**) and shows it again with the stored values.
+- **Clear cache** has a red **Clear** button, grey until you pick what to clear.
 - When the page was hidden for more than about 5 minutes, the section is loaded
   again, with a note: anything you had not saved is gone.
 - In a section with several steps, the bar on top shows the steps taken;
   click the first one to go back to the start of the section.
+
+On a phone the list comes first, and a section opens on top of it: ←, the gear or
+the browser's Back button returns to the list. What you had not saved is still there
+when you open the same section again. The help of a field is behind its ⓘ.
+
+| The list                                                                                                         | A section                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| <a href="ramses-rf-ui/settings-phone-list.png"><img src="ramses-rf-ui/settings-phone-list.png" width="240"/></a> | <a href="ramses-rf-ui/settings-phone-section.png"><img src="ramses-rf-ui/settings-phone-section.png" width="240"/></a> |
 
 ---
 
@@ -933,7 +953,7 @@ demand and modes update live.
 
 The card has none of the editing tools: no Edit device, Add faked sensor,
 Add zone, Rename, Delete, Arrange zones, ⇅, Show learned, drag and drop, Device
-management, Health or Settings. Those change the system schema, and stay in the panel. The zone
+management, Health or the settings. Those change the system schema, and stay in the panel. The zone
 order you set with **Arrange zones**, and the device order you set with **⇅** in
 the panel, are used by the card too.
 
@@ -1035,8 +1055,9 @@ dashboard.
   Assistant: nothing is sent to the controller or the devices, however often it is.
 - Nothing refreshes by itself where you do not see it: while the browser tab is
   hidden (you are on another tab, the browser is minimised, or the app is in the
-  background), on another page of Home Assistant, and while the Settings tab is
-  open. It does **at once** when you come back. The dashboard card does the same.
+  background), on another page of Home Assistant, and while the settings are
+  open (apart from the minute after a save, when their list shows the new
+  values). It does **at once** when you come back. The dashboard card does the same.
 - The view is only drawn again when something on it changes, and not while you
   click, drag a device, have a mode list or a dialog open, or type an owner.
 - While `ramses_cc` starts or reloads, or Home Assistant restarts, the last
@@ -1055,7 +1076,7 @@ dashboard.
 ## Questions
 
 **Device management is empty, or says the scan is off.**
-Turn on the passive device scan: **Settings → Advanced features → Enable
+Turn on the passive device scan: ⚙ **→ Advanced features → Enable
 passive device scan**. If a red notice says a gateway is left out, see
 [Owners](#owners).
 

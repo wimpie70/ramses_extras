@@ -462,7 +462,60 @@ def test_discovery_devices_scan_off() -> None:
     ws_discovery_devices(_hass(coordinator), conn, {"id": 5})
 
     # Assert
-    assert conn.results == [(5, {"scan_enabled": False, "devices": []})]
+    (_, result) = conn.results[0]
+    settings = result.pop("settings")
+    assert result == {"scan_enabled": False, "devices": []}
+    assert settings["scan_interval"] == 60
+
+
+@pytest.mark.parametrize("scan", [True, False])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        # Nothing saved yet: what ramses_cc then does.
+        ({}, (60, True, 7)),
+        ({"packet_log": {}}, (60, True, 7)),
+        ({"packet_log": None}, (60, True, 7)),
+        (
+            {
+                "scan_interval": 120,
+                "packet_log": {
+                    "enabled": False,
+                    "packet_log_retention_days": 14,
+                    "packet_log_path": "/config/secret_path",
+                },
+            },
+            (120, False, 14),
+        ),
+    ],
+)
+def test_discovery_devices_settings(
+    options: dict[str, Any], expected: tuple[int, bool, int], scan: bool
+) -> None:
+    # Arrange: the options also hold the login of the MQTT broker
+    coordinator = _coordinator()
+    coordinator.entry.options |= {
+        "serial_port": {"port_name": "mqtt://user:secret@broker:1883"},
+        **options,
+    }
+    coordinator.discovery_manager.get_devices.return_value = []
+    if not scan:
+        coordinator.discovery_manager = None
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 6})
+
+    # Assert: only the values the list of the settings shows
+    (_, result) = conn.results[0]
+    assert result["settings"] == dict(
+        zip(
+            ("scan_interval", "packet_log", "packet_log_days"),
+            expected,
+            strict=True,
+        )
+    )
+    assert "secret" not in str(result)
 
 
 @pytest.mark.parametrize("command", ["tree", "devices"])

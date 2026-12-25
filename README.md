@@ -232,7 +232,8 @@ The debugger provides comprehensive tools for troubleshooting Ramses RF communic
 
 **An app-like view of `ramses_cc`, in the sidebar and on any dashboard.**
 
-The panel, **RAMSES RF UI** in the sidebar, has four tabs:
+The panel, **RAMSES RF UI** in the sidebar, has three tabs, and the settings
+behind a gear:
 
 - **Home**: each controller with its zones and their devices, live from the
   entity states. Per zone: the heating status as `ramses_cc` reports it,
@@ -262,7 +263,7 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
   - The dialog has a **Controller** list (accepted controllers only), and the
     zones follow it. It starts on the controller the device is in, or where
     the scan saw it, else on `main_tcs`.
-  - These are saved in the `ramses_cc` system schema, as _Settings → System
+  - These are saved in the `ramses_cc` system schema, as ⚙ _→ System
     schema_ does (validated, the device's `_class` set, out of every other
     zone and orphan list), and `ramses_cc` reloads to apply them.
   - **Add a zone**: for a zone the system did not detect, use **Add zone**
@@ -335,7 +336,7 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
     mark until it is put back in that zone), and a device in no zone that
     was never taken out of one (only its owner was set).
   - **Schema only**: these edits change the `ramses_cc` system schema,
-    like _Settings → System schema_. Nothing is sent to the controller or
+    like ⚙ _→ System schema_. Nothing is sent to the controller or
     the devices, so a zone added here does not exist on the controller,
     and a moved or removed device keeps its physical binding. `ramses_cc`
     may later place a device again from what it learns from the traffic.
@@ -412,7 +413,12 @@ The panel, **RAMSES RF UI** in the sidebar, has four tabs:
 - **Health**: devices with problems. A weak-signal warning can be
   **suppressed** (no future warnings) or **dismissed** (warn again if the
   signal degrades again), as in `ramses_cc` _Review device health_.
-- **Settings**: the `ramses_cc` options, sections on the left, sub-steps on top.
+- **Settings** (the gear at the top right): the `ramses_cc` options, as a list of
+  sections in three groups, with the open one next to it. The list says how each
+  stands: how the gateway is connected, whether the device scan and the packet log
+  are on, how many devices are new or have a problem. Each field has its help next
+  to it, and **Save** is grey until something is changed. On a phone the list comes
+  first; ← or the browser's Back button returns to it, and the help is behind an ⓘ.
 
 Each tab has its own browser history entry (`#home`, `#devices`, `#health`,
 `#settings`), so the browser Back button returns to the tab before instead
@@ -434,8 +440,8 @@ The panel refreshes by itself every 30 seconds, and at once with a click on ⟳,
 which turns at each refresh. The list next to it changes how often, from 5
 seconds to 10 minutes (kept per browser). A refresh leaves the tabs and the
 device list where they are scrolled to. Nothing refreshes where it is not seen,
-in a hidden browser tab (the dashboard card neither) or while the Settings tab
-is open; it does at once when you are back.
+in a hidden browser tab (the dashboard card neither) or while the settings are
+open, apart from the minute after a save; it does at once when you are back.
 
 **Enabling**: _Ramses Extras → Configure → Enable/Disable Features →
 RAMSES RF UI_ (off by default). Its settings, _Feature: RAMSES RF

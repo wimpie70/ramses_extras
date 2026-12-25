@@ -49,8 +49,11 @@ const {
   RefreshTurn,
   ReloadWait,
   RELOAD_NOTE,
+  RELOAD_MS,
   RELOAD_RETRY_MS,
   errorText,
+  COG_PATH,
+  gear,
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
@@ -93,6 +96,59 @@ const BELL_PATH =
 const REFRESH_PATH =
   "M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 " +
   "0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
+
+// The sections of the ramses_cc options, each with its outline icon. One that
+// is not here goes to the last group.
+const SETTINGS_GROUPS = [
+  [
+    "Connection",
+    {
+      choose_serial_port: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+      manage_pool:
+        "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 " +
+        "8.5 0 0 1 12 0",
+      config: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+    },
+  ],
+  [
+    "System",
+    {
+      schema: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4",
+      review_discovered:
+        "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5M11 8v6M8 11h6",
+      review_device_health: "M3 12h4l3-7 4 14 3-7h4",
+    },
+  ],
+  [
+    "Tools",
+    {
+      advanced_features:
+        "M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M7.5 15h9",
+      packet_log: "M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7",
+      clear_cache:
+        "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6",
+    },
+  ],
+];
+const OTHER_SECTION_PATH = "M12 5v.01M12 12v.01M12 19v.01";
+const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
+const NEXT_PATH = "M9 5l7 7-7 7";
+const INFO_PATH = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01";
+const outline = (path) =>
+  `<svg class="outline" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+
+// Saving these as they are does nothing. The other steps can be sent without
+// a change: to go on to the next one, or to put off a decision.
+const NEEDS_A_CHANGE = new Set([
+  "config",
+  "schema",
+  "advanced_features",
+  "packet_log",
+  "clear_cache",
+]);
+
+// On a screen this narrow the list and the section are one at a time.
+const ONE_AT_A_TIME = "(max-width: 760px)";
 
 const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
 
@@ -194,6 +250,67 @@ const problems = (d) => {
   if (d.bound_mismatch) out.push(["Bound mismatch", d.bound_mismatch]);
   if (d.name_mismatch) out.push(["Name mismatch", d.name_mismatch]);
   return out;
+};
+
+const LINKS = { mqtt: "MQTT", usb: "USB", zigbee: "Zigbee", network: "Network" };
+
+const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/**
+ * What the settings list says of each section, `{text, badge, warn}`: only
+ * what is known.
+ * @param {object|null} tree The systems tree.
+ * @param {object|null} data The scan result, with `settings`.
+ */
+const settingsFacts = (tree, data) => {
+  const facts = { clear_cache: { text: "Reloads RAMSES RF" } };
+  const pool = (tree?.gateways ?? []).filter((g) => g.pool);
+  const main = pool.find((g) => g.active) ?? pool[0];
+  if (main) {
+    const link = main.pool.connected ? "connected" : "not connected";
+    const by = LINKS[main.transport];
+    facts.choose_serial_port = { text: `${by ?? "Gateway"}, ${link}` };
+    facts.manage_pool = { text: plural(pool.length, "gateway") };
+  }
+  if (tree?.systems) {
+    const zones = tree.systems.flatMap((s) => s.zones).filter((z) => !z.learned);
+    facts.schema = {
+      text: `${plural(tree.systems.length, "controller")}, ${plural(zones.length, "zone")}`,
+    };
+  }
+  if (!data) return facts;
+  facts.advanced_features = {
+    text: `Device scan ${data.scan_enabled ? "on" : "off"}`,
+  };
+  const { scan_interval: every, packet_log: log, packet_log_days: days } =
+    data.settings ?? {};
+  if (every) facts.config = { text: `Scan every ${every} s` };
+  if (log !== undefined)
+    facts.packet_log = {
+      text: log ? `On${days ? `, kept for ${plural(days, "day")}` : ""}` : "Off",
+    };
+  if (!data.scan_enabled) return facts;
+  // As in ramses_cc: these are in its health review, the others in the first.
+  const count = (labels) =>
+    data.devices.filter((d) => problems(d).some(([l]) => labels.includes(l)))
+      .length;
+  const fresh = data.devices.filter((d) => d.status === "new").length;
+  const differ = count(["Class mismatch", "Missing class", "Name mismatch"]);
+  const ill = count(["Lost", "Orphaned", "Weak signal"]);
+  facts.review_discovered = {
+    text: differ
+      ? `${differ} with another type or name`
+      : fresh
+        ? "Accept or decline"
+        : "Nothing to review",
+    badge: fresh ? `${fresh} new` : null,
+  };
+  facts.review_device_health = {
+    text: ill ? "Lost, orphaned or weak signal" : "No problems",
+    badge: ill ? String(ill) : null,
+    warn: true,
+  };
+  return facts;
 };
 
 /** A weak-signal warning that is showing (not dismissed). */
@@ -340,12 +457,28 @@ const initialData = (schema) => {
   return data;
 };
 
+/** Whether what is filled in fits next to its name; else it goes below. */
+const fitsBeside = ({ selector, type }) => {
+  if (!selector) return ["boolean", "string", "integer", "float"].includes(type);
+  const { select, text } = selector;
+  // Home Assistant shows fewer than 6 options as a list.
+  if (select)
+    return (
+      !select.multiple &&
+      (select.mode ?? (select.options?.length > 5 ? "dropdown" : "list")) ===
+        "dropdown"
+    );
+  if (text) return !text.multiline && !text.multiple;
+  return "boolean" in selector || "number" in selector;
+};
+
 /**
  * The integration's own options flow, run inside the panel.
  *
- * Layout: the sections of the options menu on the left; the chosen
- * section in the main area; above it a bar with the section's own
- * sub-options (when it is a menu) or the sub-steps taken so far.
+ * Layout: the sections of the options menu on the left, in groups; the
+ * chosen section in the main area; above it a bar with the section's own
+ * sub-options (when it is a menu) or the sub-steps taken so far. On a
+ * phone the list and the section are shown one at a time.
  *
  * Uses the same REST endpoints as the Options dialog of Home Assistant
  * (config/config_entries/options/flow) and renders forms with HA's own
@@ -354,9 +487,18 @@ const initialData = (schema) => {
  * section starts a fresh flow and goes straight to that section.
  */
 class SettingsView {
-  constructor() {
+  /**
+   * @param {object} on What the panel does: `opened` a section from the list,
+   *   `back` to the list, `saved` a section or cleared the cache.
+   */
+  constructor(on) {
+    this._on = on;
     this.el = document.createElement("div");
     this.el.className = "settings";
+    // Shown on a phone: the list, else the section.
+    this._inSection = false;
+    // What the list says of the sections, see settingsFacts.
+    this._facts = {};
     this._hass = null;
     this._entryId = null;
     this._flowId = null;
@@ -365,10 +507,14 @@ class SettingsView {
     this._step = null;
     this._trail = []; // [{ step_id, title }] within the section
     this._data = {};
-    this._form = null;
+    // The data of the step as it was loaded.
+    this._loaded = {};
+    // One <ha-form> for each field, and the bar to save them.
+    this._forms = [];
+    this._bar = null;
     this._busy = false;
     this._message = null;
-    this._flash = null;
+    this._saved = false;
     this._started = false;
     this._waiting = false;
     // Whether the open flow was closed because the panel went away.
@@ -379,12 +525,47 @@ class SettingsView {
     // HA can set an empty hass before the real one: keep the last one.
     if (!hass) return;
     this._hass = hass;
-    // Not while another tab is open: show() makes the form anew.
-    if (this._form?.isConnected) this._form.hass = hass;
+    // Not while another tab is open: show() makes the forms anew.
+    for (const form of this._forms) if (form.isConnected) form.hass = hass;
     if (this._waiting) {
       this._waiting = false;
       this.show();
     }
+  }
+
+  /** What the list says of the sections; the form is left alone. */
+  set facts(facts) {
+    if (JSON.stringify(facts) === JSON.stringify(this._facts)) return;
+    this._facts = facts;
+    this._nav?.replaceWith((this._nav = this._renderNav()));
+  }
+
+  /** Whether something is changed and not saved. */
+  get dirty() {
+    return Boolean(
+      this._step?.type === "form" &&
+        this._step.data_schema?.some(
+          ({ name }) =>
+            JSON.stringify(this._data[name]) !==
+            JSON.stringify(this._loaded[name]),
+        ),
+    );
+  }
+
+  /** On a phone: show the section, or the list. */
+  showSection(show) {
+    const other = show !== this._inSection;
+    this._inSection = show;
+    this._showPart();
+    // From its start, also when the other one was scrolled down.
+    if (other && this.el.getBoundingClientRect().top < 0)
+      this.el.scrollIntoView();
+  }
+
+  _showPart() {
+    // Nothing to list yet: what is loading, or what went wrong.
+    const section = this._inSection || !this._sections.length;
+    this.el.classList.toggle("in-section", section);
   }
 
   /** Called when the tab is shown. Loads the sections the first time. */
@@ -550,40 +731,55 @@ class SettingsView {
   /** Open a section: a fresh flow, straight to that menu option. */
   async _openSection(id, root) {
     if (!id) return;
+    const other = id !== this._section;
     this._section = id;
     this._trail = [];
     this._step = null;
+    // The same one again, as after a save: it stays until the new one is here.
+    if (other) this._render();
     if (!root) await this._startFlow();
     await this._applyStep(await this._post({ next_step_id: id }));
+  }
+
+  /** A section picked in the list. */
+  _pickSection(id) {
+    if (this._busy) return;
+    this.showSection(true);
+    this._on.opened();
+    // Back to what is not saved yet.
+    if (id === this._section && this.dirty) return;
+    this._selectSection(id);
   }
 
   _selectSection(id) {
     if (this._busy) return;
     this._message = null;
+    this._saved = false;
     this._run(() => this._openSection(id));
   }
 
   _submit(payload) {
     if (this._busy || !this._flowId) return;
     this._message = null;
+    this._saved = false;
     this._run(async () => {
       await this._applyStep(await this._post(payload));
     });
   }
 
   async _applyStep(step) {
-    this._form = null;
     if (step.type === "create_entry") {
       // Saved. Reopen the section so it shows the stored values.
       this._flowId = null;
-      this._flash = "Settings saved.";
-      this._step = null;
+      this._saved = true;
+      this._on.saved();
       await this._openSection(this._section);
       return;
     }
     if (step.type === "abort") {
       this._flowId = null;
       this._step = null;
+      this._on.saved();
       const reason = this._t(
         `abort.${step.reason}`,
         step.description_placeholders,
@@ -591,16 +787,19 @@ class SettingsView {
       this._message = { error: false, text: reason || step.reason };
       return;
     }
+    // The same step with errors: what was filled in is still not saved.
+    const refused =
+      this._step?.step_id === step.step_id &&
+      Object.keys(step.errors ?? {}).length > 0;
     this._flowId = step.flow_id ?? this._flowId;
     this._step = step;
-    if (step.type === "form") this._data = initialData(step.data_schema);
+    if (step.type === "form") {
+      this._data = initialData(step.data_schema);
+      if (!refused) this._loaded = this._data;
+    }
     const last = this._trail[this._trail.length - 1];
     if (!last || last.step_id !== step.step_id) {
       this._trail.push({ step_id: step.step_id, title: this._title(step) });
-    }
-    if (this._flash) {
-      this._message = { error: false, text: this._flash };
-      this._flash = null;
     }
   }
 
@@ -612,18 +811,53 @@ class SettingsView {
     return node;
   }
 
+  _iconOf(id) {
+    const group = SETTINGS_GROUPS.find(([, ids]) => ids[id]);
+    return outline(group ? group[1][id] : OTHER_SECTION_PATH);
+  }
+
   _renderNav() {
     const nav = this._el("nav", { className: "settings-nav" });
-    for (const section of this._sections) {
-      const item = this._el("button", {
-        className: `nav-item ${section.id === this._section ? "on" : ""}`,
-        textContent: section.label,
-        disabled: this._busy,
-      });
-      item.addEventListener("click", () => this._selectSection(section.id));
-      nav.append(item);
-    }
+    SETTINGS_GROUPS.forEach(([name, ids], i) => {
+      const known = (id) => SETTINGS_GROUPS.some(([, all]) => all[id]);
+      const last = i === SETTINGS_GROUPS.length - 1;
+      const sections = this._sections.filter(
+        ({ id }) => ids[id] || (last && !known(id)),
+      );
+      if (!sections.length) return;
+      nav.append(
+        this._el("div", { className: "nav-group", textContent: name }),
+        ...sections.map((section) => this._renderNavItem(section)),
+      );
+    });
     return nav;
+  }
+
+  _renderNavItem({ id, label }) {
+    const { text, badge, warn } = this._facts[id] ?? {};
+    const item = this._el(
+      "button",
+      {
+        className: `nav-item ${id === this._section ? "on" : ""}`,
+        disabled: this._busy,
+      },
+      this._el("span", { className: "nav-icon", innerHTML: this._iconOf(id) }),
+      this._el(
+        "span",
+        { className: "nav-text" },
+        this._el("span", { className: "nav-label", textContent: label }),
+        text ? this._el("span", { className: "muted", textContent: text }) : null,
+      ),
+      badge
+        ? this._el("span", {
+            className: `chip ${warn ? "warn" : "new"}`,
+            textContent: badge,
+          })
+        : null,
+      this._el("span", { className: "nav-next", innerHTML: outline(NEXT_PATH) }),
+    );
+    item.addEventListener("click", () => this._pickSection(id));
+    return item;
   }
 
   /** The bar above the section: its sub-menu, or the steps taken. */
@@ -664,32 +898,12 @@ class SettingsView {
   }
 
   _renderForm(step, body) {
-    const stepKey = `step.${step.step_id}`;
-    const form = document.createElement("ha-form");
-    // Callbacks first: they are used as soon as the schema is drawn.
-    form.computeLabel = (field) =>
-      this._t(`${stepKey}.data.${field.name}`) || field.name;
-    form.computeHelper = (field) =>
-      this._t(`${stepKey}.data_description.${field.name}`);
-    form.localizeValue = (key) =>
-      this._hass.localize(`component.${DOMAIN}.selector.${key}`);
-    form.hass = this._hass;
-    form.disabled = this._busy;
-    form.error = Object.fromEntries(
-      Object.entries(step.errors ?? {}).map(([field, code]) => [
-        field,
-        this._t(`error.${code}`, step.description_placeholders) || code,
-      ]),
-    );
-    form.data = this._data;
-    form.schema = step.data_schema ?? [];
-    form.addEventListener("value-changed", (e) => {
-      this._data = e.detail.value;
-      form.data = this._data;
-    });
-    this._form = form;
-    body.append(form);
+    this._forms = [];
+    for (const field of step.data_schema ?? [])
+      body.append(this._renderField(step, field));
 
+    const note = this._el("span", {});
+    note.setAttribute("role", "status");
     const reset = this._el("button", {
       className: "act",
       textContent: "Reset",
@@ -697,13 +911,137 @@ class SettingsView {
       disabled: this._busy,
     });
     reset.addEventListener("click", () => this._selectSection(this._section));
-    const submit = this._el("button", {
-      className: "act accept",
-      textContent: step.last_step === false ? "Next" : "Save",
-      disabled: this._busy,
+    const clears = step.step_id === "clear_cache";
+    const save = this._el("button", {
+      className: `act accept ${clears ? "clears" : ""}`,
+      textContent: clears ? "Clear" : step.last_step === false ? "Next" : "Save",
     });
-    submit.addEventListener("click", () => this._submit(this._data));
-    body.append(this._el("div", { className: "form-actions" }, reset, submit));
+    save.addEventListener("click", () => this._submit(this._data));
+    this._bar = { note, reset, save };
+    this._updateBar();
+    body.append(
+      this._el("div", { className: "form-actions" }, note, reset, save),
+    );
+  }
+
+  /** The note and the buttons below the form, as what is filled in changes. */
+  _updateBar() {
+    const { note, reset, save } = this._bar;
+    const dirty = this.dirty;
+    note.className = `save-note ${dirty ? "" : "saved"}`;
+    note.textContent = dirty
+      ? "Not saved yet"
+      : this._saved
+        ? "Settings saved."
+        : "";
+    reset.hidden = !dirty;
+    save.disabled =
+      this._busy || (!dirty && NEEDS_A_CHANGE.has(this._step.step_id));
+  }
+
+  /**
+   * A field: its name and help, and Home Assistant's own form element with
+   * only that field. On a phone the help is behind the ⓘ.
+   */
+  _renderField(step, field) {
+    const stepKey = `step.${step.step_id}`;
+    const nameOf = ({ name, description }) =>
+      this._t(`${stepKey}.data.${name}`) || description?.label || name;
+    const helpOf = ({ name }) => this._t(`${stepKey}.data_description.${name}`);
+    const label = nameOf(field);
+    const help = helpOf(field);
+
+    const form = document.createElement("ha-form");
+    // Callbacks first: they are used as soon as the schema is drawn.
+    // A field can have others inside: those get their name from the form.
+    form.computeLabel = (f) => (f.name === field.name ? "" : nameOf(f));
+    form.computeHelper = (f) => (f.name === field.name ? "" : helpOf(f));
+    form.localizeValue = (key) =>
+      this._hass.localize(`component.${DOMAIN}.selector.${key}`);
+    form.hass = this._hass;
+    form.disabled = this._busy;
+    const code = step.errors?.[field.name];
+    form.error = code
+      ? { [field.name]: this._errorText(step, code) }
+      : {};
+    const show = () => {
+      form.data =
+        field.name in this._data ? { [field.name]: this._data[field.name] } : {};
+    };
+    show();
+    form.schema = [field];
+    form.addEventListener("value-changed", (e) => {
+      this._data = { ...this._data, ...e.detail.value };
+      show();
+      this._updateBar();
+    });
+    this._forms.push(form);
+
+    const row = this._el("div", {
+      className: `field ${fitsBeside(field) ? "beside" : ""} ${
+        field.selector?.boolean ? "switch" : ""
+      }`,
+    });
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", label);
+    const name = this._el(
+      "div",
+      { className: "field-name" },
+      this._el("span", { textContent: label }),
+    );
+    const text = this._el("div", { className: "field-text" }, name);
+    if (help) {
+      const info = this._el("button", {
+        className: "info",
+        title: "What is this?",
+        innerHTML: outline(INFO_PATH),
+      });
+      info.setAttribute("aria-label", `What is this: ${label}`);
+      info.setAttribute("aria-expanded", "false");
+      info.addEventListener("click", () =>
+        info.setAttribute(
+          "aria-expanded",
+          String(row.classList.toggle("show-help")),
+        ),
+      );
+      name.append(info);
+      text.append(this._el("div", { className: "help", textContent: help }));
+    }
+    row.append(text, form);
+    return row;
+  }
+
+  _errorText(step, code) {
+    return this._t(`error.${code}`, step.description_placeholders) || code;
+  }
+
+  /** Which section this is, or which of its steps; on a phone a way back. */
+  _renderHead() {
+    const back = this._el("button", {
+      className: "settings-back",
+      title: "Back to the list",
+      innerHTML: outline(BACK_PATH),
+    });
+    back.setAttribute("aria-label", "Back to the list");
+    back.addEventListener("click", () => this._on.back());
+    const section = this._sections.find((s) => s.id === this._section);
+    return this._el(
+      "div",
+      { className: "settings-head" },
+      back,
+      section
+        ? this._el("span", {
+            className: "nav-icon",
+            innerHTML: this._iconOf(section.id),
+          })
+        : null,
+      this._el("h2", {
+        textContent:
+          this._step && this._trail.length > 1
+            ? this._title(this._step)
+            : (section?.label ?? "RAMSES RF"),
+      }),
+    );
   }
 
   _renderMain() {
@@ -711,19 +1049,25 @@ class SettingsView {
     const subbar = this._renderSubBar();
     if (subbar) main.append(subbar);
 
-    const card = this._el("div", { className: "card" });
+    const card = this._el("div", { className: "card" }, this._renderHead());
     main.append(card);
 
-    if (this._message) {
+    const step = this._step;
+    const said = [this._message];
+    if (step?.errors?.base)
+      said.push({ error: true, text: this._errorText(step, step.errors.base) });
+    // A form says it next to its button.
+    if (this._saved && step?.type !== "form")
+      said.push({ error: false, text: "Settings saved." });
+    for (const message of said.filter(Boolean))
       card.append(
         this._el("div", {
-          className: this._message.error ? "error" : "notice",
-          textContent: this._message.text,
+          className: message.error ? "error" : "notice",
+          textContent: message.text,
         }),
       );
-    }
 
-    const step = this._step;
+    this._forms = [];
     if (!step) {
       if (this._busy) {
         card.append(this._el("p", { className: "empty" }, "Loading…"));
@@ -750,7 +1094,6 @@ class SettingsView {
       return main;
     }
 
-    card.append(this._el("h2", { textContent: this._title(step) }));
     const description = this._t(
       `step.${step.step_id}.description`,
       step.description_placeholders,
@@ -787,7 +1130,9 @@ class SettingsView {
   }
 
   _render() {
-    this.el.replaceChildren(this._renderNav(), this._renderMain());
+    this._nav = this._renderNav();
+    this.el.replaceChildren(this._nav, this._renderMain());
+    this._showPart();
   }
 }
 
@@ -813,6 +1158,8 @@ const writeCachedTree = (tree) => {
 const TABS = ["home", "devices", "health", "settings"];
 // Key of the tab in the history state of an entry, and in its `#hash`.
 const TAB_STATE = "ramsesRfUiTab";
+// Set in the entry of a section of the settings, on a phone.
+const SECTION_STATE = "ramsesRfUiSection";
 
 /** The tab named in the URL hash, or null. */
 const tabFromHash = () => {
@@ -899,7 +1246,13 @@ class RamsesRfUiPanel extends HTMLElement {
       ? Number(every)
       : REFRESH_DEFAULT;
     this._loading = false;
-    this._settings = new SettingsView();
+    this._settings = new SettingsView({
+      opened: () => this._sectionOpened(),
+      back: () => this._backToSettings(),
+      saved: () => this._settingsSaved(),
+    });
+    // When a section was saved: what the list says of it is loaded again.
+    this._settingsSavedAt = -Infinity;
     this._onPop = (e) => this._popTab(e);
     this._onKey = (e) => {
       if (e.key === "Escape") this._closeDialog();
@@ -918,10 +1271,13 @@ class RamsesRfUiPanel extends HTMLElement {
    * returns to the tab before instead of leaving the panel.
    */
   _setTab(tab) {
-    if (tab === this._tab) return;
+    if (tab === this._tab) {
+      if (tab === "settings") this._backToSettings();
+      return;
+    }
     this._showTab(tab);
     history.pushState(
-      { ...history.state, [TAB_STATE]: tab },
+      { ...history.state, [TAB_STATE]: tab, [SECTION_STATE]: false },
       "",
       `${location.pathname}${location.search}#${tab}`,
     );
@@ -935,16 +1291,41 @@ class RamsesRfUiPanel extends HTMLElement {
     this._noDialog();
     this._error = null;
     this._treeNote = null;
+    // Start with the list, or with what is not saved yet.
+    if (tab === "settings") this._settings.showSection(this._settings.dirty);
     // Nothing was loaded meanwhile.
     if (before === "settings") this._loadAnew();
+  }
+
+  /** On a phone a section covers the list: Back returns to the list. */
+  _sectionOpened() {
+    if (!window.matchMedia?.(ONE_AT_A_TIME).matches) return;
+    if (history.state?.[SECTION_STATE]) return;
+    history.pushState({ ...history.state, [SECTION_STATE]: true }, "");
+  }
+
+  /** The list of the settings, by the browser history when it has it. */
+  _backToSettings() {
+    if (history.state?.[SECTION_STATE]) history.back();
+    else this._settings.showSection(false);
+  }
+
+  /** RAMSES RF may reload now: the list shows it when it is back. */
+  _settingsSaved() {
+    this._settingsSavedAt = Date.now();
+    this._loadAnew();
+    this._pollSoon();
   }
 
   /** Back or Forward between two tab entries of this panel. */
   _popTab(event) {
     const tab = event.state?.[TAB_STATE] ?? tabFromHash();
-    if (!TABS.includes(tab) || tab === this._tab) return;
-    this._showTab(tab);
-    this._render();
+    if (!TABS.includes(tab)) return;
+    const other = tab !== this._tab;
+    if (other) this._showTab(tab);
+    if (tab === "settings")
+      this._settings.showSection(Boolean(event.state?.[SECTION_STATE]));
+    if (other) this._render();
   }
 
   set hass(hass) {
@@ -982,8 +1363,19 @@ class RamsesRfUiPanel extends HTMLElement {
    * looks different, and not in the user's way (then a moment later).
    */
   _refresh() {
-    // An open settings form is never redrawn.
-    if (this._unseen || this._gone) return;
+    if (document.hidden || this._gone) return;
+    if (this._tab === "settings") {
+      // An open settings form is never redrawn: only the tabs above it.
+      const old = this.shadowRoot.querySelector("nav");
+      const drawn = document.createElement("div");
+      drawn.innerHTML = this._renderTabs();
+      this._bindTabs(drawn);
+      const tabs = drawn.firstChild;
+      const left = old.scrollLeft;
+      old.replaceWith(tabs);
+      tabs.scrollLeft = left;
+      return;
+    }
     if (this._inUse()) this._queueRefresh();
     else this._render(true);
   }
@@ -1035,16 +1427,23 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * Whether new data would not be seen: in a hidden browser tab, and on the
-   * Settings tab, which shows none of it.
+   * Whether new data would not be seen: in a hidden browser tab, and in the
+   * settings. Their list says a little of it, as it was when they were opened.
    */
   get _unseen() {
     return document.hidden || this._tab === "settings";
   }
 
-  /** Load by itself: only when that is seen. */
+  /** Load by itself: only when that is seen, or a section was just saved. */
   _poll() {
-    if (!this._unseen) this._load();
+    const saved = Date.now() - this._settingsSavedAt < RELOAD_MS;
+    if (!this._unseen || (saved && !document.hidden)) this._load();
+  }
+
+  /** RAMSES RF reloads after a change: load what it then has. */
+  _pollSoon() {
+    for (const wait of [3000, 10000, 30000])
+      setTimeout(() => this._poll(), wait);
   }
 
   /** Load after a pause: RAMSES RF gets its time to reload from now on. */
@@ -1111,6 +1510,7 @@ class RamsesRfUiPanel extends HTMLElement {
       await tree;
       this._loading = false;
       this._turn.stop(this.shadowRoot);
+      this._settings.facts = settingsFacts(this._tree, this._data);
       // RAMSES RF is reloading: ask again soon.
       clearTimeout(this._retry);
       if (this._wait.waiting && !this._gone)
@@ -1217,9 +1617,7 @@ class RamsesRfUiPanel extends HTMLElement {
       } else if (mine()) {
         this._noDialog();
       }
-      for (const wait of [3000, 10000, 30000]) {
-        setTimeout(() => this._poll(), wait);
-      }
+      this._pollSoon();
     } catch (err) {
       const text = errorText(err);
       if (mine()) {
@@ -2620,7 +3018,7 @@ class RamsesRfUiPanel extends HTMLElement {
       return this._loadError ? "" : `<p class="empty">Loading…</p>`;
     if (!this._data.scan_enabled)
       return `<p class="empty">The passive device scan is off. Turn it on
-        in the Settings tab → Advanced features.</p>`;
+        in ${gear()} → Advanced features.</p>`;
     const devices = this._inOrder(this._devices());
     if (!devices.length)
       return `<p class="empty">${
@@ -2636,16 +3034,44 @@ class RamsesRfUiPanel extends HTMLElement {
         </table></div>`;
   }
 
-  _render(onlyIfNew = false) {
-    if (!this.shadowRoot) return;
+  /** The tabs with their counts, and the search box of a list. */
+  _renderTabs() {
+    const tab = this._tab;
     const counts = this._counts();
     const healthCount = (this._data?.devices ?? []).filter(
       (d) => problems(d).length,
     ).length;
+    const missing = missingCount(this._missingFaked().length);
+    const listTab = tab === "devices" || tab === "health";
+    return `<nav>
+    <button class="tab ${tab === "home" ? "on" : ""}" data-tab="home">Home${missing}</button>
+    <button class="tab ${
+      tab === "devices" ? "on" : ""
+    }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}</button>
+    <button class="tab ${
+      tab === "health" ? "on" : ""
+    }" data-tab="health">Health <span>${healthCount}</span></button>
+    <span class="spacer"></span>
+    ${
+      !listTab
+        ? ""
+        : `<input id="search" type="search" placeholder="Search name, id, type…"
+      value="${esc(this._search)}">`
+    }
+</nav>`;
+  }
 
+  _bindTabs(el) {
+    el.querySelectorAll("[data-tab]").forEach((b) =>
+      b.addEventListener("click", () => this._setTab(b.dataset.tab)),
+    );
+  }
+
+  _render(onlyIfNew = false) {
+    if (!this.shadowRoot) return;
+    const counts = this._counts();
     const settings = this._tab === "settings";
     const home = this._tab === "home";
-    const listTab = this._tab === "devices" || this._tab === "health";
     const filters =
       this._tab === "devices"
         ? `<div class="filters">${STATUSES.map(
@@ -2661,7 +3087,6 @@ class RamsesRfUiPanel extends HTMLElement {
       .map((text) => `<div class="error">${esc(text)}</div>`)
       .join("");
     const waiting = this._wait.waiting ? RELOAD_NOTE : "";
-    const missing = missingCount(this._missingFaked().length);
 
     // Keep focus and caret in the search box across re-renders.
     const active = this.shadowRoot.activeElement;
@@ -2681,26 +3106,12 @@ class RamsesRfUiPanel extends HTMLElement {
                 s === this._refreshEvery ? "selected" : ""
               }>${text}</option>`,
           ).join("")}</select>
+        <button class="icon ${settings ? "on" : ""}" id="open-settings"
+          data-tab="settings" title="Settings" aria-label="Settings"
+          aria-pressed="${settings}"><svg viewBox="0 0 24 24"
+          aria-hidden="true"><path d="${COG_PATH}"/></svg></button>
       </header>
-      <nav>
-        <button class="tab ${home ? "on" : ""}" data-tab="home">Home${missing}</button>
-        <button class="tab ${
-          this._tab === "devices" ? "on" : ""
-        }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}</button>
-        <button class="tab ${
-          this._tab === "health" ? "on" : ""
-        }" data-tab="health">Health <span>${healthCount}</span></button>
-        <button class="tab ${
-          this._tab === "settings" ? "on" : ""
-        }" data-tab="settings">Settings</button>
-        <span class="spacer"></span>
-        ${
-          !listTab
-            ? ""
-            : `<input id="search" type="search" placeholder="Search name, id, type…"
-          value="${esc(this._search)}">`
-        }
-      </nav>
+      ${this._renderTabs()}
       <main>
         ${
           settings
@@ -2806,9 +3217,7 @@ class RamsesRfUiPanel extends HTMLElement {
       this._search = e.target.value;
       this._render();
     });
-    root.querySelectorAll("[data-tab]").forEach((b) =>
-      b.addEventListener("click", () => this._setTab(b.dataset.tab)),
-    );
+    this._bindTabs(root);
     root.querySelectorAll("[data-filter]").forEach((b) =>
       b.addEventListener("click", () => {
         this._filter = b.dataset.filter;
@@ -2944,16 +3353,23 @@ ${HOME_STYLE}
     background: var(--app-header-background-color, var(--primary-color));
     color: var(--app-header-text-color, #fff);
   }
-  h1 { font-size: 20px; font-weight: 400; margin: 0; }
+  h1 {
+    font-size: 20px; font-weight: 400; margin: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .spacer { flex: 1; }
   button {
     font: inherit; cursor: pointer; border: none; border-radius: 6px;
     background: transparent; color: inherit;
   }
   button:disabled { opacity: .5; cursor: default; }
-  .icon { font-size: 20px; width: 40px; height: 40px; }
-  #refresh { display: grid; place-items: center; }
-  #refresh svg { width: 22px; height: 22px; fill: currentColor; }
+  .icon { font-size: 20px; width: 40px; height: 40px; flex: none; }
+  #refresh, #open-settings { display: grid; place-items: center; }
+  #refresh svg, #open-settings svg {
+    width: 22px; height: 22px; fill: currentColor;
+  }
+  #open-settings { border-radius: 50%; }
+  #open-settings.on { background: rgba(127, 127, 127, .35); }
   #refresh-every {
     font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
     border: 1px solid currentColor; background: transparent; color: inherit;
@@ -2991,6 +3407,7 @@ ${HOME_STYLE}
   /* Phone: tabs scroll sideways instead of wrapping onto two lines. */
   @media (max-width: 600px) {
     main { padding: 10px; }
+    header { gap: 4px; padding: 0 8px; }
     nav { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; }
     nav .tab { flex: none; white-space: nowrap; }
     nav #search { min-width: 140px; }
@@ -3101,28 +3518,47 @@ ${HOME_STYLE}
   }
   .empty { color: var(--secondary-text-color); padding: 24px 0; }
   .settings {
-    display: grid; grid-template-columns: 240px minmax(0, 1fr);
-    gap: 16px; align-items: start; max-width: 1100px; margin: 0 auto;
+    display: grid; grid-template-columns: 350px minmax(0, 1fr);
+    gap: 16px; align-items: start; max-width: 1140px; margin: 0 auto;
   }
   .settings-nav {
-    display: flex; flex-direction: column; padding: 6px;
-    position: sticky; top: 8px;
+    display: flex; flex-direction: column; gap: 0; padding: 4px 8px 8px;
     background: var(--card-background-color);
     border-radius: var(--ha-card-border-radius, 12px);
     border: 1px solid var(--divider-color);
   }
+  /* The whole list fits: it stays in view next to a long section. */
+  @media (min-height: 700px) and (min-width: 761px) {
+    .settings-nav { position: sticky; top: 8px; }
+  }
+  .nav-group {
+    align-self: stretch; padding: 12px 8px 4px;
+    font-size: 13px; color: var(--secondary-text-color);
+  }
   .nav-item {
-    display: block; width: 100%; box-sizing: border-box;
-    text-align: left; padding: 10px 12px; margin: 1px 0;
+    display: flex; align-items: center; gap: 14px;
+    width: 100%; min-height: 56px; box-sizing: border-box;
+    text-align: left; padding: 6px 8px; border-radius: 8px;
     color: var(--primary-text-color);
   }
   .nav-item:hover:not(:disabled) {
     background: var(--secondary-background-color);
   }
   .nav-item.on {
-    color: var(--primary-color); font-weight: 500;
-    background: rgba(var(--rgb-primary-color, 3, 169, 244), .12);
+    background: rgba(var(--rgb-primary-color, 3, 169, 244), .16);
   }
+  .nav-text { flex: 1; min-width: 0; line-height: 1.3; }
+  .nav-text span { display: block; }
+  .nav-text .muted { font-size: 13px; }
+  .outline {
+    display: block; width: 24px; height: 24px; fill: none;
+    stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  .nav-icon { flex: none; color: var(--primary-color); }
+  .nav-next { color: var(--secondary-text-color); }
+  .nav-next .outline { width: 18px; height: 18px; }
+  .nav-next, .settings-back, .info { display: none; }
   .subbar {
     display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
     margin-bottom: 12px;
@@ -3143,19 +3579,58 @@ ${HOME_STYLE}
     border-radius: var(--ha-card-border-radius, 12px);
     border: 1px solid var(--divider-color);
   }
-  .card h2 { font-size: 20px; font-weight: 400; margin: 4px 0 12px; }
+  .settings-main { container-type: inline-size; }
+  .settings-main .card { padding: 0 16px 16px; }
+  .settings-head { display: flex; align-items: center; gap: 12px; min-height: 60px; }
+  .settings-head h2 { font-size: 19px; font-weight: 400; margin: 0; }
+  .settings-back { width: 44px; height: 44px; padding: 10px; margin: 0 -8px 0 -12px; }
   .description { display: block; margin-bottom: 16px; }
-  @media (max-width: 760px) {
-    .settings { grid-template-columns: 1fr; }
-    .settings-nav {
-      position: static; flex-direction: row; overflow-x: auto;
+  .field {
+    display: flex; flex-direction: column; gap: 8px; padding: 12px 0;
+    border-top: 1px solid var(--divider-color);
+  }
+  .field.beside { flex-direction: row; align-items: center; gap: 20px; }
+  .field-text { flex: 1; min-width: 0; }
+  .field-name { display: flex; align-items: center; gap: 4px; }
+  .field-name span { min-width: 0; overflow-wrap: anywhere; }
+  .field .help { margin-top: 2px; font-size: 13px; color: var(--secondary-text-color); }
+  .field.beside ha-form { flex: 0 0 min(320px, 45%); }
+  .field.switch ha-form { flex: none; }
+  /* Too narrow for both: the switch stays beside its name. */
+  @container (max-width: 560px) {
+    .field.beside:not(.switch) {
+      flex-direction: column; align-items: stretch; gap: 8px;
     }
-    .nav-item { white-space: nowrap; }
+    .field.beside:not(.switch) ha-form { flex: none; }
   }
+  @media (max-width: 760px) {
+    .settings { grid-template-columns: minmax(0, 1fr); }
+    .settings:not(.in-section) .settings-main, .settings.in-section .settings-nav {
+      display: none;
+    }
+    .nav-item.on:not(:hover) { background: transparent; }
+    .nav-next, .settings-back { display: block; }
+    .info {
+      display: block; flex: none; width: 44px; height: 44px; padding: 12px;
+      margin: -10px 0; color: var(--primary-color);
+    }
+    .info .outline { width: 20px; height: 20px; }
+    .field:not(.show-help) .help { display: none; }
+  }
+  /* In view also when the form is longer than the screen. */
   .form-actions {
-    display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;
+    position: sticky; bottom: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    margin: 0 -16px -16px; padding: 10px 16px;
+    border-top: 1px solid var(--divider-color); border-radius: 0 0 12px 12px;
+    background: var(--card-background-color);
   }
-  .form-actions .act { padding: 8px 16px; }
+  .form-actions .act { min-height: 44px; padding: 8px 16px; margin: 0; }
+  .form-actions .clears { background: var(--error-color, #db4437); }
+  .save-note {
+    flex: 1; min-width: 0; font-size: 14px; color: var(--warning-color, #ffa600);
+  }
+  .save-note.saved { color: var(--success-color, #43a047); }
   .notice {
     margin-bottom: 12px; padding: 10px 12px; border-radius: 6px;
     background: var(--success-color, #43a047); color: #fff;
