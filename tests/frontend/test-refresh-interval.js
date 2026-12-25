@@ -1,6 +1,6 @@
 /**
  * Tests for the choice of how often the RAMSES RF UI panel refreshes by
- * itself, and that a refresh is not in the way.
+ * itself, that a refresh is not in the way, and that its icon turns.
  */
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
@@ -12,6 +12,9 @@ const SECOND = 1000;
 
 let devices;
 let loads;
+// How long an answer takes, and whether there is one.
+let slow;
+let fails;
 let panel;
 let root;
 
@@ -33,6 +36,8 @@ const open = async (tab = 'devices') => {
     entities: {},
     user: { is_admin: true },
     callWS: async ({ type }) => {
+      if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
+      if (fails) throw new Error('No answer');
       if (!type.endsWith('discovery/devices'))
         return { systems: [], gateways: [], other_devices: [], device_names: {} };
       loads += 1;
@@ -67,6 +72,8 @@ beforeEach(() => {
   jest.useFakeTimers();
   localStorage.clear();
   devices = [];
+  slow = 0;
+  fails = false;
 });
 
 afterEach(() => {
@@ -78,14 +85,14 @@ describe('the automatic refresh', () => {
   test('is every 30 seconds until something else is chosen', async () => {
     await open();
     expect([...list().options].map((o) => o.textContent)).toEqual([
-      'Auto: 5 s',
-      'Auto: 10 s',
-      'Auto: 15 s',
-      'Auto: 20 s',
-      'Auto: 25 s',
-      'Auto: 30 s',
-      'Auto: 1 min',
-      'Auto: 10 min',
+      '5 s',
+      '10 s',
+      '15 s',
+      '20 s',
+      '25 s',
+      '30 s',
+      '1 min',
+      '10 min',
     ]);
     expect(list().value).toBe('30');
     await wait(29);
@@ -164,5 +171,127 @@ describe('the automatic refresh', () => {
     root.querySelector('[data-tab="health"]').click();
     await wait(0);
     expect(at()).toEqual([0, 90]);
+  });
+});
+
+describe('the refresh icon', () => {
+  const TURN = 800;
+  let runs;
+
+  const icon = () => root.querySelector('#refresh svg');
+  /** Of the last one started: how many turns, from where, on which icon. */
+  const last = () => {
+    const run = runs.at(-1);
+    return [run.times, run.currentTime, run.icon === icon() ? 'shown' : 'gone'];
+  };
+  const start = async (tab) => {
+    await open(tab);
+    // The first load is over.
+    await wait(5);
+    runs = [];
+  };
+
+  beforeEach(() => {
+    runs = [];
+    // Not in jsdom.
+    Element.prototype.animate = function (frames, { duration, iterations }) {
+      const run = { icon: this, frames, duration, times: iterations, currentTime: 0 };
+      run.effect = { updateTiming: (t) => (run.times = t.iterations) };
+      runs.push(run);
+      return run;
+    };
+  });
+
+  afterEach(() => {
+    delete Element.prototype.animate;
+    delete window.matchMedia;
+  });
+
+  test('turns once at each refresh, by itself or with a click', async () => {
+    await start();
+    await wait(25);
+    expect(loads).toBe(1);
+    expect(runs).toHaveLength(1);
+    expect(last()).toEqual([1, 0, 'shown']);
+    expect(runs[0].duration).toBe(TURN);
+    expect(runs[0].frames.transform).toEqual(['rotate(0deg)', 'rotate(360deg)']);
+
+    await wait(5);
+    icon().parentElement.click();
+    await wait(0);
+    expect(loads).toBe(2);
+    expect(last()).toEqual([1, 0, 'shown']);
+  });
+
+  test('turns until a slow refresh is done, and finishes that turn', async () => {
+    await start();
+    slow = 2000;
+    root.querySelector('#refresh').click();
+    await wait(1.9);
+    expect(runs.at(-1).times).toBe(Infinity);
+    await wait(0.1);
+    expect(last()).toEqual([3, 0, 'shown']);
+  });
+
+  test('stops when a refresh fails', async () => {
+    await start();
+    fails = true;
+    await wait(25);
+    expect(runs.at(-1).times).toBe(1);
+  });
+
+  test('goes on where it was when the view is drawn, and not again after', async () => {
+    await start();
+    slow = 500;
+    panel._load();
+    await wait(0.3);
+    const before = icon();
+    panel._render();
+    expect(icon() === before).toBe(false);
+    expect(last()).toEqual([Infinity, 300, 'shown']);
+
+    await wait(2);
+    runs = [];
+    panel._render();
+    expect(runs).toHaveLength(0);
+  });
+
+  test('does not jump when the next refresh starts during the last turn', async () => {
+    await start();
+    panel._load();
+    await wait(0.2);
+    slow = 1000;
+    runs = [];
+    panel._load();
+    await wait(0.1);
+    // Still the same turning, only longer.
+    expect(runs).toHaveLength(0);
+    panel._render();
+    expect(last()).toEqual([Infinity, 300, 'shown']);
+    await wait(1);
+    expect(runs.at(-1).times).toBe(2);
+  });
+
+  test('turns until the last of two refreshes is done', async () => {
+    await start('home');
+    slow = 1000;
+    panel._load();
+    await wait(0.5);
+    // Asks for other data at once.
+    const learned = root.querySelector('[data-learned]');
+    learned.checked = true;
+    learned.dispatchEvent(new window.Event('change'));
+    await wait(0.6);
+    expect(runs.at(-1).times).toBe(Infinity);
+    await wait(0.5);
+    expect(runs.at(-1).times).toBe(2);
+  });
+
+  test('stays still for a user who asked for less movement', async () => {
+    window.matchMedia = (query) => ({ matches: query.includes('prefers-reduced-motion') });
+    await start();
+    await wait(25);
+    expect(loads).toBe(1);
+    expect(runs).toHaveLength(0);
   });
 });

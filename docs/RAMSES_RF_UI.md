@@ -94,8 +94,8 @@ Open **RAMSES RF UI** in the sidebar.
 | Part                      | What it does                                                                      |
 | ------------------------- | --------------------------------------------------------------------------------- |
 | **RAMSES RF** title, ☰   | ☰ opens the Home Assistant sidebar on a narrow screen.                           |
-| **Auto: 30 s**            | How often the panel [refreshes by itself](#refresh-caching-and-browser-history).  |
-| ⟳                         | Reloads everything now.                                                           |
+| ⟳                         | Reloads everything now. It turns at each refresh, also when that is by itself.    |
+| **30 s**                  | How often the panel [refreshes by itself](#refresh-caching-and-browser-history).  |
 | **Home**                  | Controllers, zones, devices, gateways. Also where the system is edited.           |
 | **Device management** _N_ | The devices the passive scan found; _N_ is how many.                              |
 | **Health** _N_            | Devices with a problem; _N_ is how many.                                          |
@@ -844,6 +844,8 @@ dashboard.
 - The panel reloads its data every **30 s**, and at once with ⟳ or after an
   edit; the dashboard card every **60 s**. Temperatures, demand and modes
   update live with the entity states.
+- ⟳ turns while the data is loaded, and at least once. It stays still when your
+  device is set to show less movement.
 - The list next to ⟳ sets how often the panel does that by itself: every 5, 10,
   15, 20, 25 or 30 s, every minute or every 10 minutes. New devices, alerts and
   changes made elsewhere show that much later at most. It only asks Home

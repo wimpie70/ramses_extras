@@ -37,6 +37,7 @@ const {
   GATEWAY_ACTIONS,
   Drawer,
   PacketLights,
+  RefreshTurn,
   ReloadWait,
   RELOAD_NOTE,
   RELOAD_RETRY_MS,
@@ -78,6 +79,11 @@ const BELL_PATH =
   "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32" +
   "V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 " +
   "2v1h16v-1l-2-2z";
+
+// Material "refresh".
+const REFRESH_PATH =
+  "M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 " +
+  "0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
 
 const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
 
@@ -810,6 +816,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._drawer = new Drawer(STYLE);
     this._drawnTab = null;
     this._lights = new PacketLights(this.shadowRoot);
+    this._turn = new RefreshTurn();
     this._wait = new ReloadWait();
     this._retry = null;
     // Taken off the page: nothing is loaded or drawn any more.
@@ -993,6 +1000,7 @@ class RamsesRfUiPanel extends HTMLElement {
   async _load() {
     if (!this._hass || this._loading || this._gone) return;
     this._loading = true;
+    this._turn.start(this.shadowRoot);
     // Home needs only the tree: draw it as soon as it is here.
     const learned = this._learned;
     const tree = this._hass
@@ -1030,6 +1038,7 @@ class RamsesRfUiPanel extends HTMLElement {
     } finally {
       await tree;
       this._loading = false;
+      this._turn.stop(this.shadowRoot);
       // RAMSES RF is reloading: ask again soon.
       clearTimeout(this._retry);
       if (this._wait.waiting && !this._gone)
@@ -2196,14 +2205,15 @@ class RamsesRfUiPanel extends HTMLElement {
         ${this._narrow ? '<button class="icon" id="menu" title="Menu">☰</button>' : ""}
         <h1>RAMSES RF</h1>
         <span class="spacer"></span>
+        <button class="icon" id="refresh" title="Refresh now" aria-label="Refresh now"><svg
+          viewBox="0 0 24 24" aria-hidden="true"><path d="${REFRESH_PATH}"/></svg></button>
         <select id="refresh-every" aria-label="Automatic refresh"
           title="How often this page refreshes by itself">${REFRESH_EVERY.map(
             ([s, text]) =>
               `<option value="${s}" ${
                 s === this._refreshEvery ? "selected" : ""
-              }>Auto: ${text}</option>`,
+              }>${text}</option>`,
           ).join("")}</select>
-        <button class="icon" id="refresh" title="Refresh now">⟳</button>
       </header>
       <nav>
         <button class="tab ${home ? "on" : ""}" data-tab="home">Home</button>
@@ -2272,6 +2282,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._lights.update(this._hass);
     if (!drawn) return;
     this._drawnTab = this._tab;
+    this._turn.show(this.shadowRoot);
     for (const [sel, left] of wide) {
       const el = left ? this.shadowRoot.querySelector(sel) : null;
       if (el) el.scrollLeft = left;
@@ -2456,6 +2467,8 @@ ${HOME_STYLE}
   }
   button:disabled { opacity: .5; cursor: default; }
   .icon { font-size: 20px; width: 40px; height: 40px; }
+  #refresh { display: grid; place-items: center; }
+  #refresh svg { width: 22px; height: 22px; fill: currentColor; }
   #refresh-every {
     font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
     border: 1px solid currentColor; background: transparent; color: inherit;

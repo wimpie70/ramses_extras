@@ -89,6 +89,72 @@ export class Drawer {
   }
 }
 
+/** Whether the user asked their device for less movement. */
+const lessMotion = () =>
+  Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+/**
+ * The refresh icon turns while the data is loaded. Always whole turns, so
+ * that a quick load shows too, and also when the view is drawn meanwhile.
+ */
+export class RefreshTurn {
+  constructor() {
+    // The loads going on.
+    this._loads = 0;
+    // Since when it turns, and how often it will in all.
+    this._since = null;
+    this._turns = 0;
+    // The icon it was started on: another one after a draw.
+    this._icon = null;
+    this._turning = null;
+  }
+
+  /** A load started. */
+  start(root) {
+    this._loads += 1;
+    if (lessMotion()) return;
+    if (this._over) {
+      this._since = Date.now();
+      this._icon = null;
+    }
+    this._turns = Infinity;
+    this.show(root);
+  }
+
+  /** A load is done: finish the turn, unless another load goes on. */
+  stop(root) {
+    this._loads -= 1;
+    if (this._loads || this._since === null) return;
+    const turns = Math.ceil((Date.now() - this._since) / TURN_MS);
+    this._turns = Math.max(1, turns);
+    this.show(root);
+  }
+
+  get _over() {
+    return (
+      this._since === null || Date.now() - this._since >= this._turns * TURN_MS
+    );
+  }
+
+  /** Call after each draw: go on with it on the icon that is there now. */
+  show(root) {
+    const icon = this._over ? null : root.querySelector("#refresh svg");
+    if (!icon) return;
+    if (icon === this._icon) {
+      this._turning?.effect.updateTiming({ iterations: this._turns });
+      return;
+    }
+    this._icon = icon;
+    this._turning = icon.animate?.(
+      { transform: ["rotate(0deg)", "rotate(360deg)"] },
+      { duration: TURN_MS, iterations: this._turns },
+    );
+    if (this._turning) this._turning.currentTime = Date.now() - this._since;
+  }
+}
+
+const TURN_MS = 800;
+
 /**
  * The "OK" of a gateway beats like a heart when it receives a packet.
  * Asks for the packets only while such a badge shows.
@@ -145,7 +211,7 @@ export class PacketLights {
   }
 
   _beat(gateways) {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (lessMotion()) return;
     for (const id of gateways) this._beats.set(id, { at: Date.now() });
     this._show();
   }

@@ -396,9 +396,10 @@ portrait the zones are shown two per row; **Zones per row** at the top of
 the Home tab (shown only at phone width, kept per browser) switches to one
 per row, as does `phone_columns: 1` on the card.
 
-The panel refreshes by itself every 30 seconds, and at once with ⟳. The list
-next to ⟳ changes how often, from 5 seconds to 10 minutes (kept per browser). A
-refresh leaves the tabs and the device list where they are scrolled to.
+The panel refreshes by itself every 30 seconds, and at once with a click on ⟳,
+which turns at each refresh. The list next to it changes how often, from 5
+seconds to 10 minutes (kept per browser). A refresh leaves the tabs and the
+device list where they are scrolled to.
 
 **Enabling**: _Ramses Extras → Configure → Enable/Disable Features →
 RAMSES RF UI_ (off by default). Its settings, _Feature: RAMSES RF
