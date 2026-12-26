@@ -7,6 +7,7 @@
  * box for each component. On a big screen each component also has a tab.
  * On a phone or a tablet the boxes are the way around, with an arrow back.
  * What opens in a component is drawn by that panel, as it is there.
+ * It takes the place of that panel in the sidebar when it is switched on.
  *
  * The overview is drawn from what that panel loads anyway: it asks Home
  * Assistant for nothing more.
@@ -262,10 +263,6 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   get _css() {
     return super._css + STYLE;
-  }
-
-  get _title() {
-    return "Ramses Extras";
   }
 
   get _homeName() {

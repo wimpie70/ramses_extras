@@ -2780,7 +2780,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   return parts.length
     ? `<div class="home">${parts.join("")}</div>${dialog}`
     : `<p class="empty">No heating system found yet. Configure one in
-        ${opts.editable ? "" : "Heat and ventilation UI → "}${gear()} → System schema, or wait for the controller to be seen.</p>`;
+        ${opts.editable ? "" : "RAMSES RF UI → "}${gear()} → System schema, or wait for the controller to be seen.</p>`;
 };
 
 /** Styles of the home view, also for use outside the panel. */

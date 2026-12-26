@@ -1,4 +1,4 @@
-"""Options of the RAMSES RF UI feature: sidebar panels, dashboard card."""
+"""Options of the RAMSES RF UI feature: sidebar panel, dashboard card."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ async def async_step_ramses_rf_ui_config(
 ) -> Any:
     """Show and save the switches of the RAMSES RF UI feature.
 
-    The sidebar panel and the dashboard card are on by default, the
-    panel of all components is off.  Saving returns to the main menu.
+    The sidebar panel and the dashboard card are on by default; that the
+    panel shows all components is off.  Saving returns to the main menu.
 
     :param flow: The Ramses Extras options flow.
     :type flow: RamsesExtrasOptionsFlowHandler

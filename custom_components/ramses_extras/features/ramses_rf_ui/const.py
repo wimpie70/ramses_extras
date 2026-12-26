@@ -49,15 +49,11 @@ OPT_EXTRAS: Final = "ramses_rf_ui_extras"
 
 # Sidebar panel
 PANEL_URL_PATH: Final = "ramses-rf"
-PANEL_TITLE: Final = "Heat and ventilation UI"
+PANEL_TITLE: Final = "RAMSES RF UI"
 PANEL_ICON: Final = "ramses:logo"
 PANEL_ELEMENT: Final = "ramses-rf-ui-panel"
 
-# Sidebar panel with all components in one place, next to the one above
-# until it takes over from it.
-EXTRAS_URL_PATH: Final = "ramses-extras"
-EXTRAS_TITLE: Final = "Ramses Extras"
-EXTRAS_ICON: Final = "mdi:view-dashboard-outline"
+# What it shows instead when all components are wanted in one place.
 EXTRAS_ELEMENT: Final = "ramses-extras-panel"
 
 # Frontend files (no build step), in this feature's frontend/ folder.

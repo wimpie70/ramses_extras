@@ -1,5 +1,5 @@
 /**
- * Tests for the Ramses Extras panel: the overview with a box for each
+ * Tests for the panel of all components: the overview with a box for each
  * component, the tabs of a big screen and the cards of a small one, and
  * the page it opens on.
  */
@@ -132,7 +132,7 @@ const open = async ({ hash = '', element = 'ramses-extras-panel' } = {}) => {
   root.getElementById = (id) => root.querySelector(`#${id}`);
   panel.shadowRoot = root;
   panel.isConnected = true;
-  window.history.pushState(null, '', `/ramses-extras${hash}`);
+  window.history.pushState(null, '', `/ramses-rf${hash}`);
   hass = {
     states,
     devices: {},
@@ -213,7 +213,7 @@ afterEach(() => {
 describe('The overview', () => {
   test('has a box for each component that is there', async () => {
     await open();
-    expect(title()).toBe('Ramses Extras');
+    expect(title()).toBe('RAMSES RF');
     expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
 
     tree.ventilation = [];
@@ -466,7 +466,7 @@ describe('On a big screen', () => {
     await click(gear());
     expect($('.settings')).not.toBeNull();
     expect($$('nav .tab.on')).toEqual([]);
-    expect(title()).toBe('Ramses Extras');
+    expect(title()).toBe('RAMSES RF');
     await click(gear());
     expect($('.settings')).toBeNull();
     expect(words($('.parts .on'))).toContain('Gateways');
@@ -507,7 +507,7 @@ describe('On a small screen', () => {
     expect(arrow().getAttribute('aria-label')).toBe('Back to the overview');
 
     await click(arrow());
-    expect(title()).toBe('Ramses Extras');
+    expect(title()).toBe('RAMSES RF');
     expect(boxes().length).toBe(3);
   });
 
@@ -939,7 +939,7 @@ describe('The page it opens on', () => {
     await open();
     await click(box('Gateways'));
     panel.disconnectedCallback();
-    window.history.replaceState(null, '', '/ramses-extras');
+    window.history.replaceState(null, '', '/ramses-rf');
     panel.connectedCallback();
     await wait();
     expect(words($('.parts .on'))).toContain('Gateways');

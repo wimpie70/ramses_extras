@@ -1,17 +1,18 @@
 # Part of the Ramses Extra integration
 # See https://github.com/wimpie70/ramses_extras for more information
 #
-"""Sidebar panels and dashboard card of the RAMSES RF UI feature.
+"""Sidebar panel and dashboard card of the RAMSES RF UI feature.
 
 The frontend files are served as static files from ``frontend/``; they
-have no build step.  The panels are for administrators only.  They are not
+have no build step.  The panel is for administrators only.  It is not
 linked to the ramses_cc integration card: its Configure button keeps
 opening the ramses_cc options.
 
-What is shown follows the feature's switches, for the panel, for the
-card, and for the panel with all components in one place, and changes
-as soon as one of them does (no restart).  Nothing is shown without a
-ramses_cc config entry.
+What is shown follows the feature's two switches, *Sidebar panel* and
+*Dashboard card*, and changes as soon as one of them does (no
+restart).  A third one picks what the sidebar panel shows: heat and
+ventilation, or all components in one place.  Nothing is shown without
+a ramses_cc config entry.
 
 :platform: Home Assistant
 :feature: RAMSES RF UI
@@ -42,9 +43,6 @@ from .const import (
     CC_DOMAINS,
     EXTRAS_ELEMENT,
     EXTRAS_FILE,
-    EXTRAS_ICON,
-    EXTRAS_TITLE,
-    EXTRAS_URL_PATH,
     FEATURE_ID,
     ICONS_FILE,
     OPT_CARD,
@@ -96,90 +94,8 @@ def find_cc_entry(hass: HomeAssistant) -> ConfigEntry | None:
     return None
 
 
-class SidebarPanel:
-    """One panel in the sidebar of Home Assistant."""
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        url_path: str,
-        element: str,
-        title: str,
-        icon: str,
-    ) -> None:
-        """Initialise; it is not shown until :meth:`async_show`.
-
-        :param hass: Home Assistant instance.
-        :type hass: HomeAssistant
-        :param url_path: Where the panel is, after the first slash.
-        :type url_path: str
-        :param element: The web component to draw.
-        :type element: str
-        :param title: Its name in the sidebar.
-        :type title: str
-        :param icon: Its icon in the sidebar.
-        :type icon: str
-        :rtype: None
-        """
-        self.hass = hass
-        self.url_path = url_path
-        self.element = element
-        self.title = title
-        self.icon = icon
-        # The ramses_cc domain it is shown for, None when it is not.
-        self.domain: str | None = None
-
-    async def async_show(self, domain: str | None, module_url: str) -> None:
-        """Show the panel for a ramses_cc domain, or remove it.
-
-        :param domain: The ramses_cc domain, or None to remove it.
-        :type domain: str | None
-        :param module_url: The URL of the web component.
-        :type module_url: str
-        :rtype: None
-        """
-        if domain == self.domain and (domain or not self._is_there()):
-            return
-        if (
-            domain is not None
-            and self.hass.data.get(RELOAD_PENDING_KEY) is True
-            and self._is_there()
-        ):
-            # The panel survived the reload this setup is part of:
-            # adopt it instead of re-registering the same thing.
-            self.domain = domain
-            return
-        self.remove()
-        if domain is not None:
-            await panel_custom.async_register_panel(
-                self.hass,
-                frontend_url_path=self.url_path,
-                webcomponent_name=self.element,
-                module_url=module_url,
-                sidebar_title=self.title,
-                sidebar_icon=self.icon,
-                require_admin=True,
-            )
-            self.domain = domain
-
-    def _is_there(self) -> bool:
-        """Return whether Home Assistant has the panel."""
-        panels = self.hass.data.get(frontend.DATA_PANELS, {})
-        return self.url_path in panels
-
-    @callback
-    def remove(self) -> None:
-        """Remove the panel from the sidebar, if it is there.
-
-        :rtype: None
-        """
-        if self._is_there():
-            frontend.async_remove_panel(self.hass, self.url_path)
-        self.domain = None
-
-
 class RamsesRfUi:
-    """Adds and removes the sidebar panels and the dashboard card."""
+    """Adds and removes the sidebar panel and the dashboard card."""
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Initialise; nothing is shown until :meth:`async_start`.
@@ -194,33 +110,41 @@ class RamsesRfUi:
         self.config_entry = config_entry
         self._version = ""
         self._js_urls: set[str] = set()
-        self._panel = SidebarPanel(
-            hass, PANEL_URL_PATH, PANEL_ELEMENT, PANEL_TITLE, PANEL_ICON
-        )
-        self._extras = SidebarPanel(
-            hass, EXTRAS_URL_PATH, EXTRAS_ELEMENT, EXTRAS_TITLE, EXTRAS_ICON
-        )
+        self._panel_domain: str | None = None
+        self._panel_element: str | None = None
         self._unsub: Callable[[], None] | None = None
 
-    def wanted(self) -> tuple[str | None, bool, bool, bool]:
+    def wanted(self) -> tuple[str | None, bool, bool]:
         """Return the ramses_cc domain, and what is switched on.
 
         Nothing is on without a ramses_cc config entry.
 
-        :returns: ``(cc domain or None, sidebar panel on, card on,
-            panel of all components on)``.
-        :rtype: tuple[str | None, bool, bool, bool]
+        :returns: ``(cc domain or None, sidebar panel on, card on)``.
+        :rtype: tuple[str | None, bool, bool]
         """
         cc_entry = find_cc_entry(self.hass)
         if cc_entry is None:
-            return None, False, False, False
+            return None, False, False
         options = self.config_entry.options
         return (
             cc_entry.domain,
             bool(options.get(OPT_SIDEBAR, True)),
             bool(options.get(OPT_CARD, True)),
-            bool(options.get(OPT_EXTRAS, False)),
         )
+
+    def _page(self) -> tuple[str, str]:
+        """Return the element and the file of what the panel shows."""
+        if self.config_entry.options.get(OPT_EXTRAS, False):
+            return EXTRAS_ELEMENT, EXTRAS_FILE
+        return PANEL_ELEMENT, PANEL_FILE
+
+    def _element_there(self) -> str | None:
+        """Return the element of the panel that Home Assistant has now."""
+        panels = self.hass.data.get(frontend.DATA_PANELS, {})
+        config = getattr(panels.get(PANEL_URL_PATH), "config", None) or {}
+        # Where panel_custom keeps it.
+        element = config.get("_panel_custom", {}).get("name")
+        return element if isinstance(element, str) else None
 
     async def async_start(self) -> None:
         """Serve the files, show what is on, and follow changes.
@@ -261,15 +185,15 @@ class RamsesRfUi:
         return f"{STATIC_URL}/{name}?v={self._version}&cc={cc_domain}"
 
     async def async_sync(self) -> None:
-        """Show or hide the panels and the card, as the switches say.
+        """Show or hide the panel and the card, as the switches say.
 
         :rtype: None
         """
-        cc_domain, sidebar, card, extras = self.wanted()
+        cc_domain, sidebar, card = self.wanted()
 
         js_urls: set[str] = set()
         if cc_domain is not None:
-            # The icon of the panel, and of the card's dashboard.
+            # The icon of the sidebar, and of the card's dashboard.
             if sidebar or card:
                 js_urls.add(self._url(ICONS_FILE, cc_domain))
             if card:
@@ -282,23 +206,49 @@ class RamsesRfUi:
             frontend.add_extra_js_url(self.hass, url)
         self._js_urls = js_urls
 
-        for panel, shown, name in (
-            (self._panel, sidebar, PANEL_FILE),
-            (self._extras, extras, EXTRAS_FILE),
+        panel_domain = cc_domain if sidebar else None
+        element, file = self._page()
+        if panel_domain is None:
+            self._remove_panel()
+        elif (panel_domain, element) == (self._panel_domain, self._panel_element):
+            return
+        elif (
+            self.hass.data.get(RELOAD_PENDING_KEY) is True
+            and self._element_there() == element
         ):
-            domain = cc_domain if shown else None
-            await panel.async_show(domain, self._url(name, domain or ""))
+            # The panel survived the reload this setup is part of:
+            # adopt it instead of re-registering the same thing.
+            self._panel_domain, self._panel_element = panel_domain, element
+            return
+        else:
+            self._remove_panel()
+            await panel_custom.async_register_panel(
+                self.hass,
+                frontend_url_path=PANEL_URL_PATH,
+                webcomponent_name=element,
+                module_url=self._url(file, panel_domain),
+                sidebar_title=PANEL_TITLE,
+                sidebar_icon=PANEL_ICON,
+                require_admin=True,
+            )
+            self._panel_domain, self._panel_element = panel_domain, element
         _LOGGER.debug(
-            "RAMSES RF UI: ramses_cc=%s sidebar=%s card=%s extras=%s",
+            "RAMSES RF UI: ramses_cc=%s sidebar=%s card=%s",
             cc_domain,
-            sidebar,
+            element if sidebar else None,
             card,
-            extras,
         )
 
     @callback
+    def _remove_panel(self) -> None:
+        """Remove the panel from the sidebar, if it is there."""
+        if PANEL_URL_PATH in self.hass.data.get(frontend.DATA_PANELS, {}):
+            frontend.async_remove_panel(self.hass, PANEL_URL_PATH)
+        self._panel_domain = self._panel_element = None
+
+    @callback
     def async_stop(self) -> None:
-        """Remove the panels and the card, and stop following changes.
+        """Remove the panel and the card, and stop following changes.
 
         :rtype: None
         """
@@ -314,8 +264,7 @@ class RamsesRfUi:
         # when this feature was turned off: nothing would remove it.
         if self.hass.data.get(RELOAD_PENDING_KEY) is True and not self._turned_off():
             return
-        self._panel.remove()
-        self._extras.remove()
+        self._remove_panel()
 
     def _turned_off(self) -> bool:
         """Return whether the user turned this feature off."""
@@ -327,11 +276,10 @@ class RamsesRfUi:
     def as_dict(self) -> dict[str, Any]:
         """Return the current state, for diagnostics and tests.
 
-        :returns: The cc domain of each panel, and the scripts added.
+        :returns: The panel's cc domain and the scripts it added.
         :rtype: dict[str, Any]
         """
         return {
-            "panel_domain": self._panel.domain,
-            "extras_domain": self._extras.domain,
+            "panel_domain": self._panel_domain,
             "js_urls": sorted(self._js_urls),
         }
