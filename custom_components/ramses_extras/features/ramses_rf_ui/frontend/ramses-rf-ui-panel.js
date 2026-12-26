@@ -3544,6 +3544,14 @@ class RamsesRfUiPanel extends HTMLElement {
         this._openZoom(b.dataset.zoomFan);
       }),
     );
+    root.querySelectorAll("[data-fan-toggle]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._hass?.callService("switch", "toggle", {
+          entity_id: b.dataset.fanToggle,
+        });
+      }),
+    );
     root.querySelectorAll("[data-close-zoom]").forEach((b) =>
       b.addEventListener("click", () => this._closeZoom()),
     );
