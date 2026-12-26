@@ -361,9 +361,20 @@ behind a gear:
 - **Device management**: the devices found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
-  **Accept** and **Discard** of a new device are next to its status. A device of
-  the schema's own owner that `ramses_cc` has no record of shows as accepted;
-  it has no **Disable**, as `ramses_cc` cannot disable it.
+  **Accept** and **Discard** of a new device are next to its status. **Not mine**
+  on a new controller, a neighbour's, discards it together with the new devices
+  heard with it, after showing which. When more of them are heard later, a note
+  offers to discard those too. The button is off until all of them are done.
+  A discarded device can still be accepted, with **Accept** under the
+  **Discarded** filter. One that never sent anything, such as what is left of a
+  faked sensor, has no **Accept** until it does: it would be added as a real one.
+  The row says how to take it off the list instead. A heating device can only be accepted when the controller
+  it was heard with is in the schema; `ramses_cc` would put it under the main
+  controller otherwise. After a restart, one of another controller than the main
+  one also waits until it is heard with that controller again. A device of the
+  schema's own owner that `ramses_cc` has
+  no record of shows as accepted; it has no **Disable**, as `ramses_cc` cannot
+  disable it.
   A blue bell on the tab gives the number of new devices to accept.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
@@ -403,9 +414,17 @@ behind a gear:
   is the only one there is no radio and the scan sees no devices. It offers to
   set the schema's own owner to the same name (the devices with the old own
   owner follow), or to keep it and go on anyway.
-  If a gateway already has another owner than the schema's own, a red notice
-  at the top of Home and Devices says so, and why no device is detected, with a
-  button that makes the schema's own owner the gateway's.
+  If a gateway already has another owner than the schema's own, a note at the
+  top of the tab says that `ramses_cc` does not use it. **Use this gateway as
+  mine** gives only that gateway the schema's own owner. When it is a
+  neighbour's, **Dismiss** hides the note in this browser, until the gateway gets
+  another owner. The note is red, and cannot be dismissed, only when there is no
+  other gateway, because no device is detected then. **Use "…" for the whole
+  schema** makes the gateway's owner the schema's own; it is only offered when
+  no device has the schema's own owner and other devices have the gateway's. A
+  gateway may be missing from the list, which only has devices the scan has
+  heard: the note then says so. There is no note for a gateway you took out of
+  the pool yourself.
   While there are new devices to accept, a note at the top of the tab reminds
   you to check that a device is detected as bound to the right controller;
   otherwise you change it by hand in the schema. Better to wait until the

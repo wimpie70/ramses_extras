@@ -69,9 +69,13 @@ from .accept_gate import (
     CONTROLLER_PREFIXES,
     accepted_in_schema,
     accepted_roles,
+    adoptable_owners,
     foreign_gateways,
+    has_other_gateway,
+    main_controller,
     owner_choices,
     root_owner,
+    schema_controllers,
 )
 from .cc import (
     ORDER_SCHEMA,
@@ -266,6 +270,9 @@ def ws_discovery_devices(
         return
 
     schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    pool = _list_or_empty(_safe(lambda: coordinator.get_pool_child_status()))
+    running = [_str_or_none(_safe(lambda: coordinator.active_hgi_id))]
+    running += packet_counts(pool)
     feed = get_feed(hass)
     devices = sorted(
         _with_restorable(
@@ -280,10 +287,16 @@ def ws_discovery_devices(
             "scan_enabled": True,
             "devices": devices,
             "accepted": accepted_roles(schema, devices),
+            "controllers": schema_controllers(schema),
+            "main_controller": main_controller(
+                schema, _str_or_none(_safe(lambda: coordinator.client.tcs.id))
+            ),
             "owner": owner_choices(schema)[0],
             "owners": owner_choices(schema),
             "root_owner": root_owner(schema),
             "foreign_gateways": foreign_gateways(schema),
+            "other_gateway": has_other_gateway(schema, running),
+            "adoptable_owners": adoptable_owners(schema),
             "settings": settings,
         },
     )

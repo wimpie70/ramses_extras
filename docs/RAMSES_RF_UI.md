@@ -706,10 +706,12 @@ devices and are not listed.
 | Status         | Buttons                                                                                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | new            | **Accept**: add it to the schema. **Discard**: ignore it (after a confirmation).                                                                         |
+| discarded      | **Accept**: use it after all. Not when it [never sent anything](#a-discarded-device-that-never-sent-anything).                                           |
 | accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation).           |
 
 **Accept** and **Discard** are next to the status, the other buttons at the end of
-the row. A device that was a [faked sensor](#restore-a-faked-sensor) also has
+the row. Discarded one by mistake? Choose the **Discarded** filter and press
+**Accept**. A device that was a [faked sensor](#restore-a-faked-sensor) also has
 **Restore faked** next to its status, or only **Forget** when it is **lost**.
 
 These call the `ramses_cc` services, as its _Review discovered devices_ does. An
@@ -724,6 +726,41 @@ accept a device, check that it is bound to the right controller** (the
 _Bound to_ column). If it is not, you would have to correct it by hand in the
 schema; it is better to wait until the scan has worked it out.
 
+#### A discarded device that never sent anything
+
+It has no **Accept**, but the text _It never sent anything_ next to its status.
+Mostly it is what is left of a [faked sensor](#restore-a-faked-sensor) you removed:
+RAMSES RF does not know any more that it was faked, so **Accept** would add it as a
+real sensor that never sends. Its **Last seen** can have a time: that is when the
+controller last sent something to it. When the device sends something after all,
+**Accept** shows. A gateway always has **Accept**.
+
+To take it off the list: ⚙ → **Clear cache** → **Clear discovery state (found
+devices list)**. This empties the whole list: every device that still sends comes
+back as new, also the others you discarded. Do not tick **Clear schema** for this:
+that removes your controllers, zones and devices.
+
+#### A controller that is not yours
+
+A neighbour's controller shows as new, and so does each of its valves and
+thermostats. Nothing uses them as long as you do not accept them. **Not mine** on
+the new controller discards it and all the new devices heard with it at once:
+
+<a href="ramses-rf-ui/devices-not-mine.png"><img src="ramses-rf-ui/devices-not-mine.png" width="900" alt="A new controller with the buttons Accept, Discard and Not mine, and three new devices bound to it"/></a>
+
+- It first shows the list. Check that none of them is yours: the scan can
+  have a device under the wrong controller.
+- It leaves out the devices you accepted, the ones in the schema and your faked
+  sensors.
+- The button is only there when new devices were heard with the controller.
+  Without them, **Discard** does the same.
+- A valve can be heard hours later. A note above the list then names the new
+  devices of a controller you discarded, or that has another owner in the
+  schema, with the same button.
+- To take it back, press **Accept** on each device under the **Discarded** filter,
+  the controller first. Until then its devices
+  [wait for it](#the-accept-order).
+
 ### The accept order
 
 Devices are accepted in order, so the schema is built right:
@@ -732,8 +769,16 @@ Devices are accepted in order, so the schema is built right:
 2. then a **controller** (`01:`, `23:`, CTL): until a gateway is accepted its
    Accept is off and says **Accept the gateway (HGI) first.**;
 3. then the **heating devices** (TRVs, thermostats, relays, boiler
-   interface, …): until a controller is accepted they say **Accept a
-   controller first.**
+   interface, …) of that controller: until the controller a device was heard
+   with is in the schema, it says **Accept controller 01:… first.** One that was
+   not heard with a controller yet waits for any: **Accept a controller first.**
+
+Having another controller is not enough: `ramses_cc` would put the device under
+your main controller, without telling you.
+
+The same would happen after a restart, until the device is heard again. A device of
+another controller than the main one then says **Wait until RAMSES RF hears it with
+controller 01:… again.** Accept is back by itself once it is.
 
 RAMSES RF reloads when you accept a gateway. The devices that are not accepted yet
 disappear from the list then, and are back as soon as they are heard again.
@@ -770,11 +815,27 @@ your only gateway there is no radio and no device is found. You can set the
 schema's own owner to the same name (the devices with the old owner follow),
 or keep it anyway.
 
-If a gateway already has another owner, a red notice at the top of Home and
-Device management says so, explains why no device is detected, and offers
-**Set the schema's owner to "…"**:
+If a gateway already has another owner, `ramses_cc` does not use it. A note at
+the top of Home, Device management and Health says so:
 
-<a href="ramses-rf-ui/devices-foreign.png"><img src="ramses-rf-ui/devices-foreign.png" width="900"/></a>
+<a href="ramses-rf-ui/devices-foreign.png"><img src="ramses-rf-ui/devices-foreign.png" width="900" alt="The note about a gateway of the owner neighbour, with the buttons Use this gateway as mine and Dismiss"/></a>
+
+| If the gateway is…                              | Press                            | What changes                                                                                   |
+| ----------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
+| a neighbour's                                   | **Dismiss**                      | Nothing. The note is hidden in this browser, until the gateway gets another owner.             |
+| yours, with the wrong owner                     | **Use this gateway as mine**     | Only this gateway: it gets the schema's own owner.                                             |
+| yours, and all your devices have its owner name | **Use "…" for the whole schema** | The schema's own owner becomes that name, so the gateway and your devices are all yours again. |
+
+- The last button only shows when no device has the schema's own owner and
+  another device has the same owner as the gateway. To rename your own owner in
+  any other case, use **System owner name** in
+  ⚙ _→ System schema_.
+- The two repairs ask first, and `ramses_cc` then reloads.
+- The note is **red** when there is no other gateway: no device is detected then.
+  It cannot be dismissed.
+- The gateway may be missing from the list in Device management, which only has
+  devices the scan has heard. The note then says so, and its buttons still work.
+- There is no note for a gateway you took out of the gateway pool yourself.
 
 #### Correct the owner of a device
 
@@ -1080,7 +1141,7 @@ dashboard.
 
 **Device management is empty, or says the scan is off.**
 Turn on the passive device scan: ⚙ **→ Advanced features → Enable
-passive device scan**. If a red notice says a gateway is left out, see
+passive device scan**. If a red note says a gateway is not used, see
 [Owners](#owners).
 
 **I put a device in a zone, but the controller does not use it.**

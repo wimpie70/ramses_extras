@@ -333,6 +333,21 @@ const WEAK_ACTIONS = {
   },
 };
 
+/**
+ * A discarded device that never sent anything, such as what is left of a
+ * faked sensor: Accept would add it as a real one. It can have a last seen
+ * time: of the controller that answered it. Not a gateway: ramses_cc does
+ * not count what its own gateway sends.
+ */
+const neverSent = (d) =>
+  d.status === "discarded" &&
+  d.source_count === 0 &&
+  !String(d.device_id).startsWith("18:");
+
+/** Can be accepted: not in use, a discarded one if you change your mind. */
+const canAccept = (d) =>
+  d.status === "new" || (d.status === "discarded" && !neverSent(d));
+
 /** Which actions make sense for a device in its current state. */
 const actionsFor = (d) => {
   // A zone id (<controller>_<index>) is not a device: no actions.
@@ -341,6 +356,8 @@ const actionsFor = (d) => {
   switch (d.status) {
     case "new":
       return ["accept", "discard"];
+    case "discarded":
+      return canAccept(d) ? ["accept"] : [];
     case "accepted":
     case "lost":
       // ramses_cc can only disable a device it keeps a record of.
@@ -362,8 +379,10 @@ const HEAT_PREFIXES = [
   "22:", "30:", "34:",
 ];
 
+const isControllerId = (id) => /^(01|23):/.test(id);
+
 const isController = (d) =>
-  /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
+  isControllerId(d.device_id) || d.likely_type === "CTL";
 
 /** The parent of its remotes and sensors, as a controller is of its own. */
 const isFan = (d) => d.likely_type === "FAN";
@@ -385,6 +404,21 @@ const boundTo = (d) => {
   if (isFan(d)) return {};
   return { id: d.bound_to, zone: d.zone_index, seen: true };
 };
+
+/**
+ * The new devices the scan heard with a controller. Not those that can be
+ * ours: one that is in the schema, or a faked sensor of before.
+ */
+const newDevicesOf = (devices, ctlId) =>
+  devices.filter(
+    (d) =>
+      d.status === "new" &&
+      !d.in_schema &&
+      !d.faked &&
+      !d.was_faked &&
+      !d.device_id.startsWith("18:") &&
+      boundTo(d).id === ctlId,
+  );
 
 const placeText = (id, zone) =>
   [id, zone && `zone ${zone}`].filter(Boolean).join(" · ");
@@ -417,14 +451,17 @@ const boundCell = (d) => {
 };
 
 /**
- * Why a new device cannot be accepted yet, or null. ramses_cc does not
+ * Why a device cannot be accepted yet, or null. ramses_cc does not
  * check the order, so the panel does: the gateway (HGI), then a
- * controller, then the heating devices.
+ * controller, then the heating devices of that controller.
  * @param {object} d A scan entry.
- * @param {object|null} accepted `{hgi, controller}` from the scan result.
+ * @param {object|null} data The scan result: `accepted` has `{hgi,
+ *   controller}`, `controllers` the ids of those in the schema, and
+ *   `main_controller` the one ramses_cc takes when in doubt.
  */
-const acceptBlock = (d, accepted) => {
-  if (!accepted || d.status !== "new") return null;
+const acceptBlock = (d, data) => {
+  const accepted = data?.accepted;
+  if (!accepted || !canAccept(d)) return null;
   const id = String(d.device_id);
   if (id.startsWith("18:")) return null;
   if (isController(d))
@@ -434,7 +471,18 @@ const acceptBlock = (d, accepted) => {
   const heat =
     HEAT_TYPES.has(d.likely_type) ||
     HEAT_PREFIXES.some((p) => id.startsWith(p));
-  return heat && !accepted.controller ? "Accept a controller first." : null;
+  if (!heat) return null;
+  // The controller it was heard with, not just any: when that one is not
+  // in the schema, ramses_cc puts the device under the main controller.
+  const own = [d.bound_to, d.scan_bound_to].find(isControllerId);
+  if (own && !(data.controllers ?? []).includes(own))
+    return `Accept controller ${own} first.`;
+  // ramses_cc only goes by the controller it hears the device with now, not
+  // by the one it had before a restart. It cannot be told which one either:
+  // its service refuses the documented ctl_id.
+  if (own && own !== d.bound_to && own !== data.main_controller)
+    return `Wait until RAMSES RF hears it with controller ${own} again.`;
+  return accepted.controller ? null : "Accept a controller first.";
 };
 
 /** Make sure Home Assistant's <ha-form> and <ha-markdown> are defined. */
@@ -1184,6 +1232,11 @@ const DISMISSED_KEY = `${DOMAIN}.owner_note_dismissed`;
 
 const LOST_DISMISSED_KEY = `${DOMAIN}.faked_lost_dismissed`;
 
+const FOREIGN_DISMISSED_KEY = `${DOMAIN}.foreign_gateway_dismissed`;
+
+/** What is dismissed: the gateway with this owner, not with another. */
+const foreignKey = (g) => `${g.id} ${g.owner}`;
+
 /** The devices whose heads-up was dismissed in this browser. */
 function readDismissed(key) {
   try {
@@ -1256,6 +1309,7 @@ class RamsesRfUiPanel extends HTMLElement {
     // Devices whose heads-up about it was dismissed, in this browser.
     this._ownerDismissed = readDismissed(DISMISSED_KEY);
     this._lostDismissed = readDismissed(LOST_DISMISSED_KEY);
+    this._foreignDismissed = readDismissed(FOREIGN_DISMISSED_KEY);
     // The open dialog, and whether a device is being dragged.
     this._noDialog();
     this._dragging = false;
@@ -1562,6 +1616,7 @@ class RamsesRfUiPanel extends HTMLElement {
       });
       this._loadError = null;
       this._forgetDismissed();
+      this._forgetForeign();
     } catch (err) {
       this._loadError = this._wait.failed(err);
     } finally {
@@ -2628,13 +2683,13 @@ class RamsesRfUiPanel extends HTMLElement {
     if (this._ownerSaving) await this._ownerSaving;
     if (def.confirm && !confirm(def.confirm.replace("%s", deviceId))) return;
     // The owner typed, else the one the schema already has, else the
-    // default.
+    // default. Not another owner's of a discarded device: it is ours now.
     const known = (this._data?.devices ?? []).find(
       (d) => d.device_id === deviceId,
     );
     const owner = (
       this._owners.get(deviceId) ||
-      known?.schema_owner ||
+      (known?.status !== "discarded" && known?.schema_owner) ||
       this._data?.owner ||
       ""
     ).trim();
@@ -2672,6 +2727,63 @@ class RamsesRfUiPanel extends HTMLElement {
       this._error = `${def.label} ${deviceId}: ${errorText(err)}`;
     } finally {
       this._busy.delete(deviceId);
+      await this._load();
+    }
+  }
+
+  _anyBusy(devices) {
+    return devices.some((d) => this._busy.has(d.device_id));
+  }
+
+  /**
+   * Discard the new devices heard with a controller that is not ours,
+   * and the controller when it is new too. It goes last: when one of them
+   * fails, its button is still there.
+   */
+  async _notMine(ctlId) {
+    if (this._ownerSaving) await this._ownerSaving;
+    const devices = this._data?.devices ?? [];
+    const found = newDevicesOf(devices, ctlId);
+    const ctl = devices.find((d) => d.device_id === ctlId);
+    const isNew = ctl?.status === "new";
+    if (!found.length) return;
+    // A second click, or one of them is being accepted.
+    if (this._busy.has(ctlId) || this._anyBusy(found)) return;
+    const list = found
+      .map((d) =>
+        [d.device_id, d.likely_type, this._nameOf(d.device_id) || d.name]
+          .filter(Boolean)
+          .join("  "),
+      )
+      .join("\n");
+    if (
+      !confirm(
+        `Discard ${isNew ? `controller ${ctlId} and ` : ""}the ` +
+          `${plural(found.length, "new device")} heard with ` +
+          `${isNew ? "it" : `controller ${ctlId}`}?\n\n${list}\n\n` +
+          `Check that none of them is yours. Devices you accepted do not ` +
+          `change.`,
+      )
+    )
+      return;
+    const ids = [...found.map((d) => d.device_id), ...(isNew ? [ctlId] : [])];
+    // The controller always, so none of its buttons can be pressed.
+    const busy = new Set([...ids, ctlId]);
+    for (const id of busy) this._busy.add(id);
+    this._error = null;
+    this._render();
+    let at;
+    try {
+      for (at of ids) {
+        await this._hass.callService(DOMAIN, ACTIONS.discard.service, {
+          device_id: at,
+        });
+        this._owners.delete(at);
+      }
+    } catch (err) {
+      this._error = `Not mine ${at}: ${errorText(err)}`;
+    } finally {
+      for (const id of busy) this._busy.delete(id);
       await this._load();
     }
   }
@@ -2732,47 +2844,121 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * Red notice for a gateway ramses_cc treats as another owner's: it is
-   * left out of the gateway pool, so (as the only one) no device is
-   * detected. A button makes the schema's own owner the gateway's.
+   * The gateways ramses_cc treats as another owner's, and so does not
+   * use. Red and always there when it leaves no gateway: no device is
+   * detected then. With another gateway it can be a neighbour's, which
+   * is fine: a calm note that can be dismissed.
    */
   _foreignNotice() {
-    const gateways = this._data?.foreign_gateways ?? [];
-    const root = this._data?.root_owner;
-    if (!gateways.length || !root) return "";
-    const can = Boolean(this._hass?.user?.is_admin);
-    return gateways
-      .map(
-        (g) => `<div class="error foreign">
-          <div><b>Gateway ${esc(g.id)} is left out.</b> Its owner is
-          "${esc(g.owner)}", the schema's own owner is "${esc(root)}", so
-          ramses_cc treats it as another owner's gateway and does not use
-          it. If it is your only gateway, no devices are detected.</div>
-          ${
-            can
-              ? `<button class="act" data-fix-gateway="${esc(g.id)}"
-                  data-owner="${esc(g.owner)}">Set the schema's owner to
-                  "${esc(g.owner)}"</button>`
-              : ""
-          }
-        </div>`,
+    const data = this._data ?? {};
+    return (data.foreign_gateways ?? [])
+      .filter(
+        (g) =>
+          !data.other_gateway || !this._foreignDismissed.has(foreignKey(g)),
       )
+      .map((g) => this._foreignNote(g, Boolean(data.other_gateway)))
       .join("");
   }
 
-  /** Make the schema's own owner a gateway's, to bring it back. */
-  async _fixGateway(deviceId, owner) {
-    const root = this._data?.root_owner;
+  /** The note for one gateway; `calm` when there is another gateway. */
+  _foreignNote(g, calm) {
+    const root = this._data.root_owner;
+    const id = esc(g.id);
+    const owner = esc(g.owner);
+    const all = (this._data.adoptable_owners ?? []).includes(g.owner);
+    const unlisted =
+      this._tab === "devices" &&
+      !(this._data.devices ?? []).some((d) => d.device_id === g.id);
+    // Each button is explained where it is offered, and only there.
+    const button = (attr, text) =>
+      `<button class="act" ${attr}="${id}" data-name="${owner}">${text}</button>`;
+    const buttons = !this._hass?.user?.is_admin
+      ? []
+      : [
+          all &&
+            button("data-owner-for-all", `Use "${owner}" for the whole schema`),
+          button("data-gateway-mine", "Use this gateway as mine"),
+          calm && button("data-dismiss-foreign", "Dismiss"),
+        ].filter(Boolean);
+    return `<div class="${calm ? "note heads-up" : "error"} foreign">
+      <div><b>Gateway ${id} is not used${
+        calm ? "" : ", and there is no other gateway"
+      }.</b> Its owner is "${owner}" and the schema's own owner is
+      "${esc(root)}", so ramses_cc takes it for another owner's.${
+        calm
+          ? " If it is a neighbour's, there is nothing to do."
+          : " No devices are detected without a gateway of your own."
+      }${
+        all
+          ? ` Other devices have the owner "${owner}" too, and none has
+              "${esc(root)}": if they are yours, use "${owner}" for the whole
+              schema.`
+          : ""
+      }${
+        unlisted
+          ? ` It is not in the list below, because the list only has devices
+              the scan has heard.`
+          : ""
+      }</div>
+      ${buttons.length ? `<div class="acts">${buttons.join("")}</div>` : ""}
+    </div>`;
+  }
+
+  /** Give a gateway the schema's own owner, so it is used again. */
+  async _useGateway(deviceId, owner) {
+    const root = this._data.root_owner;
     if (
       !confirm(
-        `Set the schema's own owner to "${owner}"? Devices with "${root}" ` +
-          `get "${owner}" too, and ${deviceId} is used again.`,
+        `Use gateway ${deviceId} as yours? Its owner changes from ` +
+          `"${owner}" to "${root}", and nothing else.\n\n` +
+          `Do not do this with a neighbour's gateway.`,
       )
     )
       return;
+    await this._saveForeign(deviceId, root, false);
+  }
+
+  /** Make a gateway's owner the whole schema's. */
+  async _useOwnerForAll(deviceId, owner) {
+    const root = this._data.root_owner;
+    if (
+      !confirm(
+        `Change the owner of the whole schema from "${root}" to ` +
+          `"${owner}"?\n\nAll devices with the owner "${owner}" are then ` +
+          `yours, and gateway ${deviceId} is used. Do not do this when ` +
+          `"${owner}" is a neighbour.`,
+      )
+    )
+      return;
+    await this._saveForeign(deviceId, owner, true);
+  }
+
+  async _saveForeign(deviceId, owner, setRoot) {
     this._error = null;
-    await this._saveOwner(deviceId, owner, true);
+    await this._saveOwner(deviceId, owner, setRoot);
     await this._load();
+  }
+
+  /** Hide the note of a gateway, until it gets another owner. */
+  _dismissForeign(id, owner) {
+    this._foreignDismissed.add(foreignKey({ id, owner }));
+    writeDismissed(FOREIGN_DISMISSED_KEY, this._foreignDismissed);
+  }
+
+  /**
+   * A dismissal ends when the gateway gets another owner or is gone, so
+   * the note shows when it happens again. Not while the scan is off: the
+   * gateways are not known then.
+   */
+  _forgetForeign() {
+    const gateways = this._data?.foreign_gateways;
+    if (!gateways || !this._foreignDismissed.size) return;
+    const now = new Set(gateways.map(foreignKey));
+    let changed = false;
+    for (const key of this._foreignDismissed)
+      if (!now.has(key))
+        changed = this._foreignDismissed.delete(key) || changed;
+    if (changed) writeDismissed(FOREIGN_DISMISSED_KEY, this._foreignDismissed);
   }
 
   /**
@@ -3022,6 +3208,35 @@ class RamsesRfUiPanel extends HTMLElement {
     }
   }
 
+  /**
+   * New devices of a controller that is not ours: a valve can be heard
+   * hours after its controller was discarded. For each such controller a
+   * note, with a button to discard them too.
+   */
+  _strangersNote() {
+    const devices = this._data?.devices ?? [];
+    const root = this._data?.root_owner;
+    return devices
+      .filter(isController)
+      .map((ctl) => {
+        const foreign =
+          ctl.in_schema && ctl.schema_owner && ctl.schema_owner !== root;
+        if (!foreign && ctl.status !== "discarded") return "";
+        const found = newDevicesOf(devices, ctl.device_id);
+        if (!found.length) return "";
+        const ids = found.map((d) => esc(d.device_id));
+        const off = this._anyBusy([ctl, ...found]) ? "disabled" : "";
+        const id = esc(ctl.device_id);
+        return `<div class="note heads-up strangers"><div><strong>Not
+          yours?</strong> ${plural(ids.length, "new device")} heard with
+          controller <span class="mono">${id}</span>, which ${
+            foreign ? "is another owner's" : "you discarded"
+          }: <span class="mono">${ids.join(", ")}</span>.</div>
+          <button class="act" data-not-mine="${id}" ${off}>Not mine</button></div>`;
+      })
+      .join("");
+  }
+
   /** The heads-up itself, or nothing when no device needs it. */
   _ownerFixedNote() {
     const ids = this._ownerFixedIds();
@@ -3105,7 +3320,7 @@ class RamsesRfUiPanel extends HTMLElement {
   _renderRow(d) {
     const busy = this._busy.has(d.device_id);
     // Accepting is in order: gateway, controller, heating devices.
-    const block = acceptBlock(d, this._data?.accepted ?? null);
+    const block = acceptBlock(d, this._data);
     const buttons =
       actionsFor(d)
         .map((a) => {
@@ -3117,6 +3332,16 @@ class RamsesRfUiPanel extends HTMLElement {
           }>${ACTIONS[a].label}</button>`;
         })
         .join("");
+    // Of a controller that is a neighbour's: its devices are too.
+    const its =
+      d.status === "new" && isController(d)
+        ? newDevicesOf(this._data?.devices ?? [], d.device_id)
+        : [];
+    const notMine = its.length
+      ? `<button class="act discard" data-not-mine="${esc(d.device_id)}"
+          ${this._anyBusy(its) ? "disabled" : ""}
+          title="Discard it, and the ${plural(its.length, "new device")} heard with it">Not mine</button>`
+      : "";
     // What a faked sensor sends, as on Home. One to restore may not be
     // on Home (yet): the controller did not report it.
     const dev = {
@@ -3127,17 +3352,21 @@ class RamsesRfUiPanel extends HTMLElement {
       faked: d.faked,
     };
     const restore = d.restorable ? restoreButton(dev, "act") : "";
-    // What a new device waits for is next to its status, the rest is at
-    // the end of the row.
-    const isNew = d.status === "new";
+    // What a device waits for is next to its status, the rest is at the
+    // end of the row.
+    const waits = canAccept(d);
     const decide =
-      isNew || restore
+      waits || restore
         ? `<span class="decide">${restore}${
-            isNew ? (busy ? "…" : buttons) : ""
+            waits ? (busy ? "…" : buttons + notMine) : ""
           }</span>${
-            isNew && block ? `<div class="muted">${esc(block)}</div>` : ""
+            waits && block ? `<div class="muted">${esc(block)}</div>` : ""
           }`
-        : "";
+        : neverSent(d)
+          ? `<div class="muted">It never sent anything: it can be accepted once
+              it does. To take it off the list: ${gear()} → Clear cache → Clear
+              discovery state.</div>`
+          : "";
     const weakButtons =
       this._tab === "health" && weakSignal(d)
         ? Object.entries(WEAK_ACTIONS)
@@ -3190,7 +3419,7 @@ class RamsesRfUiPanel extends HTMLElement {
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
         <td class="actions">${
-          busy ? (isNew ? "" : "…") : weakButtons + (isNew ? "" : buttons)
+          busy ? (waits ? "" : "…") : weakButtons + (waits ? "" : buttons)
         }</td>
       </tr>${note ? `<tr><td class="row-note" colspan="8">${note}</td></tr>` : ""}`;
   }
@@ -3402,6 +3631,8 @@ class RamsesRfUiPanel extends HTMLElement {
                       },
                     })
                   : `${waiting}${this._foreignNotice()}${this._lostFakedNote()}${this._ownerFixedNote()}${
+                      this._tab === "devices" ? this._strangersNote() : ""
+                    }${
                       this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
                     }
         ${errors}
@@ -3625,6 +3856,11 @@ class RamsesRfUiPanel extends HTMLElement {
           this._act(b.dataset.action, b.dataset.id),
         ),
       );
+    root
+      .querySelectorAll("[data-not-mine]")
+      .forEach((b) =>
+        b.addEventListener("click", () => this._notMine(b.dataset.notMine)),
+      );
     root.querySelectorAll("[data-owner]").forEach((i) =>
       ["input", "change"].forEach((ev) =>
         i.addEventListener(ev, () => this._owners.set(i.dataset.owner, i.value)),
@@ -3667,10 +3903,25 @@ class RamsesRfUiPanel extends HTMLElement {
           this._powerCycled(b.dataset.powerCycled),
         ),
       );
-    root.querySelectorAll("[data-fix-gateway]").forEach((b) =>
-      b.addEventListener("click", () =>
-        this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
-      ),
+    root
+      .querySelectorAll("[data-gateway-mine]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._useGateway(b.dataset.gatewayMine, b.dataset.name),
+        ),
+      );
+    root
+      .querySelectorAll("[data-owner-for-all]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._useOwnerForAll(b.dataset.ownerForAll, b.dataset.name),
+        ),
+      );
+    root.querySelectorAll("[data-dismiss-foreign]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._dismissForeign(b.dataset.dismissForeign, b.dataset.name);
+        this._render();
+      }),
     );
     root.querySelectorAll("[data-owner-edit]").forEach((i) => {
       i.addEventListener("input", () =>
@@ -3811,7 +4062,9 @@ ${HOME_STYLE}
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   }
   .foreign > div { flex: 1 1 260px; }
-  .foreign .act {
+  .foreign > .acts { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; }
+  .foreign .act { margin: 0; }
+  .error.foreign .act {
     background: #fff; color: var(--error-color, #db4437);
   }
   .note {
@@ -3825,6 +4078,9 @@ ${HOME_STYLE}
     border-left-color: var(--warning-color, #ffa600);
   }
   .note.heads-up > div { flex: 1; min-width: 0; }
+  .note.foreign { flex-wrap: wrap; align-items: center; }
+  .note.foreign > div:first-child { flex-basis: 260px; }
+  .note.foreign > .acts { flex: 0 1 auto; }
   .lost-faked ul, .missing-faked ul { margin: 4px 0; padding-left: 20px; }
   .note.missing-faked {
     flex-wrap: wrap; border-left-color: var(--error-color, #db4437);
