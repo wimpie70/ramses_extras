@@ -2659,9 +2659,10 @@ export const HOME_STYLE = `
   /* Mode, preset and count: beside the name, or on their own row when
      the card is narrow (phones). */
   .stats {
-    display: flex; align-items: center; gap: 0; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 12px; flex-wrap: nowrap;
     margin-left: auto;
   }
+  .stats .assign-btn { flex: none; }
   .system-name { font-size: 20px; }
   .stat {
     display: flex; flex-direction: column; align-items: flex-end;
