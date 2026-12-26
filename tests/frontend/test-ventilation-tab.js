@@ -566,3 +566,391 @@ describe('panel fan-cards view', () => {
     expect(panel._fanCardEls?.[FAN]).toBeUndefined();
   });
 });
+
+describe('airflow enrichment rows', () => {
+  const fanWith = (entities, statesExtra) => {
+    const f = fan({ entities: [...fan().entities, ...entities] });
+    const h = {
+      ...hass,
+      states: { ...hass.states, ...statesExtra },
+    };
+    return render([f], {}, h);
+  };
+
+  test('CO2 falls back to a sensor device when the fan does not report it', () => {
+    const f = fan({
+      entities: [...fan().entities, 'sensor.32_155617_co2_level'],
+      sensors: [
+        {
+          id: CO2,
+          type: 'CO2',
+          role: 'sensor',
+          schema_name: '',
+          entities: ['sensor.29_099990_co2_level'],
+        },
+      ],
+    });
+    const h = {
+      ...hass,
+      states: {
+        ...hass.states,
+        'sensor.32_155617_co2_level': state('sensor.32_155617_co2_level', 'unknown'),
+        'sensor.29_099990_co2_level': state('sensor.29_099990_co2_level', '420'),
+      },
+    };
+    const box = render([f], {}, h);
+    const co2row = box.querySelector('.air-row[data-more-info="sensor.29_099990_co2_level"]');
+    expect(co2row).not.toBeNull();
+    expect(co2row.textContent).toContain('420 ppm');
+  });
+
+  test('the fans own CO2 wins over a sensor device when it reports', () => {
+    const f = fan({
+      entities: [...fan().entities, 'sensor.32_155617_co2_level'],
+      sensors: [
+        {
+          id: CO2,
+          type: 'CO2',
+          role: 'sensor',
+          schema_name: '',
+          entities: ['sensor.29_099990_co2_level'],
+        },
+      ],
+    });
+    const h = {
+      ...hass,
+      states: {
+        ...hass.states,
+        'sensor.32_155617_co2_level': state('sensor.32_155617_co2_level', '610'),
+        'sensor.29_099990_co2_level': state('sensor.29_099990_co2_level', '420'),
+      },
+    };
+    const box = render([f], {}, h);
+    const airRows = [...box.querySelectorAll('.air-row')];
+    expect(airRows.some((r) => r.dataset.moreInfo === 'sensor.32_155617_co2_level')).toBe(true);
+    expect(airRows.some((r) => r.dataset.moreInfo === 'sensor.29_099990_co2_level')).toBe(false);
+  });
+
+  test('comfort temperature from param 0x75', () => {
+    const box = fanWith(['number.32_155617_param_75'], {
+      'number.32_155617_param_75': state('number.32_155617_param_75', '18.3'),
+    });
+    const row = box.querySelector('[data-more-info="number.32_155617_param_75"]');
+    expect(row).not.toBeNull();
+    expect(row.textContent).toContain('Comfort temp');
+    expect(row.textContent).toContain('18.3');
+  });
+
+  test('filter remaining, and the dirty warning', () => {
+    const box = fanWith(
+      [
+        'sensor.32_155617_filter_remaining',
+        'sensor.fan_32_155617_filter_remaining',
+        'binary_sensor.fan_32_155617_filter_dirty',
+      ],
+      {
+        'sensor.32_155617_filter_remaining': state('sensor.32_155617_filter_remaining', '98', {
+          unit_of_measurement: 'd',
+        }),
+        'sensor.fan_32_155617_filter_remaining': state(
+          'sensor.fan_32_155617_filter_remaining',
+          '66',
+          { unit_of_measurement: '%' }
+        ),
+        'binary_sensor.fan_32_155617_filter_dirty': state(
+          'binary_sensor.fan_32_155617_filter_dirty',
+          'on'
+        ),
+      }
+    );
+    // The fan-owned days entity wins over the percent variant.
+    const row = box.querySelector('[data-more-info="sensor.32_155617_filter_remaining"]');
+    expect(row).not.toBeNull();
+    expect(row.textContent).toContain('Filter');
+    expect(row.classList.contains('air-warn')).toBe(true);
+  });
+
+  test('override timer only shows when minutes remain', () => {
+    const withTimer = fanWith(['sensor.32_155617_remaining_mins'], {
+      'sensor.32_155617_remaining_mins': state('sensor.32_155617_remaining_mins', '45'),
+    });
+    expect(withTimer.textContent).toContain('45 min left');
+    const noTimer = fanWith(['sensor.32_155617_remaining_mins'], {
+      'sensor.32_155617_remaining_mins': state('sensor.32_155617_remaining_mins', '0'),
+    });
+    expect(noTimer.textContent).not.toContain('min left');
+  });
+});
+
+describe('control rows', () => {
+  const CONTROL_ENTITIES = [
+    'switch.dehumidify_32_155617',
+    'binary_sensor.dehumidifying_active_32_155617',
+    'number.relative_humidity_minimum_32_155617',
+    'number.relative_humidity_maximum_32_155617',
+    'switch.co2_control_32_155617',
+    'binary_sensor.co2_active_32_155617',
+    'number.co2_threshold_32_155617',
+    'switch.temp_control_32_155617',
+    'binary_sensor.temp_control_active_32_155617',
+    'select.temp_control_desired_speed_32_155617',
+  ];
+  const CONTROL_STATES = {
+    'switch.dehumidify_32_155617': state('switch.dehumidify_32_155617', 'on'),
+    'binary_sensor.dehumidifying_active_32_155617': state(
+      'binary_sensor.dehumidifying_active_32_155617',
+      'on'
+    ),
+    'number.relative_humidity_minimum_32_155617': state(
+      'number.relative_humidity_minimum_32_155617',
+      '40'
+    ),
+    'number.relative_humidity_maximum_32_155617': state(
+      'number.relative_humidity_maximum_32_155617',
+      '60'
+    ),
+    'switch.co2_control_32_155617': state('switch.co2_control_32_155617', 'off'),
+    'binary_sensor.co2_active_32_155617': state('binary_sensor.co2_active_32_155617', 'off'),
+    'number.co2_threshold_32_155617': state('number.co2_threshold_32_155617', '800'),
+    'switch.temp_control_32_155617': state('switch.temp_control_32_155617', 'on'),
+    'binary_sensor.temp_control_active_32_155617': state(
+      'binary_sensor.temp_control_active_32_155617',
+      'off'
+    ),
+    'select.temp_control_desired_speed_32_155617': state(
+      'select.temp_control_desired_speed_32_155617',
+      'medium'
+    ),
+  };
+  const renderControl = (entities = CONTROL_ENTITIES, states = CONTROL_STATES) => {
+    const f = fan({ entities: [...fan().entities, ...entities] });
+    const h = { ...hass, states: { ...hass.states, ...states } };
+    return render([f], {}, h);
+  };
+
+  test('three toggles with their state and knobs', () => {
+    const box = renderControl();
+    const toggles = box.querySelectorAll('[data-fan-toggle]');
+    expect(toggles.length).toBe(3);
+    const dehum = box.querySelector('[data-fan-toggle="switch.dehumidify_32_155617"]');
+    expect(dehum.classList.contains('on')).toBe(true);
+    const co2 = box.querySelector('[data-fan-toggle="switch.co2_control_32_155617"]');
+    expect(co2.classList.contains('on')).toBe(false);
+    expect(box.textContent).toContain('40–60%');
+    expect(box.textContent).toContain('800 ppm');
+    expect(box.textContent).toContain('medium');
+  });
+
+  test('the active badge only on a control that drives the fan now', () => {
+    const box = renderControl();
+    const rows = [...box.querySelectorAll('.ctl-row')];
+    const dehumRow = rows.find((r) => r.textContent.includes('Dehumidify'));
+    const co2Row = rows.find((r) => r.textContent.includes('CO2 control'));
+    expect(dehumRow.querySelector('.ctl-active')).not.toBeNull();
+    expect(co2Row.querySelector('.ctl-active')).toBeNull();
+  });
+
+  test('no row for a control whose feature is off — its switch does not exist', () => {
+    const box = renderControl(
+      CONTROL_ENTITIES.filter((e) => !e.includes('temp_control')),
+      Object.fromEntries(
+        Object.entries(CONTROL_STATES).filter(([k]) => !k.includes('temp_control'))
+      )
+    );
+    expect(box.textContent).not.toContain('Temp control');
+    expect(box.textContent).toContain('Dehumidify');
+  });
+
+  test('knobs open their entity more-info dialog', () => {
+    const box = renderControl();
+    expect(box.querySelector('[data-more-info="number.co2_threshold_32_155617"]')).not.toBeNull();
+    expect(
+      box.querySelector('[data-more-info="select.temp_control_desired_speed_32_155617"]')
+    ).not.toBeNull();
+    expect(
+      box.querySelector('[data-more-info="number.relative_humidity_minimum_32_155617"]')
+    ).not.toBeNull();
+  });
+});
+
+describe('area trigger highlighting and disabled areas', () => {
+  const AREA = {
+    area_id: 'potstal',
+    source_id: 'potstal',
+    label: 'Potstal',
+    enabled: true,
+    temperature_entity: 'sensor.potstal_temp',
+    humidity_entity: 'sensor.potstal_rh',
+    area_co2_enabled: true,
+    co2_entity: 'sensor.29_099990_co2_level',
+  };
+  const fanWithArea = (areaExtra = {}, fanExtra = {}) => {
+    const f = fan({
+      areas: [{ ...AREA, ...areaExtra }],
+      ...fanExtra,
+    });
+    const h = {
+      ...hass,
+      states: {
+        ...hass.states,
+        'sensor.potstal_temp': state('sensor.potstal_temp', '20.5', {
+          device_class: 'temperature',
+        }),
+        'sensor.potstal_rh': state('sensor.potstal_rh', '61'),
+        'sensor.29_099990_co2_level': state('sensor.29_099990_co2_level', '420'),
+      },
+    };
+    return [f, h];
+  };
+
+  test('an area row shows its live values', () => {
+    const [f, h] = fanWithArea();
+    const box = render([f], {}, h);
+    expect(box.textContent).toContain('Potstal');
+    expect(box.textContent).toContain('20.5');
+  });
+
+  test('highlights via an overrun demand slot naming the area', () => {
+    const [f, h] = fanWithArea(
+      {},
+      {
+        control: {
+          resolved_command: 'fan_medium',
+          active_demands: [
+            {
+              feature_id: 'humidity_control',
+              source_id: 'humidity_overrun:potstal',
+              requested_speed: 'fan_medium',
+              reason: 'humidity_overrun',
+            },
+          ],
+        },
+      }
+    );
+    const box = render([f], {}, h);
+    const row = [...box.querySelectorAll('.air-row')].find((r) =>
+      r.textContent.includes('Potstal')
+    );
+    expect(row.classList.contains('area-active')).toBe(true);
+  });
+
+  test('highlights via the co2 zone status trigger attributes', () => {
+    const [f, h0] = fanWithArea(
+      {},
+      {
+        entities: [...fan().entities, 'sensor.co2_zone_status_32_155617'],
+      }
+    );
+    const h = {
+      ...h0,
+      states: {
+        ...h0.states,
+        'sensor.co2_zone_status_32_155617': state('sensor.co2_zone_status_32_155617', 'triggered', {
+          active_trigger_source_ids: ['potstal'],
+          triggered_zone_ids: [],
+        }),
+      },
+    };
+    const box = render([f], {}, h);
+    const row = [...box.querySelectorAll('.air-row')].find((r) =>
+      r.textContent.includes('Potstal')
+    );
+    expect(row.classList.contains('area-active')).toBe(true);
+  });
+
+  test('highlights via a triggered entity id of the area', () => {
+    const [f, h0] = fanWithArea(
+      {},
+      {
+        entities: [...fan().entities, 'binary_sensor.dehumidifying_active_32_155617'],
+      }
+    );
+    const h = {
+      ...h0,
+      states: {
+        ...h0.states,
+        'binary_sensor.dehumidifying_active_32_155617': state(
+          'binary_sensor.dehumidifying_active_32_155617',
+          'on',
+          {
+            active_trigger_entity_ids: ['sensor.potstal_rh'],
+          }
+        ),
+      },
+    };
+    const box = render([f], {}, h);
+    const row = [...box.querySelectorAll('.air-row')].find((r) =>
+      r.textContent.includes('Potstal')
+    );
+    expect(row.classList.contains('area-active')).toBe(true);
+  });
+
+  test('no highlight without any trigger linkage', () => {
+    const [f, h] = fanWithArea();
+    const box = render([f], {}, h);
+    const row = [...box.querySelectorAll('.air-row')].find((r) =>
+      r.textContent.includes('Potstal')
+    );
+    expect(row.classList.contains('area-active')).toBe(false);
+  });
+
+  test('a disabled area is hidden normally and greyed in edit mode', () => {
+    const [f, h] = fanWithArea({ enabled: false });
+    const plain = render([f], {}, h);
+    expect(plain.textContent).not.toContain('Potstal');
+    const edit = render([f], { editable: true }, h);
+    expect(edit.textContent).toContain('Potstal');
+    const row = [...edit.querySelectorAll('.air-row')].find((r) =>
+      r.textContent.includes('Potstal')
+    );
+    expect(row.classList.contains('area-off')).toBe(true);
+    expect(row.textContent).toContain('off');
+    // A disabled area never highlights as a trigger.
+    expect(row.classList.contains('area-active')).toBe(false);
+  });
+});
+
+describe('area enable toggles', () => {
+  const AREA = {
+    area_id: 'potstal',
+    label: 'Potstal',
+    enabled: true,
+    temperature_entity: 'sensor.potstal_temp',
+    humidity_entity: null,
+    area_co2_enabled: false,
+  };
+  const fanWith = (enabled) => {
+    const f = fan({ areas: [{ ...AREA, enabled }] });
+    const h = {
+      ...hass,
+      states: {
+        ...hass.states,
+        'sensor.potstal_temp': state('sensor.potstal_temp', '20.5', {
+          device_class: 'temperature',
+        }),
+      },
+    };
+    return [f, h];
+  };
+
+  test('edit mode: an on/off toggle per area row, none outside edit mode', () => {
+    const [f, h] = fanWith(true);
+    const plain = render([f], {}, h);
+    expect(plain.querySelector('[data-area-toggle]')).toBeNull();
+    const edit = render([f], { editable: true }, h);
+    const btn = edit.querySelector('[data-area-toggle]');
+    expect(btn).not.toBeNull();
+    expect(btn.dataset.areaDevice).toBe('32:155617');
+    expect(btn.dataset.areaId).toBe('potstal');
+    expect(btn.dataset.areaOn).toBe('1');
+    expect(btn.classList.contains('on')).toBe(true);
+  });
+
+  test('a disabled area shows its toggle as off in edit mode', () => {
+    const [f, h] = fanWith(false);
+    const edit = render([f], { editable: true }, h);
+    const btn = edit.querySelector('[data-area-toggle]');
+    expect(btn.dataset.areaOn).toBe('0');
+    expect(btn.classList.contains('on')).toBe(false);
+  });
+});

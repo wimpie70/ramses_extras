@@ -34,6 +34,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from ...const import RELOAD_PENDING_KEY
 from .const import (
     CARDS_FILE,
     CC_DOMAINS,
@@ -186,6 +187,16 @@ class RamsesRfUi:
         panel_domain = cc_domain if sidebar else None
         if panel_domain == self._panel_domain:
             return
+        panels = self.hass.data.get(frontend.DATA_PANELS, {})
+        if (
+            panel_domain is not None
+            and self.hass.data.get(RELOAD_PENDING_KEY) is True
+            and PANEL_URL_PATH in panels
+        ):
+            # The panel survived the reload this setup is part of:
+            # adopt it instead of re-registering the same thing.
+            self._panel_domain = panel_domain
+            return
         self._remove_panel()
         if panel_domain is not None:
             await panel_custom.async_register_panel(
@@ -224,6 +235,11 @@ class RamsesRfUi:
         for url in self._js_urls:
             frontend.remove_extra_js_url(self.hass, url)
         self._js_urls = set()
+        # A reload unloads and re-adds the entry in one go. Removing the
+        # panel in between makes the frontend jump to the default
+        # dashboard for everyone looking at it, so it stays then.
+        if self.hass.data.get(RELOAD_PENDING_KEY) is True:
+            return
         self._remove_panel()
 
     def as_dict(self) -> dict[str, Any]:
