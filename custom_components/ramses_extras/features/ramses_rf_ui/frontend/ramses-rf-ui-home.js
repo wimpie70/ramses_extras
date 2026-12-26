@@ -1672,6 +1672,14 @@ const areasBlock = (hass, fan, opts = {}) => {
         airValue(hass.states[a.humidity_entity], "pct"),
         a.area_co2_enabled ? airValue(hass.states[a.co2_entity], "ppm") : null,
       ].filter(Boolean);
+      const areaKey = a.area_id || a.source_id || "";
+      const toggle = opts.editable
+        ? `<button class="ctl-toggle area-toggle${off ? "" : " on"}"
+            data-area-toggle data-area-device="${esc(fan.id)}" data-area-id="${esc(areaKey)}"
+            data-area-on="${off ? "0" : "1"}"
+            title="${off ? "Enable" : "Disable"} this area in the sensor_control settings">
+            ${off ? "off" : "on"}</button>`
+        : "";
       return `<div class="air-row${active ? " area-active" : ""}${off ? " area-off" : ""}"
         title="${
           active
@@ -1682,8 +1690,9 @@ const areasBlock = (hass, fan, opts = {}) => {
         }">
         <span class="muted">${esc(
           a.label || a.area_id || a.source_id || "Area",
-        )}${off ? ' <span class="area-off-mark">off</span>' : ""}</span>
+        )}${off && !opts.editable ? ' <span class="area-off-mark">off</span>' : ""}</span>
         <span class="air-val">${cells.join(" · ") || NONE}</span>
+        ${toggle}
       </div>`;
     })
     .join("");
@@ -3124,6 +3133,7 @@ export const HOME_STYLE = `
   .air-row.area-off { opacity: 0.45; }
   .area-off-mark { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em;
     color: var(--secondary-text-color); }
+  .area-toggle { margin-left: auto; font-size: 0.75em; padding: 1px 8px; }
   .air-val { font-weight: 500; }
   .air-row.area-active .air-val, .air-row.area-active .muted { color: var(--primary-color); }
   .area-note { padding-top: 4px; }

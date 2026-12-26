@@ -909,3 +909,48 @@ describe('area trigger highlighting and disabled areas', () => {
     expect(row.classList.contains('area-active')).toBe(false);
   });
 });
+
+describe('area enable toggles', () => {
+  const AREA = {
+    area_id: 'potstal',
+    label: 'Potstal',
+    enabled: true,
+    temperature_entity: 'sensor.potstal_temp',
+    humidity_entity: null,
+    area_co2_enabled: false,
+  };
+  const fanWith = (enabled) => {
+    const f = fan({ areas: [{ ...AREA, enabled }] });
+    const h = {
+      ...hass,
+      states: {
+        ...hass.states,
+        'sensor.potstal_temp': state('sensor.potstal_temp', '20.5', {
+          device_class: 'temperature',
+        }),
+      },
+    };
+    return [f, h];
+  };
+
+  test('edit mode: an on/off toggle per area row, none outside edit mode', () => {
+    const [f, h] = fanWith(true);
+    const plain = render([f], {}, h);
+    expect(plain.querySelector('[data-area-toggle]')).toBeNull();
+    const edit = render([f], { editable: true }, h);
+    const btn = edit.querySelector('[data-area-toggle]');
+    expect(btn).not.toBeNull();
+    expect(btn.dataset.areaDevice).toBe('32:155617');
+    expect(btn.dataset.areaId).toBe('potstal');
+    expect(btn.dataset.areaOn).toBe('1');
+    expect(btn.classList.contains('on')).toBe(true);
+  });
+
+  test('a disabled area shows its toggle as off in edit mode', () => {
+    const [f, h] = fanWith(false);
+    const edit = render([f], { editable: true }, h);
+    const btn = edit.querySelector('[data-area-toggle]');
+    expect(btn.dataset.areaOn).toBe('0');
+    expect(btn.classList.contains('on')).toBe(false);
+  });
+});

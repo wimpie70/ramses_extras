@@ -78,6 +78,7 @@ SENSOR_CONTROL_WEBSOCKET_COMMANDS: dict[str, str] = {
     "set_area_spike_ignore_outdoor": (
         "ramses_extras/sensor_control/set_area_spike_ignore_outdoor"
     ),
+    "set_area_enabled": "ramses_extras/sensor_control/set_area_enabled",
     "set_abs_temperature_kind": (
         "ramses_extras/sensor_control/set_abs_temperature_kind"
     ),

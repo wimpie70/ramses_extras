@@ -3552,6 +3552,25 @@ class RamsesRfUiPanel extends HTMLElement {
         });
       }),
     );
+    root.querySelectorAll("[data-area-toggle]").forEach((b) =>
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        b.disabled = true;
+        try {
+          await this._hass?.callWS({
+            type: "ramses_extras/sensor_control/set_area_enabled",
+            device_id: b.dataset.areaDevice,
+            area_id: b.dataset.areaId,
+            enabled: b.dataset.areaOn !== "1",
+          });
+          // The write lands in the options at once, but the control
+          // features reload on it — fetch the fresh tree in a moment.
+          setTimeout(() => this._load(), 2000);
+        } catch {
+          b.disabled = false;
+        }
+      }),
+    );
     root.querySelectorAll("[data-close-zoom]").forEach((b) =>
       b.addEventListener("click", () => this._closeZoom()),
     );
