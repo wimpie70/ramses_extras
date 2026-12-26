@@ -693,6 +693,22 @@ def test_the_notice_fix_brings_a_foreign_gateway_back() -> None:
     assert new["01:087800"]["_owner"] == "HomeG"
 
 
+def test_a_foreign_gateway_can_become_ours_alone() -> None:
+    # Arrange: our own controller, and a gateway tagged as a neighbour's
+    schema = {
+        "_owner": "me",
+        "01:087800": {"_owner": "me"},
+        "01:000002": {"_owner": "neighbor"},
+        "18:199999": {"_class": "HGI", "_owner": "neighbor"},
+    }
+
+    # Act: the note's "Use this gateway as mine"
+    new = set_device_owner(schema, "18:199999", "me")
+
+    # Assert: nothing but the gateway changed
+    assert new == {**schema, "18:199999": {"_class": "HGI", "_owner": "me"}}
+
+
 def test_set_device_name_sets_and_clears_the_schema_name() -> None:
     # Arrange: a controller, a gateway and a valve
     schema = {

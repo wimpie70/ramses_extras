@@ -1171,6 +1171,11 @@ const DISMISSED_KEY = `${DOMAIN}.owner_note_dismissed`;
 
 const LOST_DISMISSED_KEY = `${DOMAIN}.faked_lost_dismissed`;
 
+const FOREIGN_DISMISSED_KEY = `${DOMAIN}.foreign_gateway_dismissed`;
+
+/** What is dismissed: the gateway with this owner, not with another. */
+const foreignKey = (g) => `${g.id} ${g.owner}`;
+
 /** The devices whose heads-up was dismissed in this browser. */
 function readDismissed(key) {
   try {
@@ -1230,6 +1235,7 @@ class RamsesRfUiPanel extends HTMLElement {
     // Devices whose heads-up about it was dismissed, in this browser.
     this._ownerDismissed = readDismissed(DISMISSED_KEY);
     this._lostDismissed = readDismissed(LOST_DISMISSED_KEY);
+    this._foreignDismissed = readDismissed(FOREIGN_DISMISSED_KEY);
     // The open dialog, and whether a device is being dragged.
     this._noDialog();
     this._dragging = false;
@@ -1510,6 +1516,7 @@ class RamsesRfUiPanel extends HTMLElement {
       });
       this._loadError = null;
       this._forgetDismissed();
+      this._forgetForeign();
     } catch (err) {
       this._loadError = this._wait.failed(err);
     } finally {
@@ -2555,47 +2562,121 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * Red notice for a gateway ramses_cc treats as another owner's: it is
-   * left out of the gateway pool, so (as the only one) no device is
-   * detected. A button makes the schema's own owner the gateway's.
+   * The gateways ramses_cc treats as another owner's, and so does not
+   * use. Red and always there when it leaves no gateway: no device is
+   * detected then. With another gateway it can be a neighbour's, which
+   * is fine: a calm note that can be dismissed.
    */
   _foreignNotice() {
-    const gateways = this._data?.foreign_gateways ?? [];
-    const root = this._data?.root_owner;
-    if (!gateways.length || !root) return "";
-    const can = Boolean(this._hass?.user?.is_admin);
-    return gateways
-      .map(
-        (g) => `<div class="error foreign">
-          <div><b>Gateway ${esc(g.id)} is left out.</b> Its owner is
-          "${esc(g.owner)}", the schema's own owner is "${esc(root)}", so
-          ramses_cc treats it as another owner's gateway and does not use
-          it. If it is your only gateway, no devices are detected.</div>
-          ${
-            can
-              ? `<button class="act" data-fix-gateway="${esc(g.id)}"
-                  data-owner="${esc(g.owner)}">Set the schema's owner to
-                  "${esc(g.owner)}"</button>`
-              : ""
-          }
-        </div>`,
+    const data = this._data ?? {};
+    return (data.foreign_gateways ?? [])
+      .filter(
+        (g) =>
+          !data.other_gateway || !this._foreignDismissed.has(foreignKey(g)),
       )
+      .map((g) => this._foreignNote(g, Boolean(data.other_gateway)))
       .join("");
   }
 
-  /** Make the schema's own owner a gateway's, to bring it back. */
-  async _fixGateway(deviceId, owner) {
-    const root = this._data?.root_owner;
+  /** The note for one gateway; `calm` when there is another gateway. */
+  _foreignNote(g, calm) {
+    const root = this._data.root_owner;
+    const id = esc(g.id);
+    const owner = esc(g.owner);
+    const all = (this._data.adoptable_owners ?? []).includes(g.owner);
+    const unlisted =
+      this._tab === "devices" &&
+      !(this._data.devices ?? []).some((d) => d.device_id === g.id);
+    // Each button is explained where it is offered, and only there.
+    const button = (attr, text) =>
+      `<button class="act" ${attr}="${id}" data-name="${owner}">${text}</button>`;
+    const buttons = !this._hass?.user?.is_admin
+      ? []
+      : [
+          all &&
+            button("data-owner-for-all", `Use "${owner}" for the whole schema`),
+          button("data-gateway-mine", "Use this gateway as mine"),
+          calm && button("data-dismiss-foreign", "Dismiss"),
+        ].filter(Boolean);
+    return `<div class="${calm ? "note heads-up" : "error"} foreign">
+      <div><b>Gateway ${id} is not used${
+        calm ? "" : ", and there is no other gateway"
+      }.</b> Its owner is "${owner}" and the schema's own owner is
+      "${esc(root)}", so ramses_cc takes it for another owner's.${
+        calm
+          ? " If it is a neighbour's, there is nothing to do."
+          : " No devices are detected without a gateway of your own."
+      }${
+        all
+          ? ` Other devices have the owner "${owner}" too, and none has
+              "${esc(root)}": if they are yours, use "${owner}" for the whole
+              schema.`
+          : ""
+      }${
+        unlisted
+          ? ` It is not in the list below, because the list only has devices
+              the scan has heard.`
+          : ""
+      }</div>
+      ${buttons.length ? `<div class="acts">${buttons.join("")}</div>` : ""}
+    </div>`;
+  }
+
+  /** Give a gateway the schema's own owner, so it is used again. */
+  async _useGateway(deviceId, owner) {
+    const root = this._data.root_owner;
     if (
       !confirm(
-        `Set the schema's own owner to "${owner}"? Devices with "${root}" ` +
-          `get "${owner}" too, and ${deviceId} is used again.`,
+        `Use gateway ${deviceId} as yours? Its owner changes from ` +
+          `"${owner}" to "${root}", and nothing else.\n\n` +
+          `Do not do this with a neighbour's gateway.`,
       )
     )
       return;
+    await this._saveForeign(deviceId, root, false);
+  }
+
+  /** Make a gateway's owner the whole schema's. */
+  async _useOwnerForAll(deviceId, owner) {
+    const root = this._data.root_owner;
+    if (
+      !confirm(
+        `Change the owner of the whole schema from "${root}" to ` +
+          `"${owner}"?\n\nAll devices with the owner "${owner}" are then ` +
+          `yours, and gateway ${deviceId} is used. Do not do this when ` +
+          `"${owner}" is a neighbour.`,
+      )
+    )
+      return;
+    await this._saveForeign(deviceId, owner, true);
+  }
+
+  async _saveForeign(deviceId, owner, setRoot) {
     this._error = null;
-    await this._saveOwner(deviceId, owner, true);
+    await this._saveOwner(deviceId, owner, setRoot);
     await this._load();
+  }
+
+  /** Hide the note of a gateway, until it gets another owner. */
+  _dismissForeign(id, owner) {
+    this._foreignDismissed.add(foreignKey({ id, owner }));
+    writeDismissed(FOREIGN_DISMISSED_KEY, this._foreignDismissed);
+  }
+
+  /**
+   * A dismissal ends when the gateway gets another owner or is gone, so
+   * the note shows when it happens again. Not while the scan is off: the
+   * gateways are not known then.
+   */
+  _forgetForeign() {
+    const gateways = this._data?.foreign_gateways;
+    if (!gateways || !this._foreignDismissed.size) return;
+    const now = new Set(gateways.map(foreignKey));
+    let changed = false;
+    for (const key of this._foreignDismissed)
+      if (!now.has(key))
+        changed = this._foreignDismissed.delete(key) || changed;
+    if (changed) writeDismissed(FOREIGN_DISMISSED_KEY, this._foreignDismissed);
   }
 
   /**
@@ -3325,10 +3406,25 @@ class RamsesRfUiPanel extends HTMLElement {
           this._powerCycled(b.dataset.powerCycled),
         ),
       );
-    root.querySelectorAll("[data-fix-gateway]").forEach((b) =>
-      b.addEventListener("click", () =>
-        this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
-      ),
+    root
+      .querySelectorAll("[data-gateway-mine]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._useGateway(b.dataset.gatewayMine, b.dataset.name),
+        ),
+      );
+    root
+      .querySelectorAll("[data-owner-for-all]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._useOwnerForAll(b.dataset.ownerForAll, b.dataset.name),
+        ),
+      );
+    root.querySelectorAll("[data-dismiss-foreign]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._dismissForeign(b.dataset.dismissForeign, b.dataset.name);
+        this._render();
+      }),
     );
     root.querySelectorAll("[data-owner-edit]").forEach((i) => {
       i.addEventListener("input", () =>
@@ -3469,7 +3565,9 @@ ${HOME_STYLE}
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   }
   .foreign > div { flex: 1 1 260px; }
-  .foreign .act {
+  .foreign > .acts { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; }
+  .foreign .act { margin: 0; }
+  .error.foreign .act {
     background: #fff; color: var(--error-color, #db4437);
   }
   .note {
@@ -3483,6 +3581,9 @@ ${HOME_STYLE}
     border-left-color: var(--warning-color, #ffa600);
   }
   .note.heads-up > div { flex: 1; min-width: 0; }
+  .note.foreign { flex-wrap: wrap; align-items: center; }
+  .note.foreign > div:first-child { flex-basis: 260px; }
+  .note.foreign > .acts { flex: 0 1 auto; }
   .lost-faked ul, .missing-faked ul { margin: 4px 0; padding-left: 20px; }
   .note.missing-faked {
     flex-wrap: wrap; border-left-color: var(--error-color, #db4437);

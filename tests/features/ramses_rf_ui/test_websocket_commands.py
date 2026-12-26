@@ -438,6 +438,66 @@ def test_discovery_devices_report_a_foreign_gateway() -> None:
     assert foreign == {"id": "18:109940", "owner": "HomeG"}
 
 
+@pytest.mark.parametrize(
+    ("active", "pool", "owner", "other", "adoptable"),
+    [
+        ("18:149488", [], "me", True, []),
+        ("18:109940", [], "me", False, []),
+        # a second gateway, on USB, that the schema does not have yet
+        ("18:109940", ["18:109940", "18:149488"], "me", True, []),
+        ("18:109940", ["18:109940"], "HomeG", False, ["HomeG"]),
+        # ramses_cc is starting: nothing runs yet
+        (None, [], "HomeG", False, ["HomeG"]),
+    ],
+)
+def test_discovery_devices_tell_how_to_repair_a_foreign_gateway(
+    active: str | None,
+    pool: list[str],
+    owner: str,
+    other: bool,
+    adoptable: list[str],
+) -> None:
+    # Arrange: the gateway is "HomeG", the controller has `owner`
+    coordinator = _coordinator()
+    coordinator.active_hgi_id = active
+    coordinator.get_pool_child_status.return_value = [
+        {"hgi_id": gwy_id} for gwy_id in pool
+    ]
+    schema = coordinator.entry.options["schema"]
+    schema["_owner"] = "me"
+    schema["18:109940"] = {"_class": "HGI", "_owner": "HomeG"}
+    schema["01:145038"]["_owner"] = owner
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 34})
+
+    # Assert
+    (_, result) = conn.results[0]
+    assert result["other_gateway"] is other
+    assert result["adoptable_owners"] == adoptable
+
+
+def test_discovery_devices_without_a_gateway_pool() -> None:
+    # Arrange: a ramses_cc that cannot tell what is in the pool
+    coordinator = _coordinator()
+    del coordinator.get_pool_child_status
+    coordinator.active_hgi_id = "18:149488"
+    schema = coordinator.entry.options["schema"]
+    schema["18:109940"] = {"_class": "HGI", "_owner": "HomeG"}
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 35})
+
+    # Assert: the foreign gateway is told, the active one is the other
+    (_, result) = conn.results[0]
+    assert [g["id"] for g in result["foreign_gateways"]] == ["18:109940"]
+    assert result["other_gateway"] is True
+
+
 def test_discovery_devices_without_a_schema_owner() -> None:
     # Arrange: the schema has no own owner yet
     coordinator = _coordinator()

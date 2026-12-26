@@ -770,11 +770,27 @@ your only gateway there is no radio and no device is found. You can set the
 schema's own owner to the same name (the devices with the old owner follow),
 or keep it anyway.
 
-If a gateway already has another owner, a red notice at the top of Home and
-Device management says so, explains why no device is detected, and offers
-**Set the schema's owner to "…"**:
+If a gateway already has another owner, `ramses_cc` does not use it. A note at
+the top of Home, Device management and Health says so:
 
-<a href="ramses-rf-ui/devices-foreign.png"><img src="ramses-rf-ui/devices-foreign.png" width="900"/></a>
+<a href="ramses-rf-ui/devices-foreign.png"><img src="ramses-rf-ui/devices-foreign.png" width="900" alt="The note about a gateway of the owner neighbour, with the buttons Use this gateway as mine and Dismiss"/></a>
+
+| If the gateway is…                              | Press                            | What changes                                                                                   |
+| ----------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
+| a neighbour's                                   | **Dismiss**                      | Nothing. The note is hidden in this browser, until the gateway gets another owner.             |
+| yours, with the wrong owner                     | **Use this gateway as mine**     | Only this gateway: it gets the schema's own owner.                                             |
+| yours, and all your devices have its owner name | **Use "…" for the whole schema** | The schema's own owner becomes that name, so the gateway and your devices are all yours again. |
+
+- The last button only shows when no device has the schema's own owner and
+  another device has the same owner as the gateway. To rename your own owner in
+  any other case, use **System owner name** in
+  ⚙ _→ System schema_.
+- The two repairs ask first, and `ramses_cc` then reloads.
+- The note is **red** when there is no other gateway: no device is detected then.
+  It cannot be dismissed.
+- The gateway may be missing from the list in Device management, which only has
+  devices the scan has heard. The note then says so, and its buttons still work.
+- There is no note for a gateway you took out of the gateway pool yourself.
 
 #### Correct the owner of a device
 
@@ -1080,7 +1096,7 @@ dashboard.
 
 **Device management is empty, or says the scan is off.**
 Turn on the passive device scan: ⚙ **→ Advanced features → Enable
-passive device scan**. If a red notice says a gateway is left out, see
+passive device scan**. If a red note says a gateway is not used, see
 [Owners](#owners).
 
 **I put a device in a zone, but the controller does not use it.**
