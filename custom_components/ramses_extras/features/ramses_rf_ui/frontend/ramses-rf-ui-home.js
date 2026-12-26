@@ -740,8 +740,11 @@ export const restoreButton = (dev, look) =>
       }</button>`;
 
 /**
- * @param {string|null} editMode "zoned" or "unassigned" for a device that
- *   can be moved, "fixed" for one that cannot; null when not editing.
+ * A device of a zone or system, or one of Other devices.
+ *
+ * @param {string|null} editMode "zoned" in a zone, "unassigned" for one to
+ *   add to a zone, "rename" for one that only gets a name, "fixed" for one
+ *   that cannot move, or null.
  */
 const deviceRow = (hass, dev, editMode = null, below = null) => {
   // A learned device is not in the schema: nothing to move or take out.
@@ -776,7 +779,10 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
               ? `<button class="assign-btn" data-faked="${esc(dev.id)}">Bind</button>`
               : `<button class="assign-btn" data-assign="${esc(dev.id)}">Add to zone</button>`)
           }`
-        : "";
+        : edit === "rename"
+          ? `<button class="assign-btn" data-rename-device="${esc(dev.id)}"
+              title="Set the name of this device in the schema (_name)">Rename</button>`
+          : "";
   return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}" ${
     assignable
       ? `draggable="true" data-drag-device="${esc(dev.id)}" title="${
@@ -793,6 +799,11 @@ const deviceRow = (hass, dev, editMode = null, below = null) => {
       ${manualMark(dev, "This device")}${learnedMark(dev, "This device")}
       ${fakedMark(hass, dev, edit !== null)}
       ${dev.role === "sensor" ? '<span class="role">sensor</span>' : ""}
+      ${
+        dev.bound_command
+          ? '<span class="chip on" title="Commands to the fan are sent as this remote">command channel</span>'
+          : ""
+      }
       <span class="spacer"></span>
       <span class="dev-tail">
         <span class="vals">${bits.join(" · ") || NONE}</span>
@@ -1340,6 +1351,367 @@ const gatewayActions = (a) => {
   return `<div class="arrange-row">${buttons}</div>
         ${a.note ? `<p class="ok-note" role="status">${esc(a.note)}</p>` : ""}
         ${a.error ? `<div class="error">${esc(a.error)}</div>` : ""}`;
+};
+
+/**
+ * The gateways section: how each HGI is connected and its status, and
+ * (when editing) the actions that act on the whole system. Shared by
+ * the home view of the dashboard card and the Gateways tab of the panel.
+ */
+const gatewaySection = (hass, gateways, opts = {}) => `<section class="system">
+    <div class="system-head"><div class="system-name">Gateways</div></div>
+    ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
+    <ul class="devs system-devs">${gateways
+      .map((g) => gatewayRow(hass, g, Boolean(opts.editable), opts.reloading))
+      .join("")}</ul>
+  </section>`;
+
+/**
+ * The Gateways tab of the panel: every gateway, with the actions that
+ * act on the whole system.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {string|null} error An error to show instead.
+ * @param {object} [opts] {editable, gatewayActions, reloading}
+ */
+export const renderGateways = (hass, tree, error, opts = {}) => {
+  if (error) return `<div class="error">${esc(error)}</div>`;
+  if (!hass || !Array.isArray(tree?.gateways)) {
+    return `<p class="empty">Loading…</p>`;
+  }
+  return tree.gateways.length
+    ? `<div class="home">${gatewaySection(hass, tree.gateways, opts)}</div>`
+    : `<p class="empty">No gateway found yet. One appears here when
+        ramses_cc connects to it.</p>`;
+};
+
+/** The state of a fan's entity whose id ends in the suffix, if any. */
+const fanState = (hass, fan, suffix) => {
+  const id = (fan.entities ?? []).find((eid) => eid.endsWith(suffix));
+  return id ? (hass.states[id] ?? null) : null;
+};
+
+/** The state of a fan's entity whose id contains the text, if any. */
+const fanStateWith = (hass, fan, text) => {
+  const id = (fan.entities ?? []).find((eid) => eid.includes(text));
+  return id ? (hass.states[id] ?? null) : null;
+};
+
+const FAN_AIR_ROWS = [
+  ["Supply", "_supply_temp", "temp"],
+  ["Exhaust", "_exhaust_temp", "temp"],
+  ["Indoor", "_indoor_temp", "temp"],
+  ["Outdoor", "_outdoor_temp", "temp"],
+  ["Indoor RH", "_indoor_humidity", "pct"],
+  ["Outdoor RH", "_outdoor_humidity", "pct"],
+  ["CO2", "_co2_level", "ppm"],
+];
+
+const airValue = (state, kind) => {
+  const v = state && !isNone(state.state) ? num(state.state) : null;
+  if (v === null) return null;
+  if (kind === "temp") return fmtTemp(v);
+  if (kind === "ppm") return `${Math.round(v)} ppm`;
+  return `${v.toFixed(0)}%`;
+};
+
+/**
+ * The airflow and comfort readings of a fan: the temperatures, humidity,
+ * CO2 and bypass state its entities report. Rows without an entity are
+ * left out, and the whole block when there is nothing at all.
+ */
+const airflowBlock = (hass, fan) => {
+  const rows = FAN_AIR_ROWS.map(([labelText, suffix, kind]) => {
+    const s = fanState(hass, fan, suffix);
+    const value = airValue(s, kind);
+    if (!s || value === null) return "";
+    return `<div class="air-row" data-more-info="${esc(s.entity_id)}">
+        <span class="muted">${labelText}</span><span class="air-val">${value}</span>
+      </div>`;
+  }).join("");
+  const bypass = fanState(hass, fan, "_bypass_position");
+  const bypassRow =
+    bypass && !isNone(bypass.state)
+      ? `<div class="air-row" data-more-info="${esc(bypass.entity_id)}">
+        <span class="muted">Bypass</span><span class="air-val">${esc(
+          label(hass, bypass, null, bypass.state),
+        )}</span>
+      </div>`
+      : "";
+  if (!rows.trim() && !bypassRow) return "";
+  return `<div class="zone air-block">
+      <div class="zone-head"><div>
+        <div class="zone-name">Airflow &amp; comfort</div>
+      </div></div>
+      <div class="air-grid">${rows}${bypassRow}</div>
+    </div>`;
+};
+
+/**
+ * The areas a fan's sensor_control reads, with their live values, and
+ * what the fan speed arbiter is doing. An area that is driving the fan
+ * speed right now is highlighted.
+ */
+const areasBlock = (hass, fan) => {
+  const areas = (fan.areas ?? []).filter((a) => a?.enabled !== false);
+  const control = fan.control ?? null;
+  const demands = control?.active_demands ?? [];
+  const rows = areas
+    .map((a) => {
+      const active = demands.some(
+        (d) => d.source_id && d.source_id === (a.source_id ?? a.area_id),
+      );
+      const cells = [
+        airValue(hass.states[a.temperature_entity], "temp"),
+        airValue(hass.states[a.humidity_entity], "pct"),
+        a.area_co2_enabled ? airValue(hass.states[a.co2_entity], "ppm") : null,
+      ].filter(Boolean);
+      return `<div class="air-row${active ? " area-active" : ""}"${
+        active ? ' title="This area is driving the fan speed now"' : ""
+      }>
+        <span class="muted">${esc(
+          a.label || a.area_id || a.source_id || "Area",
+        )}</span>
+        <span class="air-val">${cells.join(" · ") || NONE}</span>
+      </div>`;
+    })
+    .join("");
+  const winning = control?.winning_demand;
+  const note = winning
+    ? `<div class="muted area-note">${esc(
+        words(winning.reason || winning.feature_id || ""),
+      )}${
+        control.resolved_command
+          ? ` → ${esc(words(control.resolved_command))}`
+          : ""
+      }</div>`
+    : control?.resolved_command
+      ? `<div class="muted area-note">${esc(words(control.resolved_command))}</div>`
+      : "";
+  if (!rows && !note) return "";
+  return `<div class="zone air-block">
+      <div class="zone-head"><div>
+        <div class="zone-name">Areas &amp; control</div>
+        <div class="muted">sensor_control</div>
+      </div></div>
+      <div class="air-grid">${rows}</div>
+      ${note}
+    </div>`;
+};
+
+/** The labels of the control features, for the fan's control chip. */
+const CONTROL_FEATURE_LABELS = {
+  humidity_control: "Humidity boost",
+  co2_control: "CO2 boost",
+  temp_control: "Temperature boost",
+};
+
+const CONTROL_MODE_LABELS = {
+  manual_override: "Manual",
+  auto_by_extras: "Extras auto",
+  auto_by_fan: "Unit auto",
+};
+
+/**
+ * What controls the fan now: a manual override, an active boost of a
+ * control feature, or its automatic mode. Nothing when nothing is known.
+ */
+const controlChip = (hass, fan) => {
+  const c = fan.control;
+  if (c?.manual_override_active) {
+    return '<span class="chip warn" title="Controlled manually, automatic control paused">Manual</span>';
+  }
+  const demand = c?.winning_demand ?? c?.active_demands?.[0];
+  if (demand) {
+    const text =
+      CONTROL_FEATURE_LABELS[demand.feature_id] ?? words(demand.feature_id);
+    return `<span class="chip on" title="${esc(
+      words(demand.reason || "Driving the fan speed"),
+    )}">${esc(text)}</span>`;
+  }
+  const mode = fanStateWith(hass, fan, "fan_control_mode");
+  if (mode && !isNone(mode.state)) {
+    const key = String(mode.state).trim();
+    const text = CONTROL_MODE_LABELS[key] ?? words(key);
+    return `<span class="chip" data-more-info="${esc(mode.entity_id)}">${esc(
+      text,
+    )}</span>`;
+  }
+  return "";
+};
+
+/** The first fan state that tells its speed or mode, if any. */
+const fanSpeedState = (hass, fan) => {
+  for (const suffix of ["_fan_mode", "_fan_rate"]) {
+    const s = fanState(hass, fan, suffix);
+    if (s && !isNone(s.state)) return s;
+  }
+  return null;
+};
+
+/**
+ * A ventilation system: the fan with its scheme, control state and
+ * speed, the zoom button of its card, and under it the airflow and
+ * areas blocks and its remotes and sensors.
+ */
+const fanCard = (hass, fan, opts = {}) => {
+  const edit = Boolean(opts.editable);
+  const haName = haNameOf(hass, fan);
+  const name = fan.schema_name || haName || "Fan";
+  const states = statesOf(hass, fan.entities);
+  const main =
+    states.find((s) => s.entity_id.includes("fan_mode")) ?? states[0];
+  const speed = fanSpeedState(hass, fan);
+  const zoomBtn = opts.zoomEnabled
+    ? `<button class="assign-btn" data-zoom-fan="${esc(fan.id)}"
+        title="Open the full fan card: speed and timer control, airflow diagram and parameters">Open fan card</button>`
+    : "";
+  const renameBtn = edit
+    ? `<button class="assign-btn" data-rename-device="${esc(fan.id)}"
+        title="Set the name of this fan in the schema (_name)">Rename</button>`
+    : "";
+  const devices = [...(fan.remotes ?? []), ...(fan.sensors ?? [])];
+  const rows = devices
+    .map((d) => deviceRow(hass, d, edit ? "rename" : null))
+    .join("");
+  const blocks = `${airflowBlock(hass, fan)}${areasBlock(hass, fan)}`;
+  return `<section class="system fan-system">
+      <div class="system-head ${main ? "click" : ""}" ${moreInfo(main)}>
+        <span class="dtype big-type">${esc(fan.type || "FAN")}</span>
+        <div class="system-title">
+          <div class="system-name">${esc(name)}${nameMark(fan.schema_name, haName)}${
+            fan.scheme
+              ? ` <span class="chip" title="The fan scheme in the schema">${esc(fan.scheme)}</span>`
+              : ""
+          }</div>
+          ${
+            controlChip(hass, fan) || !name.includes(fan.id)
+              ? `<div class="muted mono fan-ctrl-line">${
+                  name.includes(fan.id) ? "" : `${esc(fan.id)} `
+                }${controlChip(hass, fan)}</div>`
+              : ""
+          }
+        </div>
+        <div class="stats">
+          ${
+            speed
+              ? `<div class="stat" data-more-info="${esc(speed.entity_id)}"><span>${esc(
+                  label(hass, speed, null, speed.state),
+                )}</span><small>Fan</small></div>`
+              : ""
+          }
+          ${zoomBtn}
+        </div>
+      </div>
+      ${edit ? `<div class="arrange-row">${renameBtn}</div>` : ""}
+      ${
+        blocks
+          ? `<div class="zones ${opts.phoneColumns === 1 ? "phone-one" : ""}">${blocks}</div>`
+          : ""
+      }
+      ${rows ? `<ul class="devs system-devs">${rows}</ul>` : ""}
+    </section>`;
+};
+
+/** Chips to pick one fan, or all of them. */
+const fanPicker = (hass, fans, selected) => {
+  const chip = (id, labelHtml) =>
+    `<button class="filter ${selected === id ? "on" : ""}" data-fan="${esc(
+      id,
+    )}">${labelHtml}</button>`;
+  return `<div class="filters system-picker">${chip("all", "All fans")}${fans
+    .map((f) =>
+      chip(f.id, withId(f.schema_name || haNameOf(hass, f) || "Fan", f.id)),
+    )
+    .join("")}</div>`;
+};
+
+/**
+ * The Ventilation tab of the panel: the fans as cards with their airflow
+ * and areas blocks and their remotes and sensors.
+ *
+ * @param {object} hass The Home Assistant object.
+ * @param {object} tree The systems tree.
+ * @param {string|null} error An error to show instead.
+ * @param {string} selected The fan shown, or "all".
+ * @param {object} [opts] {editable, zoomEnabled, phoneColumns, renameZone}
+ */
+export const renderVentilation = (
+  hass,
+  tree,
+  error,
+  selected = "all",
+  opts = {},
+) => {
+  if (error) return `<div class="error">${esc(error)}</div>`;
+  if (!hass || !Array.isArray(tree?.ventilation)) {
+    return `<p class="empty">Loading…</p>`;
+  }
+  const fans = tree.ventilation;
+  if (!fans.length) {
+    return `<p class="empty">No ventilation system found yet. A fan appears
+      here when it is in the system schema.</p>`;
+  }
+  const many = fans.length > 1;
+  const pick =
+    many && fans.some((f) => f.id === selected) ? selected : "all";
+  const shown = pick === "all" ? fans : fans.filter((f) => f.id === pick);
+  // The full fan cards inline instead of the summary blocks: no areas
+  // block and no rename in this view; the toggle brings them back. Only
+  // when the hvac_fan_card feature is on, as for the zoom.
+  const cards = Boolean(opts.cardMode && opts.zoomEnabled);
+  const toggle = opts.zoomEnabled
+    ? `<div class="filters fan-view-toggle">${["summary", "cards"]
+        .map(
+          (v) =>
+            `<button class="filter ${(v === "cards") === cards ? "on" : ""}"
+              data-fan-view="${v}">${
+                v === "cards" ? "Fan cards" : "Summary"
+              }</button>`,
+        )
+        .join("")}</div>`
+    : "";
+  const parts = cards
+    ? [
+        `<div class="fan-cards-row">${shown
+          .map(
+            (f) =>
+              `<div class="fan-card-slot" data-fan-slot="${esc(f.id)}"><p class="empty">Loading fan card…</p></div>`,
+          )
+          .join("")}</div>`,
+      ]
+    : shown.map((f) => fanCard(hass, f, opts));
+  if (many) parts.unshift(fanPicker(hass, fans, pick));
+  if (toggle) parts.unshift(toggle);
+  const dialog = opts.renameZone ? renameZoneDialog(tree, opts.renameZone) : "";
+  return `<div class="home">${parts.join("")}</div>${dialog}`;
+};
+
+/**
+ * The zoomed view of a fan: an overlay on a wide view, inline in the tab
+ * on a narrow one. The panel mounts the live hvac-fan-card element in
+ * the slot after drawing, so a redraw for new data moves it instead of
+ * replacing it: its open editors and subscriptions survive.
+ */
+export const fanZoomView = (hass, fan, { narrow = false } = {}) => {
+  const name = esc(fan.schema_name || haNameOf(hass, fan) || "Fan");
+  const title = `${name} <small class="mono">${esc(fan.id)}</small>`;
+  const slot = `<div id="fan-zoom-slot" class="fan-zoom-slot"><p class="empty">Loading fan card…</p></div>`;
+  if (narrow) {
+    return `<div class="fan-zoom-inline">
+        <div><button class="assign-btn" data-close-zoom>← Back to ventilation</button></div>
+        <h2 class="zoom-title">${title}</h2>
+        ${slot}
+      </div>`;
+  }
+  return `<div class="overlay fan-zoom-overlay" data-zoom-backdrop>
+      <div class="dialog fan-zoom-dialog" role="dialog" aria-label="Fan card">
+        <div class="zoom-head"><h2>${title}</h2>
+          <button class="icon-btn" data-close-zoom title="Close the fan card">✕</button></div>
+        ${slot}
+      </div>
+    </div>`;
 };
 
 // The device type a device id prefix usually is, for the type picker.
@@ -2145,32 +2517,34 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     parts.unshift(`<div class="home-tools">${tools.join("")}</div>`);
   const canAssign =
     Boolean(opts.editable) && tree.systems.some((s) => s.zones.length);
+  const canGoInZone = (d) => canAssign && !d.ventilation;
+  const editModeOf = (d) =>
+    canGoInZone(d) ? "unassigned" : opts.editable ? "rename" : null;
   // Also empty when editable: a zone device dropped here is taken out.
   if ((others.length || canAssign) && pick === "all") {
     parts.push(`<section class="system" ${canAssign ? "data-drop-other" : ""}>
         <div class="system-head"><div class="system-name">Other devices</div></div>
         ${
           canAssign
-            ? `<p class="muted hint">Drag a device onto its zone, or use Add to zone.
-              Drop a zone's device here to take it out of its zone.</p>`
+            ? `<p class="muted hint">${
+                others.length && !others.some(canGoInZone)
+                  ? ""
+                  : "Drag a device onto its zone, or use Add to zone. "
+              }Drop a zone's device here to take it out of its zone.</p>`
             : ""
         }
         <ul class="devs system-devs">${
           others.length
             ? others
-                .map((d) => deviceRow(hass, d, canAssign ? "unassigned" : null))
+                .map((d) => deviceRow(hass, d, editModeOf(d)))
                 .join("")
             : '<li class="muted">None</li>'
         }</ul>
       </section>`);
   }
   const gateways = tree.gateways ?? [];
-  if (gateways.length && pick === "all") {
-    parts.push(`<section class="system">
-        <div class="system-head"><div class="system-name">Gateways</div></div>
-        ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
-        <ul class="devs system-devs">${gateways.map((g) => gatewayRow(hass, g, Boolean(opts.editable), opts.reloading)).join("")}</ul>
-      </section>`);
+  if (gateways.length && pick === "all" && opts.gateways !== false) {
+    parts.push(gatewaySection(hass, gateways, opts));
   }
   // Outside .home: its container query would hold a fixed overlay.
   const dialog = opts.assign
@@ -2285,9 +2659,10 @@ export const HOME_STYLE = `
   /* Mode, preset and count: beside the name, or on their own row when
      the card is narrow (phones). */
   .stats {
-    display: flex; align-items: center; gap: 0; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 12px; flex-wrap: nowrap;
     margin-left: auto;
   }
+  .stats .assign-btn { flex: none; }
   .system-name { font-size: 20px; }
   .stat {
     display: flex; flex-direction: column; align-items: flex-end;
@@ -2503,6 +2878,28 @@ export const HOME_STYLE = `
     position: fixed; inset: 0; z-index: 10; display: flex;
     align-items: center; justify-content: center; padding: 16px;
     background: rgba(0, 0, 0, 0.5);
+  }
+  .fan-zoom-dialog { width: min(620px, 100%); }
+  .fan-zoom-overlay { align-items: flex-start; overflow: auto; }
+  .zoom-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .zoom-head h2, .zoom-title { margin: 0; font-size: 18px; font-weight: 500; }
+  .zoom-title small, .zoom-head small { font-size: 12px; color: var(--secondary-text-color); }
+  .fan-zoom-inline { display: flex; flex-direction: column; gap: 12px; }
+  .fan-zoom-slot { min-height: 100px; }
+  .fan-cards-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+  .fan-card-slot { flex: 0 1 620px; min-width: min(620px, 100%); }
+  .fan-view-toggle { margin-bottom: 4px; }
+  .air-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 4px 0; }
+  .air-row {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 8px; font-size: 13px; padding: 2px 0;
+  }
+  .air-row[data-more-info] { cursor: pointer; }
+  .air-val { font-weight: 500; }
+  .air-row.area-active .air-val, .air-row.area-active .muted { color: var(--primary-color); }
+  .area-note { padding-top: 4px; }
+  @container zone (max-width: 380px) {
+    .air-grid { grid-template-columns: 1fr; }
   }
   .dialog {
     width: min(460px, 100%); max-height: 100%; overflow: auto;

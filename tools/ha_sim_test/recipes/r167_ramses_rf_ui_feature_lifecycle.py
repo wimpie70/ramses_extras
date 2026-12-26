@@ -10,7 +10,7 @@ FAN/REM/CO2 HVAC devices):
   websocket commands up.
 - ``systems/tree`` returns the sim's heating system: the controller,
   six zones each with sensor + actuator members, DHW, the gateway,
-  and the HVAC devices under ``other_devices``.
+  and the HVAC devices as ``ventilation`` systems, out of ``other_devices``.
 - ``zones/order`` persists the display order to ``.storage`` and
   ``systems/tree`` reflects it (the original order is restored).
 - ``zones/add`` / ``zones/delete`` create and remove a zone in the
@@ -422,10 +422,11 @@ class R167RamsesRfUiFeatureLifecycle(Recipe):
         )
 
         other_ids = {d.get("id") for d in tree.get("other_devices", [])}
+        vent_ids = {f.get("id") for f in tree.get("ventilation", [])}
         ctx.check(
-            "FAN surfaces under other_devices",
-            FAN in other_ids,
-            f"other={sorted(other_ids)}",
+            "FAN is a ventilation system, not an other device",
+            FAN in vent_ids and FAN not in other_ids,
+            f"ventilation={sorted(vent_ids)}, other={sorted(other_ids)}",
         )
 
         ctx.check(

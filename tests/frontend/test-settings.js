@@ -210,7 +210,12 @@ describe('The gear', () => {
     const gear = $('header [data-tab="settings"]');
     expect(gear.getAttribute('aria-label')).toBe('Settings');
     expect(gear.getAttribute('aria-pressed')).toBe('false');
-    expect($$('nav .tab').map((el) => el.dataset.tab)).toEqual(['home', 'devices', 'health']);
+    expect($$('nav .tab').map((el) => el.dataset.tab)).toEqual([
+      'home',
+      'gateways',
+      'devices',
+      'health',
+    ]);
     // Only the picture, no word.
     expect($('header').textContent).not.toContain('Settings');
 

@@ -25,10 +25,23 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+from ramses_rf.schemas import SZ_REMOTES, SZ_SENSORS
 
-from .accept_gate import CONTROLLER_PREFIXES, accepted_in_schema
+from .accept_gate import (
+    CONTROLLER_PREFIXES,
+    SZ_DISABLED,
+    SZ_OWNER,
+    SZ_SKIPPED,
+    accepted_in_schema,
+)
 from .const import SZ_CLASS_TRAIT, SZ_MAIN_TCS
-from .zone_assign import SZ_ORPHANS, zone_index
+from .zone_assign import (
+    FAN_TYPES,
+    SZ_ORPHANS,
+    is_fan,
+    is_ventilation,
+    zone_index,
+)
 
 SZ_SYSTEM: Final = "system"
 SZ_APPLIANCE_CONTROL: Final = "appliance_control"
@@ -40,6 +53,9 @@ SZ_HTG_VALVE: Final = "heating_valve"
 CONTROLLER_TYPE: Final = "CTL"
 GATEWAY_TYPE: Final = "HGI"
 SZ_PREFERRED_TYPE: Final = "_preferred_type"
+SZ_BOUND_TRAIT: Final = "_bound"
+SZ_SCHEME_TRAIT: Final = "_scheme"
+VENTILATION_SENSOR_TYPES: Final = frozenset({"CO2", "HUM"})
 # The pool status of a gateway, as ramses_cc reports it.
 POOL_STATUS_KEYS: Final = (
     "port_name",
@@ -184,6 +200,19 @@ def is_faked(traits: Any) -> bool:
     return isinstance(traits, Mapping) and traits.get("_faked") is True
 
 
+def _is_blocked_device(schema: Mapping[str, Any], dev_id: str) -> bool:
+    """Return whether the schema explicitly blocks or discards a device."""
+    entry = schema.get(dev_id)
+    if not isinstance(entry, Mapping):
+        return False
+    if entry.get(SZ_DISABLED) is True or entry.get(SZ_SKIPPED) is True:
+        return True
+    owner, root = entry.get(SZ_OWNER), schema.get(SZ_OWNER)
+    if isinstance(owner, str) and owner and isinstance(root, str) and root:
+        return owner != root
+    return False
+
+
 def _zone_device_ids(zone: Any) -> tuple[str | None, list[str]]:
     """Return the sensor id and the actuator ids ramses_rf has."""
     sensor = getattr(getattr(zone, "sensor", None), "id", None)
@@ -196,13 +225,17 @@ def _zone_device_ids(zone: Any) -> tuple[str | None, list[str]]:
 
 
 def placements(schema: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
-    """Return where the schema has each device of a heating system.
+    """Return where the schema has each device.
+
+    In a heating system that is under its controller, in a ventilation
+    system under its fan.
 
     :param schema: The system schema of the config entry options.
     :type schema: Mapping[str, Any]
-    :returns: (controller id, zone index) by device id.  The index is
-        None for a device of the controller that is in no zone: the
-        appliance control, the hot water, a UFH controller, an orphan.
+    :returns: (controller or fan id, zone index) by device id.  The
+        index is None for a device of the controller that is in no zone
+        (the appliance control, the hot water, a UFH controller, an
+        orphan), and for one of a fan.
     :rtype: dict[str, tuple[str, str | None]]
     """
     placed: dict[str, tuple[str, str | None]] = {}
@@ -221,9 +254,20 @@ def placements(schema: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
             *(dhw.get(key) for key in (SZ_SENSOR, SZ_DHW_VALVE, SZ_HTG_VALVE)),
             *(system.get(SZ_UFH_SYSTEM) or {}),
             *(system.get(SZ_ORPHANS) or []),
+            # The lists of a fan.
+            *(system.get(SZ_REMOTES) or []),
+            *(system.get(SZ_SENSORS) or []),
         ):
             if dev_id:
                 placed.setdefault(dev_id, (ctl_id, None))
+    # The fan a remote or sensor is bound to.  On a FAN entry itself,
+    # ``_bound`` names the preferred (often faked) REM or DIS that
+    # ramses_rf uses to send commands to the fan — a fan is under nothing.
+    for dev_id, traits in systems:
+        fan_id = traits.get(SZ_BOUND_TRAIT)
+        if isinstance(fan_id, str) and _DEVICE_ID.match(fan_id):
+            if not is_fan(traits):
+                placed.setdefault(dev_id, (fan_id, None))
     return placed
 
 
@@ -274,13 +318,15 @@ def build_system_tree(
     :param were_faked: The zone id of each faked sensor that is no longer
         one in the schema, by device id.
     :type were_faked: Mapping[str, str] | None
-    :returns: ``systems``, ``gateways`` and ``other_devices``, each a
-        list of nodes.
+    :returns: ``systems``, ``ventilation``, ``gateways`` and
+        ``other_devices``, each a list of nodes.
     :rtype: dict[str, Any]
     """
+    runtime_ids: set[str] = set()
     device_types: dict[str, str | None] = {}
     for dev in devices:
         if dev_id := getattr(dev, "id", None):
+            runtime_ids.add(str(dev_id))
             device_types[dev_id] = getattr(dev, "_SLUG", None)
     # The schema's _class fills in what the runtime does not know.
     for dev_id, traits in schema.items():
@@ -431,6 +477,106 @@ def build_system_tree(
 
     zone_ids = {(s["id"], z["index"]) for s in systems for z in s["zones"]}
 
+    fan_ids = sorted(
+        {
+            dev_id
+            for dev_id, entry in schema.items()
+            if isinstance(dev_id, str)
+            and _DEVICE_ID.match(dev_id)
+            and is_fan(entry)
+            and not _is_blocked_device(schema, dev_id)
+        }
+        | {
+            dev_id
+            for dev_id, dev_type in device_types.items()
+            if str(dev_type or "").upper() in FAN_TYPES
+            and not _is_blocked_device(schema, dev_id)
+        }
+        - placed
+        - set(gateway_ids)
+    )
+    ventilation: list[dict[str, Any]] = []
+    for fan_id in fan_ids:
+        fan_entry = schema.get(fan_id)
+        fan_schema = fan_entry if isinstance(fan_entry, dict) else {}
+        raw_bound = fan_schema.get(SZ_BOUND_TRAIT)
+        bound_remote = (
+            raw_bound
+            if isinstance(raw_bound, str) and _DEVICE_ID.match(raw_bound)
+            else None
+        )
+        raw_scheme = fan_schema.get(SZ_SCHEME_TRAIT)
+        scheme = raw_scheme if isinstance(raw_scheme, str) and raw_scheme else None
+
+        remote_ids: list[str] = []
+        sensor_ids: list[str] = []
+        for rem_id in fan_schema.get(SZ_REMOTES) or []:
+            if (
+                isinstance(rem_id, str)
+                and rem_id not in placed
+                and rem_id not in remote_ids
+                and not _is_blocked_device(schema, rem_id)
+            ):
+                remote_ids.append(rem_id)
+        for sen_id in fan_schema.get(SZ_SENSORS) or []:
+            if (
+                isinstance(sen_id, str)
+                and sen_id not in placed
+                and sen_id not in remote_ids
+                and sen_id not in sensor_ids
+                and not _is_blocked_device(schema, sen_id)
+            ):
+                sensor_ids.append(sen_id)
+        for child_id, child_entry in schema.items():
+            if (
+                not isinstance(child_id, str)
+                or not _DEVICE_ID.match(child_id)
+                or not isinstance(child_entry, dict)
+                or is_fan(child_entry)
+                or child_entry.get(SZ_BOUND_TRAIT) != fan_id
+                or child_id in placed
+                or child_id in remote_ids
+                or child_id in sensor_ids
+                or _is_blocked_device(schema, child_id)
+            ):
+                continue
+            child_type = str(device_types.get(child_id) or "").upper()
+            if child_type in VENTILATION_SENSOR_TYPES:
+                sensor_ids.append(child_id)
+            else:
+                remote_ids.append(child_id)
+
+        remotes = [
+            {
+                **device_node(rem_id, "remote"),
+                "bound_command": rem_id == bound_remote,
+            }
+            for rem_id in remote_ids
+        ]
+        sensors = [device_node(sen_id, "sensor") for sen_id in sensor_ids]
+        placed.add(fan_id)
+        is_accepted = accepted_in_schema(schema, fan_id) or (
+            SZ_OWNER not in fan_schema and bool(fan_schema)
+        )
+        ventilation.append(
+            {
+                "id": fan_id,
+                "learned": fan_id not in schema,
+                "accepted": is_accepted,
+                "type": device_types.get(fan_id) or "FAN",
+                "scheme": scheme,
+                "bound_remote": bound_remote,
+                "schema_name": _zone_name(fan_schema),
+                "faked": is_faked(fan_schema),
+                "weak_signal": (weak_signal or {}).get(fan_id),
+                "entities": _entity_ids(fan_id, entities),
+                "remotes": remotes,
+                "sensors": sensors,
+                "areas": [],
+                "control": None,
+            }
+        )
+
     def other_node(dev_id: str) -> dict[str, Any]:
         """Return the node of a device in no system, with its hint."""
         node = device_node(dev_id, "other")
@@ -440,15 +586,19 @@ def build_system_tree(
             if hint and hint in zone_ids
             else None
         )
+        node["ventilation"] = is_ventilation(schema, dev_id, device_types.get(dev_id))
         return node
 
     other_ids = sorted(
         dev_id
         for dev_id in device_types
-        if dev_id not in placed and dev_id not in gateway_ids
+        if dev_id not in placed
+        and dev_id not in gateway_ids
+        and (dev_id in runtime_ids or not _is_blocked_device(schema, dev_id))
     )
     return {
         "systems": systems,
+        "ventilation": ventilation,
         "gateways": gateways,
         "other_devices": [other_node(i) for i in other_ids],
         "device_names": {

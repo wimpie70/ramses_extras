@@ -58,6 +58,9 @@ EXPECTED_WARNINGS: list[str] = [
     "aiohttp.server",
     # ramses_rf: device not in known_list (expected during fresh_start + discovery)
     "not an allowed device_id",
+    # ramses_cc: a schema written by the profile baseline names devices the
+    # sim has not broadcast yet — they are added as they are heard
+    "not in known_list, adding",
     # ramses_cc: foreign-owner accept warning — R173 triggers it
     # intentionally to verify it fires (issue 1428)
     "accepted with owner",
