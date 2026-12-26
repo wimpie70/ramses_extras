@@ -77,7 +77,7 @@ class TestExtrasBaseEntity:
         entity._attr_device_info = None
 
         info = entity.device_info
-        assert ("ramses_extras", "32:153289") in info["identifiers"]
+        assert ("ramses_extras", "32:153289") in info.identifiers
 
     def test_device_info_uses_detected_device_type(self, hass):
         with (
@@ -94,5 +94,5 @@ class TestExtrasBaseEntity:
             entity = ExtrasBaseEntity(hass, "32:153289")
             info = entity.device_info
 
-            assert info["model"] == "HvacVentilator"
-            assert info["name"] == "HvacVentilator 32:153289"
+            assert info.model == "HvacVentilator"
+            assert info.name == "HvacVentilator 32:153289"
