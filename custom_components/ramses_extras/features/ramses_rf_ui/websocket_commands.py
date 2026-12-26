@@ -59,6 +59,11 @@ from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
+from ...const import DOMAIN as EXTRAS_DOMAIN
+from ...feature_utils import get_enabled_features_dict
+from ...framework.helpers.config.model import get_sensor_control_device_section
+from ...framework.helpers.fan_speed_arbiter import FanSpeedArbiter
+from ..sensor_control.resolver import SensorControlResolver
 from .accept_gate import (
     ACCEPTED,
     CONTROLLER_PREFIXES,
@@ -116,6 +121,7 @@ from .zone_assign import (
     add_zone,
     assign_to_zone,
     delete_zone,
+    is_ventilation,
     remove_from_zone,
     rename_zone,
     set_device_name,
@@ -363,6 +369,7 @@ def ws_systems_tree(
                 system["zones"], layout.zone_order.get(system["id"], [])
             )
         layout.mark_tree(tree, schema)
+    _enrich_ventilation(hass, tree)
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]
@@ -377,6 +384,101 @@ def ws_systems_tree(
         for dev_type, (prefix, name) in faked.types.items()
     ]
     connection.send_result(msg["id"], tree)
+
+
+_EXTRAS_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
+    "sensor.indoor_absolute_humidity_{slug}",
+    "sensor.outdoor_absolute_humidity_{slug}",
+    "sensor.fan_control_mode_{slug}",
+    "binary_sensor.transport_state_{slug}",
+    "switch.dehumidify_{slug}",
+    "binary_sensor.dehumidifying_active_{slug}",
+    "switch.co2_control_{slug}",
+    "binary_sensor.co2_active_{slug}",
+    "sensor.co2_zone_status_{slug}",
+    "switch.temp_control_{slug}",
+    "binary_sensor.temp_control_active_{slug}",
+    "sensor.temp_control_status_{slug}",
+)
+
+
+def _enrich_ventilation(hass: HomeAssistant, tree: dict[str, Any]) -> None:
+    """Attach Ramses Extras feature state and areas to ventilation nodes."""
+    hass_data = getattr(hass, "data", None)
+    domain_data = (
+        hass_data.get(EXTRAS_DOMAIN, {}) if isinstance(hass_data, Mapping) else {}
+    )
+    enabled = (
+        _safe(lambda: get_enabled_features_dict(hass))
+        if isinstance(hass_data, Mapping)
+        else None
+    )
+    enabled_map = enabled if isinstance(enabled, Mapping) else {}
+    tree["hvac_fan_card_enabled"] = bool(enabled_map.get("hvac_fan_card"))
+
+    ventilation = tree.get("ventilation")
+    if not isinstance(ventilation, list) or not ventilation:
+        return
+
+    states = getattr(hass, "states", None)
+    get_state = getattr(states, "get", None)
+    arbiter = (
+        domain_data.get("fan_speed_arbiter")
+        if isinstance(domain_data, Mapping)
+        else None
+    )
+    resolver = (
+        SensorControlResolver(hass)
+        if isinstance(hass_data, Mapping) and EXTRAS_DOMAIN in hass_data
+        else None
+    )
+
+    for fan in ventilation:
+        fan_id = str(fan["id"])
+        slug = fan_id.replace(":", "_").lower()
+        if callable(get_state):
+            extra_ids = [
+                eid
+                for tpl in _EXTRAS_FAN_ENTITY_TEMPLATES
+                if get_state(eid := tpl.format(slug=slug)) is not None
+            ]
+            if extra_ids:
+                fan["entities"] = sorted({*fan["entities"], *extra_ids})
+
+        if resolver is not None:
+            fan["areas"] = _resolve_fan_areas(resolver, fan_id)
+
+        if isinstance(arbiter, FanSpeedArbiter):
+            fan["control"] = arbiter.get_device_debug_state(fan_id)
+
+
+def _resolve_fan_areas(
+    resolver: SensorControlResolver, fan_id: str
+) -> list[dict[str, Any]]:
+    """Return the resolved area sensors for a fan, or an empty list."""
+    raw_cfg = _safe(lambda: resolver._get_sensor_control_config(fan_id))
+    if not isinstance(raw_cfg, Mapping):
+        return []
+    sec = get_sensor_control_device_section(dict(raw_cfg), fan_id)
+    area_items = sec.get("area_sensors", [])
+    raw_areas = _safe(lambda: resolver._resolve_area_sensors(area_items))
+    if not isinstance(raw_areas, list):
+        return []
+    return [
+        {
+            "area_id": a.get("area_id"),
+            "source_id": a.get("source_id"),
+            "label": a.get("label"),
+            "enabled": bool(a.get("enabled", True)),
+            "temperature_entity": a.get("temperature_entity"),
+            "humidity_entity": a.get("humidity_entity"),
+            "area_co2_enabled": bool(a.get("area_co2_enabled", False)),
+            "co2_entity": a.get("co2_entity"),
+            **({"zone_id": a["zone_id"]} if a.get("zone_id") else {}),
+        }
+        for a in raw_areas
+        if isinstance(a, Mapping)
+    ]
 
 
 # Not admin-only: the dashboard and card show the gateways to every user,
@@ -795,24 +897,30 @@ def _with_schema(devices: list[_Entry], schema: Any) -> list[_Entry]:
     """Add what the schema has on each scan entry.
 
     The scan data only has what was seen in the packets: not the
+    The scan data only has what was seen in the packets: not the
     ``_owner`` of the schema entry, that it is faked there, nor the
-    controller and zone the device was put in.
+    controller and zone or the fan the device was put under.
     """
     schema = schema if isinstance(schema, dict) else {}
     placed = placements(schema)
     out = []
     for device in devices:
-        entry = schema.get(device.get("device_id"))
-        owner = entry.get("_owner") if isinstance(entry, dict) else None
-        ctl_id, index = placed.get(str(device.get("device_id")), (None, None))
+        dev_id = str(device.get("device_id"))
+        entry = schema.get(dev_id)
+        traits = entry if isinstance(entry, dict) else {}
+        owner = traits.get("_owner")
+        parent_id, index = placed.get(dev_id, (None, None))
         out.append(
             {
                 **device,
                 "in_schema": isinstance(entry, dict),
                 "faked": bool(device.get("faked")) or is_faked(entry),
                 "schema_owner": owner if isinstance(owner, str) else None,
-                "schema_bound_to": ctl_id,
+                "schema_bound_to": parent_id,
                 "schema_zone_index": index,
+                "ventilation": is_ventilation(
+                    schema, dev_id, device.get("likely_type")
+                ),
             }
         )
     return out

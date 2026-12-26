@@ -1,5 +1,7 @@
 """Tests for putting a device in a zone (ramses_rf_ui zone_assign)."""
 
+from typing import Any
+
 import pytest
 
 from custom_components.ramses_extras.features.ramses_rf_ui.zone_assign import (
@@ -8,6 +10,7 @@ from custom_components.ramses_extras.features.ramses_rf_ui.zone_assign import (
     add_zone,
     assign_to_zone,
     delete_zone,
+    is_ventilation,
     remove_from_zone,
     rename_zone,
     set_device_name,
@@ -756,3 +759,62 @@ def test_set_device_owner_corrects_a_wrong_or_missing_owner(
 
     # Assert
     assert new["01:000001"] == {"_class": "CTL", "_owner": "me"}
+
+
+@pytest.mark.parametrize(
+    "traits",
+    [
+        {"_class": "FAN"},
+        {"_class": "REM"},
+        {"_class": "CO2"},
+        {"_class": "HUM"},
+        {"_class": "DIS"},
+        {"_class": "HVC"},
+        {"_class": "ventilator"},
+        {"remotes": ["37:000001"]},
+        {"sensors": []},
+    ],
+)
+@pytest.mark.parametrize("picked", ["THM", "TRV"])
+def test_ventilation_device_goes_in_no_zone(
+    traits: dict[str, Any], picked: str
+) -> None:
+    # Arrange
+    schema = {**_schema(), "32:155617": traits}
+
+    # Act / Assert: whatever type was picked for it
+    with pytest.raises(ZoneAssignError) as err:
+        assign_to_zone(schema, "32:155617", picked, "01:087800", "00")
+    assert err.value.code == "not_zone_device"
+    assert "ventilation" in str(err.value)
+    assert schema["32:155617"] == traits
+
+
+@pytest.mark.parametrize("traits", [None, {}, {"_class": "DEV"}, {"_class": "BDR"}])
+def test_other_devices_can_still_go_in_a_zone(
+    traits: dict[str, Any] | None,
+) -> None:
+    # Arrange: not in the schema, without a type, or with one that says
+    # nothing about ventilation
+    schema = _schema() if traits is None else {**_schema(), "30:000001": traits}
+
+    # Act
+    new = assign_to_zone(schema, "30:000001", "THM", "01:087800", "00")
+
+    # Assert
+    assert new["01:087800"]["zones"]["00"]["sensor"] == "30:000001"
+
+
+def test_the_schema_type_wins_from_the_seen_one() -> None:
+    schema = {
+        "32:000001": {"_class": "THM"},
+        "32:000002": {"_owner": "me"},
+        "32:000003": {"_class": "FAN"},
+    }
+    assert not is_ventilation(schema, "32:000001", "FAN")
+    assert is_ventilation(schema, "32:000002", "FAN")
+    assert is_ventilation(schema, "32:000003", "THM")
+    # Not in the schema: only what was seen counts
+    assert is_ventilation(schema, "30:000004", "FAN")
+    assert not is_ventilation(schema, "30:000004", "RFG")
+    assert not is_ventilation(schema, "30:000004")

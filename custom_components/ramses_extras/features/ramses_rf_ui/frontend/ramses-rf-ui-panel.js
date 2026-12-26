@@ -18,6 +18,9 @@
 // so the browser never mixes versions.
 const {
   renderHome,
+  renderVentilation,
+  renderGateways,
+  fanZoomView,
   HOME_STYLE,
   adoptEarlyProps,
   esc,
@@ -348,7 +351,8 @@ const actionsFor = (d) => {
   }
 };
 
-// Heat devices go under a controller; HVAC devices (fans, remotes) do not.
+// Heat devices go under a controller; ventilation devices (fans, remotes)
+// do not: the scan entry says which those are.
 const HEAT_TYPES = new Set([
   "TRV", "TR0", "THM", "DTS", "DT2", "RND", "HCW", "BDR", "OTB", "DHW",
   "UFC", "RFG", "JIM", "JST",
@@ -361,19 +365,24 @@ const HEAT_PREFIXES = [
 const isController = (d) =>
   /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
 
+/** The parent of its remotes and sensors, as a controller is of its own. */
+const isFan = (d) => d.likely_type === "FAN";
+
 /** Accepted, and in the schema since: also when it is lost by now. */
 const isAccepted = (d) => d.in_schema && d.status !== "new";
 
 /**
- * The controller and zone of a device: of an accepted one where the
- * schema has it, else where the scan saw it (`seen`). Nothing for a
- * controller: it is not bound to anything, the scan has a device it
- * controls there.
+ * The controller and zone of a device, or its fan: of an accepted one
+ * where the schema has it, else where the scan saw it (`seen`). Nothing
+ * for a controller or fan: it is not bound to anything, the scan can have
+ * one of its own devices there.
  */
 const boundTo = (d) => {
   if (isController(d)) return {};
+  // Before the type: the scan can take a remote for a fan, by its id.
   if (isAccepted(d) && d.schema_bound_to)
     return { id: d.schema_bound_to, zone: d.schema_zone_index };
+  if (isFan(d)) return {};
   return { id: d.bound_to, zone: d.zone_index, seen: true };
 };
 
@@ -383,7 +392,7 @@ const placeText = (id, zone) =>
 /**
  * The Bound to cell. A new device shows where the scan saw it; one in
  * the schema where the schema has it, or what was "seen" when it has no
- * controller there yet.
+ * controller or fan there yet.
  */
 const boundCell = (d) => {
   const { id, zone, seen } = boundTo(d);
@@ -397,7 +406,7 @@ const boundCell = (d) => {
   }
   if (!place) return '<td class="mono">–</td>';
   if (seen && isAccepted(d))
-    return `<td class="mono muted" title="Seen in its packets. The schema has no controller for it.">seen: ${esc(place)}</td>`;
+    return `<td class="mono muted" title="Seen in its packets. The schema has no controller or fan for it.">seen: ${esc(place)}</td>`;
   const packets = placeText(d.bound_to, d.zone_index);
   const hint = seen
     ? "Seen in its packets"
@@ -420,6 +429,8 @@ const acceptBlock = (d, accepted) => {
   if (id.startsWith("18:")) return null;
   if (isController(d))
     return accepted.hgi ? null : "Accept the gateway (HGI) first.";
+  // By its type first: a fan can have an id that starts as a heat device's.
+  if (d.ventilation) return null;
   const heat =
     HEAT_TYPES.has(d.likely_type) ||
     HEAT_PREFIXES.some((p) => id.startsWith(p));
@@ -1155,7 +1166,9 @@ const writeCachedTree = (tree) => {
   }
 };
 
-const TABS = ["home", "devices", "health", "settings"];
+const TABS = ["home", "ventilation", "gateways", "devices", "health", "settings"];
+// The tabs that draw the systems tree (the others draw the device list).
+const TREE_TABS = ["home", "ventilation", "gateways"];
 // Key of the tab in the history state of an entry, and in its `#hash`.
 const TAB_STATE = "ramsesRfUiTab";
 // Set in the entry of a section of the settings, on a phone.
@@ -1214,8 +1227,21 @@ class RamsesRfUiPanel extends HTMLElement {
     // Taken off the page: nothing is loaded or drawn any more.
     this._gone = false;
     this._system = localStorage.getItem(`${DOMAIN}.system`) || "all";
+    // The fan picked on the Ventilation tab, or all of them.
+    this._fan = localStorage.getItem(`${DOMAIN}.fan`) || "all";
+    // The fan whose card is zoomed in, the live card element, and the
+    // import of its module while that is in flight.
+    this._zoomFan = null;
+    this._zoomCard = null;
+    this._zoomLoading = null;
+    this._zoomFailed = false;
+    // The live fan card elements of the inline fan-cards view, by fan id.
+    this._fanCardEls = {};
     // Also show what ramses_rf has learned and the schema lacks.
     this._learned = localStorage.getItem(`${DOMAIN}.learned`) === "1";
+    // The Ventilation tab can show the full fan cards instead of the
+    // summary blocks; the choice survives like the other view options.
+    this._fanCardsMode = localStorage.getItem(`${DOMAIN}.fanCards`) === "1";
     // Zones per row on a phone-width view: 2 unless set to 1.
     this._phoneColumns =
       localStorage.getItem(`${DOMAIN}.phone_columns`) === "1" ? 1 : 2;
@@ -1263,7 +1289,9 @@ class RamsesRfUiPanel extends HTMLElement {
     this._settingsSavedAt = -Infinity;
     this._onPop = (e) => this._popTab(e);
     this._onKey = (e) => {
-      if (e.key === "Escape") this._closeDialog();
+      if (e.key !== "Escape") return;
+      if (this._zoomFan) this._closeZoom();
+      else this._closeDialog();
     };
     // The browser tab is hidden, or shown again.
     this._onSeen = () => {
@@ -1298,6 +1326,7 @@ class RamsesRfUiPanel extends HTMLElement {
     const before = this._tab;
     this._tab = tab;
     this._noDialog();
+    this._dropZoom();
     this._error = null;
     this._treeNote = null;
     if (tab === "settings") {
@@ -1329,6 +1358,23 @@ class RamsesRfUiPanel extends HTMLElement {
     this._pollSoon();
   }
 
+  /** The tabs shown for the systems tree as it is now known. */
+  _visibleTabs() {
+    const systems = this._tree?.systems;
+    const fans = this._tree?.ventilation ?? [];
+    // Home is hidden only in a ventilation-only house: the tree is in,
+    // it has no heating systems, and there is a fan to show instead.
+    const ventOnly =
+      Array.isArray(systems) && systems.length === 0 && fans.length > 0;
+    return [
+      ...(ventOnly ? [] : ["home"]),
+      ...(fans.length ? ["ventilation"] : []),
+      "gateways",
+      "devices",
+      "health",
+    ];
+  }
+
   /** Back or Forward between two tab entries of this panel. */
   _popTab(event) {
     const tab = event.state?.[TAB_STATE] ?? tabFromHash();
@@ -1347,11 +1393,14 @@ class RamsesRfUiPanel extends HTMLElement {
     const first = !before;
     this._hass = hass;
     this._settings.hass = hass;
+    // The zoomed fan card reads the new states at once.
+    if (this._zoomCard) this._zoomCard.hass = hass;
+    for (const el of Object.values(this._fanCardEls ?? {})) el.hass = hass;
     if (first) {
-      // Draw Home now from the saved tree, then fetch the fresh one.
-      if (this._tab === "home" && this._tree) this._render();
+      // Draw the tree tab now from the saved tree, then fetch the fresh one.
+      if (TREE_TABS.includes(this._tab) && this._tree) this._render();
       this._load();
-    } else if (this._tab === "home") this._queueRefresh();
+    } else if (TREE_TABS.includes(this._tab)) this._queueRefresh();
     // A device renamed in HA: show the new name.
     else if (
       (this._tab === "devices" || this._tab === "health") &&
@@ -1401,6 +1450,9 @@ class RamsesRfUiPanel extends HTMLElement {
     return Boolean(
       this._dragging ||
         this._openDialog() ||
+        // The zoomed fan card updates by itself; a redraw of the overview
+        // behind it would only move it around for nothing.
+        this._zoomFan ||
         this._drawer.pressed ||
         homeBusy(root) ||
         root?.activeElement?.classList?.contains("owner-in"),
@@ -1500,7 +1552,7 @@ class RamsesRfUiPanel extends HTMLElement {
         // Only the schema view is cached: it is what draws first.
         if (changed && !learned) writeCachedTree(t);
         this._showFakedStatus();
-        if (this._tab === "home") this._refresh();
+        if (TREE_TABS.includes(this._tab)) this._refresh();
       })
       .catch((err) => {
         const error = this._wait.failed(err);
@@ -1508,7 +1560,7 @@ class RamsesRfUiPanel extends HTMLElement {
         // and the last tree; the next load tries again.
         if (this._tree && this._openDialog()) return;
         this._treeError = error;
-        if (this._tab === "home") this._refresh();
+        if (TREE_TABS.includes(this._tab)) this._refresh();
       });
     try {
       this._data = await this._hass.callWS({
@@ -1585,6 +1637,131 @@ class RamsesRfUiPanel extends HTMLElement {
     this._addZone = null;
     this._renameZone = null;
     this._faked = null;
+  }
+
+  /** The fan node of the zoomed fan, when it is still in the tree. */
+  _zoomedFan() {
+    if (!this._zoomFan) return null;
+    return (
+      (this._tree?.ventilation ?? []).find((f) => f.id === this._zoomFan) ??
+      null
+    );
+  }
+
+  /**
+   * Open the fan card of a fan, zoomed in. The module of the card is
+   * imported when it is not loaded yet (the panel is not a dashboard,
+   * so the card of a dashboard may never have been asked for).
+   */
+  async _openZoom(fanId) {
+    this._noDialog();
+    this._zoomFan = fanId;
+    this._zoomFailed = false;
+    this._render();
+    const loaded = await this._loadFanCardModule();
+    if (!this._zoomFan) return;
+    this._zoomFailed = !loaded;
+    this._mountZoomCard();
+  }
+
+  /** Import the hvac-fan-card module once; whether the element is known. */
+  async _loadFanCardModule() {
+    if (customElements.get("hvac-fan-card")) return true;
+    if (!this._zoomLoading) {
+      const base = window.ramsesExtras?.assetBase ?? "/local/ramses_extras";
+      this._zoomLoading = import(
+        `${base}/features/hvac_fan_card/hvac-fan-card.js`
+      ).catch(() => null);
+    }
+    await this._zoomLoading;
+    return Boolean(customElements.get("hvac-fan-card"));
+  }
+
+  /**
+   * Put the live fan card element in the slot of the drawn zoom view.
+   * The element is kept between draws: appending it moves it, so its
+   * open editors and subscriptions survive a redraw for new data.
+   */
+  _mountZoomCard() {
+    const slot = this.shadowRoot?.getElementById("fan-zoom-slot");
+    if (!slot || !this._zoomFan) return;
+    if (!this._zoomCard) {
+      if (!customElements.get("hvac-fan-card")) {
+        // While the import is in flight the slot keeps its loading note.
+        if (this._zoomFailed) {
+          slot.textContent =
+            "The fan card could not be loaded. Is the hvac_fan_card feature enabled?";
+          slot.classList.add("empty");
+        }
+        return;
+      }
+      this._zoomCard = document.createElement("hvac-fan-card");
+      this._zoomCard.setConfig({ device_id: this._zoomFan });
+    }
+    this._zoomCard.hass = this._hass;
+    if (this._zoomCard.parentNode !== slot) {
+      slot.textContent = "";
+      slot.append(this._zoomCard);
+    }
+  }
+
+  /** Close, a click beside the overlay, the back button or Escape. */
+  _closeZoom() {
+    if (!this._zoomFan) return;
+    this._dropZoom();
+    this._render();
+  }
+
+  /** No fan is zoomed in any more; the card element is let go. */
+  _dropZoom() {
+    this._zoomFan = null;
+    this._zoomCard?.remove();
+    this._zoomCard = null;
+    this._zoomFailed = false;
+  }
+
+  /**
+   * Put the live fan card elements in the slots of the inline fan-cards
+   * view. As with the zoomed card an element is kept between draws and
+   * moved, not replaced; an element of a fan that leaves the tree is
+   * let go.
+   */
+  _mountInlineFanCards() {
+    const slots = this.shadowRoot?.querySelectorAll("[data-fan-slot]") ?? [];
+    const loaded = customElements.get("hvac-fan-card");
+    for (const slot of slots) {
+      const fanId = slot.dataset.fanSlot;
+      if (!loaded) {
+        // While the import is in flight the slot keeps its loading note.
+        continue;
+      }
+      let el = (this._fanCardEls ??= {})[fanId];
+      if (!el) {
+        el = document.createElement("hvac-fan-card");
+        el.setConfig({ device_id: fanId });
+        this._fanCardEls[fanId] = el;
+      }
+      el.hass = this._hass;
+      if (el.parentNode !== slot) {
+        slot.textContent = "";
+        slot.append(el);
+      }
+    }
+  }
+
+  /**
+   * Let the card of a fan that is no longer in the tree go. Apart from
+   * the mounting, also when the tab is left or the tree loses its fans:
+   * the elements of the fans that stay are kept warm.
+   */
+  _pruneFanCards() {
+    const fanIds = new Set((this._tree?.ventilation ?? []).map((f) => f.id));
+    for (const id of Object.keys(this._fanCardEls ?? {})) {
+      if (!fanIds.has(id)) {
+        this._fanCardEls[id].remove();
+        delete this._fanCardEls[id];
+      }
+    }
   }
 
   /**
@@ -3121,6 +3298,34 @@ class RamsesRfUiPanel extends HTMLElement {
         </table></div>`;
   }
 
+  /**
+   * The Ventilation tab: the fan overview, or the zoomed fan card inline
+   * on a narrow view; on a wide one the zoom is an overlay on the
+   * overview.
+   */
+  _ventilationBody() {
+    const zoomed = this._zoomedFan();
+    if (zoomed && this._narrow) {
+      return fanZoomView(this._hass, zoomed, { narrow: true });
+    }
+    return (
+      renderVentilation(
+        this._hass,
+        this._tree,
+        this._treeError,
+        this._fan,
+        {
+          editable: Boolean(this._hass?.user?.is_admin),
+          zoomEnabled: Boolean(this._tree?.hvac_fan_card_enabled),
+          cardMode: this._fanCardsMode,
+          phoneColumns: this._phoneColumns,
+          renameZone: this._renameZone,
+        },
+      ) + (zoomed ? fanZoomView(this._hass, zoomed) : "")
+    );
+  }
+
+
   /** The tabs with their counts, and the search box of a list. */
   _renderTabs() {
     const tab = this._tab;
@@ -3130,14 +3335,33 @@ class RamsesRfUiPanel extends HTMLElement {
     ).length;
     const missing = missingCount(this._missingFaked().length);
     const listTab = tab === "devices" || tab === "health";
+    // The count in the corner of the Gateways tab: the gateways that are
+    // not connected. Nothing for none.
+    const gateways = this._tree?.gateways ?? [];
+    const gwDown = gateways.filter((g) => g.pool && !g.pool.connected).length;
+    const gwBadge = gwDown
+      ? `<span class="missing-count" role="img" title="${gwDown} gateway${
+          gwDown === 1 ? "" : "s"
+        } not connected" aria-label="${gwDown} gateway${
+          gwDown === 1 ? "" : "s"
+        } not connected">${gwDown}</span>`
+      : "";
+    const visibleTabs = this._visibleTabs();
+    const tabBtn = (id, inner) =>
+      visibleTabs.includes(id)
+        ? `<button class="tab ${
+            tab === id ? "on" : ""
+          }" data-tab="${id}">${inner}</button>`
+        : "";
     return `<nav>
-    <button class="tab ${tab === "home" ? "on" : ""}" data-tab="home">Home${missing}</button>
-    <button class="tab ${
-      tab === "devices" ? "on" : ""
-    }" data-tab="devices">Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}</button>
-    <button class="tab ${
-      tab === "health" ? "on" : ""
-    }" data-tab="health">Health <span>${healthCount}</span></button>
+    ${tabBtn("home", `Home${missing}`)}
+    ${tabBtn("ventilation", "Ventilation")}
+    ${tabBtn("gateways", `Gateways <span>${gateways.length}</span>${gwBadge}`)}
+    ${tabBtn(
+      "devices",
+      `Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}`,
+    )}
+    ${tabBtn("health", `Health <span>${healthCount}</span>`)}
     <span class="spacer"></span>
     ${
       !listTab
@@ -3156,9 +3380,20 @@ class RamsesRfUiPanel extends HTMLElement {
 
   _render(onlyIfNew = false) {
     if (!this.shadowRoot) return;
+    // A tab the tree no longer has anything for is left for the first
+    // one that is shown. The settings are no tab: the gear opens them.
+    const visibleTabs = this._visibleTabs();
+    if (this._tab !== "settings" && !visibleTabs.includes(this._tab))
+      this._tab = visibleTabs[0];
+    // A fan that is no longer in the tree cannot stay zoomed in.
+    if (this._zoomFan && this._tree && !this._zoomedFan()) this._dropZoom();
+
     const counts = this._counts();
     const settings = this._tab === "settings";
     const home = this._tab === "home";
+    const vent = this._tab === "ventilation";
+    const gws = this._tab === "gateways";
+    const treeTab = home || vent || gws;
     const filters =
       this._tab === "devices"
         ? `<div class="filters">${STATUSES.map(
@@ -3169,7 +3404,7 @@ class RamsesRfUiPanel extends HTMLElement {
           ).join("")}</div>`
         : "";
 
-    const errors = [this._treeNote, home ? null : this._loadError, this._error]
+    const errors = [this._treeNote, treeTab ? null : this._loadError, this._error]
       .filter(Boolean)
       .map((text) => `<div class="error">${esc(text)}</div>`)
       .join("");
@@ -3227,17 +3462,29 @@ class RamsesRfUiPanel extends HTMLElement {
                     learned: this._learned,
                     phoneColumns: this._phoneColumns,
                     phoneColumnsToggle: true,
-                    gatewayActions: {
-                      ...this._gatewayAction,
-                      services: Object.keys(
-                        this._hass?.services?.[DOMAIN] ?? {},
-                      ),
-                    },
+                    gateways: false,
                   },
                 )
-              : `${waiting}${this._foreignNotice()}${this._lostFakedNote()}${this._ownerFixedNote()}${
-                  this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
-                }
+              : vent
+                ? waiting +
+                  errors +
+                  this._ventilationBody()
+                : gws
+                  ? waiting +
+                    errors +
+                    renderGateways(this._hass, this._tree, this._treeError, {
+                      editable: Boolean(this._hass?.user?.is_admin),
+                      reloading: this._wait.waiting,
+                      gatewayActions: {
+                        ...this._gatewayAction,
+                        services: Object.keys(
+                          this._hass?.services?.[DOMAIN] ?? {},
+                        ),
+                      },
+                    })
+                  : `${waiting}${this._foreignNotice()}${this._lostFakedNote()}${this._ownerFixedNote()}${
+                      this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
+                    }
         ${errors}
         ${filters}
         ${this._renderList()}
@@ -3268,6 +3515,17 @@ class RamsesRfUiPanel extends HTMLElement {
       this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
       this._settings.show();
     }
+
+    // The zoomed fan card is moved into the drawn slot, not replaced.
+    if (this._zoomFan) this._mountZoomCard();
+    if (this._tab === "ventilation") this._mountInlineFanCards();
+    this._pruneFanCards();
+    if (
+      this._tab === "ventilation" &&
+      this._fanCardsMode &&
+      !customElements.get("hvac-fan-card")
+    )
+      this._loadFanCardModule().then(() => this._mountInlineFanCards());
 
     if (caret !== null) {
       const input = this.shadowRoot.getElementById("search");
@@ -3340,6 +3598,40 @@ class RamsesRfUiPanel extends HTMLElement {
         this._system = b.dataset.system;
         localStorage.setItem(`${DOMAIN}.system`, this._system);
         this._render();
+      }),
+    );
+    root.querySelectorAll("[data-fan]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._fan = b.dataset.fan;
+        localStorage.setItem(`${DOMAIN}.fan`, this._fan);
+        this._render();
+      }),
+    );
+    root.querySelectorAll("[data-fan-view]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const cards = b.dataset.fanView === "cards";
+        if (cards === this._fanCardsMode) return;
+        this._fanCardsMode = cards;
+        localStorage.setItem(`${DOMAIN}.fanCards`, cards ? "1" : "0");
+        this._render();
+        // The slots show their loading note until the module is in.
+        if (cards)
+          this._loadFanCardModule().then(() => this._mountInlineFanCards());
+      }),
+    );
+    root.querySelectorAll("[data-zoom-fan]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openZoom(b.dataset.zoomFan);
+      }),
+    );
+    root.querySelectorAll("[data-close-zoom]").forEach((b) =>
+      b.addEventListener("click", () => this._closeZoom()),
+    );
+    root.querySelectorAll("[data-zoom-backdrop]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        // Only the dimmed backdrop itself closes, not the dialog on it.
+        if (e.target === el) this._closeZoom();
       }),
     );
     root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>

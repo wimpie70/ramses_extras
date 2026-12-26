@@ -112,7 +112,7 @@ describe('Bound to, from the scan or the schema', () => {
   test('says "seen" for an accepted device the schema has no controller for', () => {
     expect(cell({ ...inSchema(null, null), ...seen(CTL, '03') })).toEqual({
       text: `seen: ${CTL} · zone 03`,
-      hint: 'Seen in its packets. The schema has no controller for it.',
+      hint: 'Seen in its packets. The schema has no controller or fan for it.',
     });
     expect(cell({ ...inSchema(null, null), ...seen(null, null) }).text).toBe('–');
   });
@@ -130,5 +130,36 @@ describe('Bound to, from the scan or the schema', () => {
     expect(panel._devices()).toHaveLength(1);
     panel._search = CTL;
     expect(panel._devices()).toHaveLength(0);
+  });
+});
+
+describe('Bound to, in a ventilation system', () => {
+  const [FAN, OTHER_FAN, REM] = ['32:155617', '32:222222', '37:168270'];
+  const remote = { device_id: REM, likely_type: 'REM' };
+
+  test('of an accepted remote or sensor is its fan in the schema, not the scan', () => {
+    expect(cell({ ...remote, ...inSchema(FAN, null), ...seen(null, null) })).toEqual({
+      text: FAN,
+      hint: 'From the schema',
+    });
+    expect(cell({ ...remote, ...inSchema(FAN, null), ...seen(OTHER_FAN, null) })).toEqual({
+      text: FAN,
+      hint: `From the schema. Seen in its packets: ${OTHER_FAN}`,
+    });
+  });
+
+  test('of a new remote is the fan the scan saw', () => {
+    expect(cell({ ...remote, status: 'new', ...seen(FAN, null) }).text).toBe(FAN);
+  });
+
+  test('of a fan is always –, whatever the scan saw it with', () => {
+    const fan = { device_id: FAN, likely_type: 'FAN', ...seen(REM, null) };
+    expect(cell({ ...fan, status: 'new' }).text).toBe('–');
+    expect(cell({ ...fan, ...inSchema(null, null) }).text).toBe('–');
+  });
+
+  test('of a remote the scan takes for a fan is still its fan in the schema', () => {
+    const row = { device_id: '29:123456', likely_type: 'FAN', ...seen(null, null) };
+    expect(cell({ ...row, ...inSchema(FAN, null) }).text).toBe(FAN);
   });
 });

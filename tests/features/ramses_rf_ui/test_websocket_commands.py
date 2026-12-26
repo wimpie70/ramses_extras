@@ -1379,6 +1379,81 @@ def test_discovery_devices_carry_their_place_in_the_schema() -> None:
     }
 
 
+def test_discovery_devices_of_a_fan_carry_it() -> None:
+    # Arrange: the scan saw another fan with the remote, and none with
+    # the sensor; the type of the new device is only what the scan saw
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "32:000001": {"_class": "FAN", "remotes": ["37:000001", "37:000002"]},
+        "37:000001": {"_class": "REM"},
+        "37:000002": {"_class": "CO2"},
+        "04:000001": {"_class": "TRV"},
+    }
+    seen = [
+        {"device_id": "32:000001", "likely_type": "FAN"},
+        {"device_id": "37:000001", "likely_type": "REM", "bound_to": "32:000009"},
+        {"device_id": "37:000002", "likely_type": None},
+        {"device_id": "04:000001", "likely_type": "TRV"},
+        {"device_id": "30:000001", "likely_type": "FAN"},
+        {"device_id": "30:000002", "likely_type": "RFG"},
+    ]
+    coordinator.discovery_manager.get_devices.return_value = [
+        MagicMock(**{"to_dict.return_value": {"status": "new", **d}}) for d in seen
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 20})
+
+    # Assert
+    (_, result) = conn.results[0]
+    found = {
+        d["device_id"]: (d["schema_bound_to"], d["ventilation"])
+        for d in result["devices"]
+    }
+    assert found == {
+        "32:000001": (None, True),
+        "37:000001": ("32:000001", True),
+        "37:000002": ("32:000001", True),
+        "04:000001": (None, False),
+        "30:000001": (None, True),
+        "30:000002": (None, False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("scan", "traits", "faked"),
+    [
+        (False, {"_faked": True}, True),
+        (True, {"_faked": True}, True),
+        (True, {}, True),
+        (True, None, True),
+        (False, {"_faked": False}, False),
+        (False, {"_faked": None}, False),
+        (False, {}, False),
+        (False, None, False),
+    ],
+)
+def test_discovery_device_is_faked_by_the_scan_or_the_schema(
+    scan: bool, traits: dict[str, Any] | None, faked: bool
+) -> None:
+    # Arrange: ramses_cc sets it for a remote added with its action only
+    coordinator = _coordinator()
+    if traits is not None:
+        coordinator.entry.options["schema"]["03:150000"] = traits
+    entry = _scan_entry("03:150000")
+    entry.to_dict.return_value["faked"] = scan
+    coordinator.discovery_manager.get_devices.return_value = [entry]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 21})
+
+    # Assert
+    (_, result) = conn.results[0]
+    assert result["devices"][0]["faked"] is faked
+
+
 def test_discovery_devices_carry_the_schema_owner() -> None:
     # Arrange: one device in the schema with an owner, one not in it
     coordinator = _coordinator()
@@ -1491,3 +1566,75 @@ def test_every_command_is_registered() -> None:
         if key.startswith("WS_")
     }
     assert names == set(RAMSES_RF_UI_WEBSOCKET_COMMANDS.values())
+
+
+def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
+    # Arrange: a FAN in schema with hvac_fan_card enabled, an area sensor,
+    # an extras entity in hass.states, and an active arbiter demand
+    from custom_components.ramses_extras.framework.helpers.fan_speed_arbiter import (
+        FanSpeedArbiter,
+    )
+
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "_owner": "me",
+        "32:153289": {
+            "_class": "FAN",
+            "_owner": "me",
+            "_scheme": "orcon",
+            "remotes": ["37:168270"],
+        },
+        "37:168270": {"_class": "REM", "_faked": True, "_owner": "me"},
+    }
+    hass = _hass(coordinator)
+    extras_entry = SimpleNamespace(
+        data={"enabled_features": {"hvac_fan_card": True}},
+        options={
+            "sensor_control": {
+                "area_sensors": {
+                    "32_153289": [
+                        {
+                            "area_id": "bathroom",
+                            "label": "Bathroom",
+                            "enabled": True,
+                            "temperature_entity": "sensor.bath_temp",
+                            "humidity_entity": "sensor.bath_rh",
+                            "area_co2_enabled": True,
+                            "co2_entity": "sensor.bath_co2",
+                        }
+                    ]
+                }
+            }
+        },
+    )
+    arbiter = FanSpeedArbiter(hass)
+    arbiter.set_manual_override_state(
+        "32:153289", source_id="card", requested_speed="fan_high"
+    )
+    hass.data["ramses_extras"] = {
+        "config_entry": extras_entry,
+        "enabled_features": {"hvac_fan_card": True, "sensor_control": True},
+        "fan_speed_arbiter": arbiter,
+    }
+    state_map = {
+        "sensor.fan_control_mode_32_153289": SimpleNamespace(state="manual"),
+        "sensor.bath_temp": SimpleNamespace(state="22.1"),
+        "sensor.bath_rh": SimpleNamespace(state="68"),
+        "sensor.bath_co2": SimpleNamespace(state="810"),
+    }
+    hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 42})
+
+    # Assert
+    (_, tree) = conn.results[0]
+    assert tree["hvac_fan_card_enabled"] is True
+    (fan,) = tree["ventilation"]
+    assert "sensor.fan_control_mode_32_153289" in fan["entities"]
+    assert len(fan["areas"]) == 1
+    assert fan["areas"][0]["label"] == "Bathroom"
+    assert fan["areas"][0]["humidity_entity"] == "sensor.bath_rh"
+    assert fan["control"]["control_mode"] == "manual_override"
+    assert fan["control"]["resolved_command"] == "fan_high"
