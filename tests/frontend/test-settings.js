@@ -156,6 +156,8 @@ const fill = (name, value) =>
 const save = () => $('.form-actions .accept');
 const reset = () => $$('.form-actions .act').find((el) => el.textContent === 'Reset');
 const note = () => $('.save-note').textContent;
+/** What is answered when something is not saved yet. */
+const reply = (text) => $$('dialog .act').find((el) => el.textContent === text);
 const sent = () => hass.callApi.mock.calls.at(-1)[2];
 const answers = () => hass.callApi.mock.calls.map((c) => c[2]).filter((b) => b && !b.handler);
 const loads = () => hass.callWS.mock.calls.filter(([m]) => m.type.endsWith('tree')).length;
@@ -483,7 +485,21 @@ describe('The form', () => {
     fill('lost_days', 8);
     expect(note()).toBe('Not saved yet');
     await pick('clear_cache');
+    await click(reply('Discard'));
     expect(note()).toBe('');
+  });
+
+  test('that has another step stays open for it', async () => {
+    await openPanel();
+    answer = (_body, stepOf, step) =>
+      step === 'choose_serial_port' ? stepOf('port_config', { last_step: true }) : null;
+    await pick('choose_serial_port');
+    fill('port', '/dev/ttyACM1');
+    await click($('[data-tab="devices"]'));
+    await click(reply('Save'));
+    expect(sent()).toEqual({ port: '/dev/ttyACM1' });
+    expect(form('ack')).toBeDefined();
+    expect($('dialog')).toBeNull();
   });
 
   test('stays on the screen until the saved one is here', async () => {
@@ -559,8 +575,12 @@ describe('On a phone', () => {
   /** The browser goes to another entry in its own, real time. */
   const inRealTime = async (act) => {
     jest.useRealTimers();
+    // The panel hears of it first: it listens since before.
+    const there = new Promise((resolve) =>
+      window.addEventListener('popstate', resolve, { once: true })
+    );
     act();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await there;
     jest.useFakeTimers();
   };
   const back = () => inRealTime(() => window.history.back());
@@ -602,25 +622,39 @@ describe('On a phone', () => {
     expect(shown()).toBe('list');
   });
 
-  test('keeps what is not saved yet', async () => {
+  test('does not leave what is not saved yet without asking', async () => {
+    await openPanel();
+    await pick('advanced_features');
+    fill('lost_days', 9);
+    const asked = answers().length;
+    for (const leave of [back, arrow]) {
+      await leave();
+      expect($('dialog p').textContent).toContain('Advanced features');
+      await click(reply('Keep editing'));
+      expect($('dialog')).toBeNull();
+      expect(shown()).toBe('section');
+      expect(form('lost_days').data).toEqual({ lost_days: 9 });
+    }
+    expect(answers()).toHaveLength(asked);
+
+    // To the list, not further; then the next Back leaves the settings.
+    await back();
+    await inRealTime(() => reply('Discard').click());
+    expect(shown()).toBe('list');
+    expect(window.location.hash).toBe('#settings');
+    expect(answers()).toHaveLength(asked);
+    await pick('advanced_features');
+    expect(form('lost_days').data).toEqual({ lost_days: 7 });
+  });
+
+  test('is saved on the way to the list', async () => {
     await openPanel();
     await pick('advanced_features');
     fill('lost_days', 9);
     await back();
-    expect(shown()).toBe('list');
-    const asked = answers().length;
-    await pick('advanced_features');
-    expect(shown()).toBe('section');
-    expect(form('lost_days').data).toEqual({ lost_days: 9 });
-    expect(answers()).toHaveLength(asked);
-
-    // Closed and opened again it is there, and its arrow still works.
-    await click($('[data-tab="settings"]'));
-    expect($('.settings')).toBeNull();
-    await click($('[data-tab="settings"]'));
-    expect(shown()).toBe('section');
-    expect(note()).toBe('Not saved yet');
-    await click($('.settings-back'));
+    await inRealTime(() => reply('Save').click());
+    expect(answers()).toContainEqual({ passive_scan: true, lost_days: 9, events: '31DA' });
+    expect($('dialog')).toBeNull();
     expect(shown()).toBe('list');
   });
 
@@ -701,9 +735,22 @@ describe('After a save', () => {
     await wait(60000);
     expect(loads()).toBe(0);
     await pick('clear_cache');
+    await click(reply('Discard'));
     fill('clear_packets', true);
     answer = () => ({ type: 'abort', reason: 'cache_cleared' });
     await click(save());
     expect(loads()).toBe(1);
+  });
+
+  test('or cleared on the way to another page', async () => {
+    await openPanel();
+    await pick('clear_cache');
+    fill('clear_packets', true);
+    answer = () => ({ type: 'abort', reason: 'cache_cleared' });
+    await click($('[data-tab="devices"]'));
+    expect($('.settings')).not.toBeNull();
+    await click(reply('Clear'));
+    expect(answers().at(-1)).toMatchObject({ clear_packets: true });
+    expect($('.settings')).toBeNull();
   });
 });

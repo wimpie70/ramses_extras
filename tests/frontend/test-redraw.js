@@ -957,7 +957,7 @@ describe('panel: Settings', () => {
     });
     const { panel, root } = await open(openPanel, hass, 'settings');
     const settings = panel._settings;
-    settings._selectSection('schema');
+    [...root.querySelectorAll('.nav-item')].find((el) => el.textContent.includes('schema')).click();
     await jest.advanceTimersByTimeAsync(10);
     return { panel, root, settings, hass, live };
   };

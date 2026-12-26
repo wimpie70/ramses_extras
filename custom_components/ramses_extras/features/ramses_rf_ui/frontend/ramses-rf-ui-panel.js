@@ -150,6 +150,22 @@ const NEEDS_A_CHANGE = new Set([
   "clear_cache",
 ]);
 
+/**
+ * The options of ramses_cc, as SettingsView shows them. `endsInMenu` is for
+ * an integration that goes back to its menu after a save, `drop` for what
+ * its menu says before the name of each section, `names` for a section that
+ * has another name here, `bare` for a step without its introduction, and
+ * without a name for its field when it has only one, `asks` for a step that
+ * is followed by one that only asks whether to go on.
+ */
+const CC_SETTINGS = {
+  domain: DOMAIN,
+  name: "RAMSES RF",
+  groups: SETTINGS_GROUPS,
+  icon: OTHER_SECTION_PATH,
+  needsAChange: NEEDS_A_CHANGE,
+};
+
 // On a screen this narrow the list and the section are one at a time.
 const ONE_AT_A_TIME = "(max-width: 760px)";
 
@@ -454,6 +470,8 @@ const ensureHaElements = async () => {
   return Boolean(customElements.get("ha-form"));
 };
 
+const reasonOf = (err) => err?.body?.message || err?.message || String(err);
+
 /** Initial form data: suggested values first, then defaults. */
 const initialData = (schema) => {
   const data = {};
@@ -484,7 +502,7 @@ const fitsBeside = ({ selector, type }) => {
 };
 
 /**
- * The integration's own options flow, run inside the panel.
+ * The options flow of one or more integrations, run inside the panel.
  *
  * Layout: the sections of the options menu on the left, in groups; the
  * chosen section in the main area; above it a bar with the section's own
@@ -493,17 +511,21 @@ const fitsBeside = ({ selector, type }) => {
  *
  * Uses the same REST endpoints as the Options dialog of Home Assistant
  * (config/config_entries/options/flow) and renders forms with HA's own
- * <ha-form>, so every option of the integration is available here.
+ * <ha-form>, so every option of an integration is available here.
  * An options flow runs one step after another, so opening another
  * section starts a fresh flow and goes straight to that section.
  */
-class SettingsView {
+export class SettingsView {
   /**
    * @param {object} on What the panel does: `opened` a section from the list,
    *   `back` to the list, `saved` a section or cleared the cache.
+   * @param {object[]} sources The integrations, as CC_SETTINGS.
+   * @param {string|null} only The one section to show, without the list.
    */
-  constructor(on) {
+  constructor(on, sources, only = null) {
     this._on = on;
+    this._sources = sources;
+    this._only = only;
     this.el = document.createElement("div");
     this.el.className = "settings";
     // Shown on a phone: the list, else the section.
@@ -511,10 +533,19 @@ class SettingsView {
     // What the list says of the sections, see settingsFacts.
     this._facts = {};
     this._hass = null;
-    this._entryId = null;
+    this._entryIds = new Map(); // by source
     this._flowId = null;
-    this._sections = []; // [{ id, label }]
-    this._section = null; // id of the open section
+    // The integration of the open flow, and the first step of that flow.
+    this._source = sources[0];
+    this._menuId = null;
+    // The integration to start with, and whether the sections of another
+    // one could not be loaded.
+    this._wanted = null;
+    this._incomplete = false;
+    // When the options were changed last, for one that ends in its menu.
+    this._modified = null;
+    this._sections = []; // [{ id, label, source }]
+    this._section = null; // the open one
     this._step = null;
     this._trail = []; // [{ step_id, title }] within the section
     this._data = {};
@@ -555,12 +586,105 @@ class SettingsView {
   get dirty() {
     return Boolean(
       this._step?.type === "form" &&
-        this._step.data_schema?.some(
-          ({ name }) =>
-            JSON.stringify(this._data[name]) !==
-            JSON.stringify(this._loaded[name]),
-        ),
+        this._step.data_schema?.some((field) => this._isChanged(field)),
     );
+  }
+
+  _isChanged({ name, selector }) {
+    // Checkboxes: one turned off and on again is not a change.
+    const value = (data) =>
+      JSON.stringify(
+        selector?.select?.multiple ? [...(data[name] ?? [])].sort() : data[name],
+      );
+    return value(this._data) !== value(this._loaded);
+  }
+
+  /** Whether leaving would lose something: not while it is being saved. */
+  get unsaved() {
+    return this.dirty && !this._busy;
+  }
+
+  /** On a phone: whether the section is shown, not the list. */
+  get inSection() {
+    return this._inSection;
+  }
+
+  /**
+   * Do `go`, which leaves what is open. First ask what to do with what is
+   * not saved yet: save it, drop it, or stay.
+   */
+  leave(go) {
+    if (!this.unsaved) {
+      go();
+      return;
+    }
+    this.el.querySelector("dialog")?.remove();
+    const { save } = this._bar;
+    const answer = (textContent, className, then) => {
+      const button = this._el("button", { className, textContent });
+      button.addEventListener("click", () => {
+        ask.remove();
+        then();
+      });
+      return button;
+    };
+    const ask = this._el(
+      "dialog",
+      { className: "ask" },
+      this._el("h2", { textContent: "Save the changes?" }),
+      this._el("p", {
+        textContent: `Changed in ${this._heading}, but not saved yet:`,
+      }),
+      this._el(
+        "ul",
+        {},
+        ...this._changes().map((textContent) => this._el("li", { textContent })),
+      ),
+      this._el(
+        "div",
+        { className: "ask-actions" },
+        answer("Keep editing", "act", () => {}),
+        answer("Discard", "act discard", () => {
+          this._data = this._loaded;
+          go();
+        }),
+        answer(save.textContent, save.className, () => this._saveAnd(go)),
+      ),
+    );
+    ask.setAttribute("aria-label", "Save the changes?");
+    ask.addEventListener("close", () => ask.remove());
+    this.el.append(ask);
+    ask.showModal();
+  }
+
+  /** What is changed: the names, and of checkboxes which ones. */
+  _changes() {
+    const { data_schema, step_id } = this._step;
+    return data_schema
+      .filter((field) => this._isChanged(field))
+      .flatMap((field) => {
+        const { name, selector } = field;
+        if (!selector?.select?.multiple) return [this._nameOf(step_id, field)];
+        const [was, now] = [this._loaded, this._data].map((d) => d[name] ?? []);
+        return selector.select.options
+          .map((o) => (typeof o === "string" ? { value: o, label: o } : o))
+          .filter(({ value }) => was.includes(value) !== now.includes(value))
+          .map(
+            ({ value, label }) =>
+              `${label.split(" - ")[0]}: ${now.includes(value) ? "on" : "off"}`,
+          );
+      });
+  }
+
+  /** Save, then `go`: not when it is refused, or has another step to fill in. */
+  async _saveAnd(go) {
+    const sure = this._source.asks?.[this._step.step_id];
+    await this._submit(this._data);
+    // It asks what was just answered.
+    if (sure && this._step?.step_id === sure && !this._step.data_schema?.length)
+      await this._submit({});
+    const done = this._saved || (!this._step && !this._message?.error);
+    if (done && !this.dirty) go();
   }
 
   /** On a phone: show the section, or the list. */
@@ -573,10 +697,22 @@ class SettingsView {
       this.el.scrollIntoView();
   }
 
+  /** Opened from a page of this integration: start with its settings. */
+  startWith(domain) {
+    this._wanted = domain;
+  }
+
+  /** The section to go to for that, or null to stay where we are. */
+  _elsewhere(domain) {
+    if (!domain || this.dirty || this._section?.source.domain === domain)
+      return null;
+    return this._sections.find((s) => s.source.domain === domain) ?? null;
+  }
+
   _showPart() {
     // Nothing to list yet: what is loading, or what went wrong.
-    const section = this._inSection || !this._sections.length;
-    this.el.classList.toggle("in-section", section);
+    const section = this._only || this._inSection || !this._sections.length;
+    this.el.classList.toggle("in-section", Boolean(section));
   }
 
   /** Called when the tab is shown. Loads the sections the first time. */
@@ -586,18 +722,22 @@ class SettingsView {
       this._waiting = true;
       return;
     }
+    const wanted = this._wanted;
+    this._wanted = null;
     if (this._closed && !this._busy) {
-      await this._reopen();
+      await this._reopen(wanted);
       return;
     }
-    if (this._started) {
-      this._render();
+    if (this._started || this.dirty) {
+      const section = this._busy ? null : this._elsewhere(wanted);
+      if (section) this._selectSection(section);
+      else this._render();
       return;
     }
     this._started = true;
-    await this._init();
+    await this._init(wanted ?? this._sources[0].domain);
     // Failed to load: try again the next time the tab is shown.
-    if (!this._sections.length) this._started = false;
+    if (!this._sections.length || this._incomplete) this._started = false;
   }
 
   /** Called when the panel goes away: close any open flow. */
@@ -611,12 +751,12 @@ class SettingsView {
    * for some minutes, and puts the same one back. The form still there
    * could not be saved, its flow is closed: open its section again.
    */
-  async _reopen() {
+  async _reopen(wanted) {
     this._closed = false;
     const typed = this._step?.type === "form";
     this._message = null;
     await this._run(async () => {
-      await this._openSection(this._section);
+      await this._openSection(this._elsewhere(wanted) ?? this._section);
       if (typed) {
         this._message = {
           error: false,
@@ -630,7 +770,7 @@ class SettingsView {
 
   _t(key, placeholders) {
     const out = this._hass?.localize(
-      `component.${DOMAIN}.options.${key}`,
+      `component.${this._source.domain}.options.${key}`,
       placeholders ?? {},
     );
     return out || "";
@@ -639,7 +779,9 @@ class SettingsView {
   _title(step) {
     return (
       this._t(`step.${step.step_id}.title`, step.description_placeholders) ||
-      this._sections.find((s) => s.id === step.step_id)?.label ||
+      this._sections.find(
+        (s) => s.id === step.step_id && s.source === this._source,
+      )?.label ||
       step.step_id
     );
   }
@@ -650,45 +792,93 @@ class SettingsView {
     try {
       await task();
     } catch (err) {
-      this._message = {
-        error: true,
-        text: err?.body?.message || err?.message || String(err),
-      };
+      const errors = err?.body?.errors;
+      // A value that is not allowed: said at its field, nothing was saved.
+      if (errors && this._step) this._step = { ...this._step, errors };
+      else this._message = { error: true, text: reasonOf(err) };
     } finally {
       this._busy = false;
       this._render();
     }
   }
 
-  async _init() {
+  /** Load the sections, and open the first one of an integration. */
+  async _init(domain) {
     await this._run(async () => {
-      await this._hass.loadBackendTranslation?.("options", DOMAIN);
-      await this._hass.loadBackendTranslation?.("selector", DOMAIN);
-      const entries = await this._hass.callWS({
-        type: "config_entries/get",
-        domain: DOMAIN,
-      });
-      const entry = entries?.find((e) => e.state === "loaded") ?? entries?.[0];
-      if (!entry) throw new Error("No RAMSES RF config entry found.");
-      this._entryId = entry.entry_id;
-      if (!(await ensureHaElements())) {
-        throw new Error(
-          "Home Assistant's form element could not be loaded. Open " +
-            "Settings → Devices & services once, then come back.",
-        );
+      this._sections = [];
+      this._section = null;
+      this._incomplete = false;
+      this._message = null;
+      let failed = null;
+      // The one to open comes last: its flow is still open then.
+      const last = this._sources.find((s) => s.domain === domain);
+      for (const source of this._sources.filter((s) => s !== last)) {
+        try {
+          await this._loadSections(source);
+        } catch (err) {
+          this._incomplete = true;
+          failed = { error: true, text: `${source.name}: ${reasonOf(err)}` };
+        }
       }
-      const root = await this._startFlow();
-      if (root.type !== "menu") {
-        // Not a menu: show the single step as the only section.
-        this._sections = [{ id: root.step_id, label: this._title(root) }];
-        this._section = root.step_id;
+      const root = await this._loadSections(last);
+      const section = this._sections.find((s) => s.source === last);
+      if (root.type === "menu") await this._openSection(section, root);
+      else {
+        this._section = section;
         this._trail = [];
         await this._applyStep(root);
-        return;
       }
-      this._sections = this._menuOptions(root);
-      await this._openSection(this._sections[0]?.id, root);
+      if (failed) this._message = failed;
     });
+  }
+
+  /** Start the flow of an integration, and list its sections. */
+  async _loadSections(source) {
+    const { domain, name } = source;
+    await this._hass.loadBackendTranslation?.("options", domain);
+    await this._hass.loadBackendTranslation?.("selector", domain);
+    const entry = await this._entryOf(source);
+    if (!entry) throw new Error(`No ${name} config entry found.`);
+    this._entryIds.set(source, entry.entry_id);
+    if (!(await ensureHaElements())) {
+      throw new Error(
+        "Home Assistant's form element could not be loaded. Open " +
+          "Settings → Devices & services once, then come back.",
+      );
+    }
+    const root = await this._startFlow(source);
+    if (root.type === "menu") this._listSections(root);
+    // Not a menu: show the single step as the only section.
+    else
+      this._sections.push({ id: root.step_id, label: this._title(root), source });
+    if (!this._sections.some((s) => s.source === source))
+      throw new Error(`${name} does not have these settings now.`);
+    return root;
+  }
+
+  /** The sections of the integration of the open flow, from its menu. */
+  _listSections(menu) {
+    const source = this._source;
+    this._sections = [
+      ...this._sections.filter((s) => s.source !== source),
+      ...this._menuOptions(menu)
+        .filter(({ id }) => !this._only || id === this._only)
+        .map(({ id, label }) => ({
+          id,
+          label:
+            source.names?.[id] ??
+            (source.drop ? label.replace(source.drop, "") : label),
+          source,
+        })),
+    ];
+  }
+
+  async _entryOf({ domain }) {
+    const entries = await this._hass.callWS({
+      type: "config_entries/get",
+      domain,
+    });
+    return entries?.find((e) => e.state === "loaded") ?? entries?.[0];
   }
 
   _menuOptions(step) {
@@ -717,17 +907,19 @@ class SettingsView {
     }
   }
 
-  async _startFlow() {
+  async _startFlow(source) {
     await this._deleteFlow();
+    this._source = source;
     const step = await this._hass.callApi(
       "POST",
       "config/config_entries/options/flow",
       {
-        handler: this._entryId,
+        handler: this._entryIds.get(source),
         show_advanced_options: true,
       },
     );
     this._flowId = step.flow_id;
+    this._menuId = step.type === "menu" ? step.step_id : null;
     return step;
   }
 
@@ -740,45 +932,77 @@ class SettingsView {
   }
 
   /** Open a section: a fresh flow, straight to that menu option. */
-  async _openSection(id, root) {
-    if (!id) return;
-    const other = id !== this._section;
-    this._section = id;
+  async _openSection(section, root) {
+    if (!section) return;
+    const other = section !== this._section;
+    this._section = section;
     this._trail = [];
     this._step = null;
     // The same one again, as after a save: it stays until the new one is here.
     if (other) this._render();
-    if (!root) await this._startFlow();
-    await this._applyStep(await this._post({ next_step_id: id }));
+    if (!root) await this._startFlow(section.source);
+    if (section.source.endsInMenu)
+      this._modified = (await this._entryOf(section.source))?.modified_at;
+    await this._applyStep(await this._post({ next_step_id: section.id }));
   }
 
   /** A section picked in the list. */
-  _pickSection(id) {
+  _pickSection(section) {
     if (this._busy) return;
-    this.showSection(true);
-    this._on.opened();
-    // Back to what is not saved yet.
-    if (id === this._section && this.dirty) return;
-    this._selectSection(id);
+    const open = () => {
+      this.showSection(true);
+      this._on.opened();
+      // After a save the list is a new one, maybe without this section.
+      const now = this._sections.find(
+        ({ id, source }) => id === section.id && source === section.source,
+      );
+      // Back to what is not saved yet.
+      if (now && !(now === this._section && this.dirty)) this._selectSection(now);
+    };
+    if (section === this._section) open();
+    else this.leave(open);
   }
 
-  _selectSection(id) {
+  _selectSection(section) {
     if (this._busy) return;
     this._message = null;
     this._saved = false;
-    this._run(() => this._openSection(id));
+    this._run(() => this._openSection(section));
+  }
+
+  /**
+   * An integration that does not end its flow is back at its menu: after a
+   * save, or after a "back" that saved nothing. The menu can have other
+   * sections now, as when a feature was turned on.
+   */
+  async _backAtMenu(menu) {
+    // The menu instead of the section: do not keep asking for it.
+    if (!this._step) throw new Error("This section could not be opened.");
+    const { id, source } = this._section;
+    this._listSections(menu);
+    const now = (await this._entryOf(source))?.modified_at;
+    if (now !== this._modified) {
+      this._saved = true;
+      this._on.saved();
+    }
+    const its = this._sections.filter((s) => s.source === source);
+    await this._openSection(its.find((s) => s.id === id) ?? its[0], menu);
   }
 
   _submit(payload) {
-    if (this._busy || !this._flowId) return;
+    if (this._busy || !this._flowId) return undefined;
     this._message = null;
     this._saved = false;
-    this._run(async () => {
+    return this._run(async () => {
       await this._applyStep(await this._post(payload));
     });
   }
 
   async _applyStep(step) {
+    if (this._source.endsInMenu && step.step_id === this._menuId) {
+      await this._backAtMenu(step);
+      return;
+    }
     if (step.type === "create_entry") {
       // Saved. Reopen the section so it shows the stored values.
       this._flowId = null;
@@ -822,37 +1046,44 @@ class SettingsView {
     return node;
   }
 
-  _iconOf(id) {
-    const group = SETTINGS_GROUPS.find(([, ids]) => ids[id]);
-    return outline(group ? group[1][id] : OTHER_SECTION_PATH);
+  _iconOf({ id, source }) {
+    const group = source.groups.find(([, ids]) => ids[id]);
+    return outline(group ? group[1][id] : source.icon);
   }
 
   _renderNav() {
     const nav = this._el("nav", { className: "settings-nav" });
-    SETTINGS_GROUPS.forEach(([name, ids], i) => {
-      const known = (id) => SETTINGS_GROUPS.some(([, all]) => all[id]);
-      const last = i === SETTINGS_GROUPS.length - 1;
-      const sections = this._sections.filter(
-        ({ id }) => ids[id] || (last && !known(id)),
-      );
-      if (!sections.length) return;
-      nav.append(
-        this._el("div", { className: "nav-group", textContent: name }),
-        ...sections.map((section) => this._renderNavItem(section)),
-      );
-    });
+    for (const source of this._sources) {
+      const { groups } = source;
+      groups.forEach(([name, ids], i) => {
+        const known = (id) => groups.some(([, all]) => all[id]);
+        const last = i === groups.length - 1;
+        const sections = this._sections.filter(
+          (s) => s.source === source && (ids[s.id] || (last && !known(s.id))),
+        );
+        if (!sections.length) return;
+        nav.append(
+          this._el("div", { className: "nav-group", textContent: name }),
+          ...sections.map((section) => this._renderNavItem(section)),
+        );
+      });
+    }
     return nav;
   }
 
-  _renderNavItem({ id, label }) {
+  _renderNavItem(section) {
+    const { id, label } = section;
     const { text, badge, warn } = this._facts[id] ?? {};
     const item = this._el(
       "button",
       {
-        className: `nav-item ${id === this._section ? "on" : ""}`,
+        className: `nav-item ${section === this._section ? "on" : ""}`,
         disabled: this._busy,
       },
-      this._el("span", { className: "nav-icon", innerHTML: this._iconOf(id) }),
+      this._el("span", {
+        className: "nav-icon",
+        innerHTML: this._iconOf(section),
+      }),
       this._el(
         "span",
         { className: "nav-text" },
@@ -867,7 +1098,7 @@ class SettingsView {
         : null,
       this._el("span", { className: "nav-next", innerHTML: outline(NEXT_PATH) }),
     );
-    item.addEventListener("click", () => this._pickSection(id));
+    item.addEventListener("click", () => this._pickSection(section));
     return item;
   }
 
@@ -900,7 +1131,9 @@ class SettingsView {
       });
       if (i === 0) {
         tab.title = "Back to the start of this section";
-        tab.addEventListener("click", () => this._selectSection(this._section));
+        tab.addEventListener("click", () =>
+          this.leave(() => this._selectSection(this._section)),
+        );
       }
       if (i > 0) bar.append(this._el("span", { className: "sep" }, "›"));
       bar.append(tab);
@@ -947,7 +1180,8 @@ class SettingsView {
         : "";
     reset.hidden = !dirty;
     save.disabled =
-      this._busy || (!dirty && NEEDS_A_CHANGE.has(this._step.step_id));
+      this._busy ||
+      (!dirty && this._source.needsAChange.has(this._step.step_id));
   }
 
   /**
@@ -955,10 +1189,9 @@ class SettingsView {
    * only that field. On a phone the help is behind the ⓘ.
    */
   _renderField(step, field) {
-    const stepKey = `step.${step.step_id}`;
-    const nameOf = ({ name, description }) =>
-      this._t(`${stepKey}.data.${name}`) || description?.label || name;
-    const helpOf = ({ name }) => this._t(`${stepKey}.data_description.${name}`);
+    const nameOf = (f) => this._nameOf(step.step_id, f);
+    const helpOf = ({ name }) =>
+      this._t(`step.${step.step_id}.data_description.${name}`);
     const label = nameOf(field);
     const help = helpOf(field);
 
@@ -968,7 +1201,7 @@ class SettingsView {
     form.computeLabel = (f) => (f.name === field.name ? "" : nameOf(f));
     form.computeHelper = (f) => (f.name === field.name ? "" : helpOf(f));
     form.localizeValue = (key) =>
-      this._hass.localize(`component.${DOMAIN}.selector.${key}`);
+      this._hass.localize(`component.${this._source.domain}.selector.${key}`);
     form.hass = this._hass;
     form.disabled = this._busy;
     const code = step.errors?.[field.name];
@@ -1018,8 +1251,17 @@ class SettingsView {
       name.append(info);
       text.append(this._el("div", { className: "help", textContent: help }));
     }
-    row.append(text, form);
+    if (!this._isBare(step) || step.data_schema.length > 1) row.append(text);
+    row.append(form);
     return row;
+  }
+
+  _nameOf(stepId, { name, description }) {
+    return this._t(`step.${stepId}.data.${name}`) || description?.label || name;
+  }
+
+  _isBare(step) {
+    return Boolean(this._source.bare?.has(step.step_id));
   }
 
   _errorText(step, code) {
@@ -1035,24 +1277,25 @@ class SettingsView {
     });
     back.setAttribute("aria-label", "Back to the list");
     back.addEventListener("click", () => this._on.back());
-    const section = this._sections.find((s) => s.id === this._section);
+    const section = this._section;
     return this._el(
       "div",
       { className: "settings-head" },
-      back,
+      this._only ? null : back,
       section
         ? this._el("span", {
             className: "nav-icon",
-            innerHTML: this._iconOf(section.id),
+            innerHTML: this._iconOf(section),
           })
         : null,
-      this._el("h2", {
-        textContent:
-          this._step && this._trail.length > 1
-            ? this._title(this._step)
-            : (section?.label ?? "RAMSES RF"),
-      }),
+      this._el("h2", { textContent: this._heading }),
     );
+  }
+
+  get _heading() {
+    return this._step && this._trail.length > 1
+      ? this._title(this._step)
+      : (this._section?.label ?? this._sources[0].name);
   }
 
   _renderMain() {
@@ -1105,10 +1348,12 @@ class SettingsView {
       return main;
     }
 
-    const description = this._t(
-      `step.${step.step_id}.description`,
-      step.description_placeholders,
-    );
+    const description =
+      !this._isBare(step) &&
+      this._t(
+        `step.${step.step_id}.description`,
+        step.description_placeholders,
+      );
     if (description) {
       let desc;
       if (customElements.get("ha-markdown")) {
@@ -1141,8 +1386,11 @@ class SettingsView {
   }
 
   _render() {
-    this._nav = this._renderNav();
-    this.el.replaceChildren(this._nav, this._renderMain());
+    this._nav = this._only ? null : this._renderNav();
+    this.el.replaceChildren(
+      ...[this._nav, this._renderMain()].filter(Boolean),
+    );
+    this.el.classList.toggle("only", Boolean(this._only));
     this._showPart();
   }
 }
@@ -1179,7 +1427,11 @@ const TABS = [
   "devices",
   "health",
   "settings",
+  "debugger-settings",
 ];
+// The settings are no tab in the bar: the gear opens them. Those of only the
+// debugger are for the panel of all components too.
+const SETTINGS_TABS = ["settings", "debugger-settings"];
 // The tabs that draw the systems tree (the others draw the device list).
 const TREE_TABS = ["overview", "home", "ventilation", "gateways"];
 // Key of the tab in the history state of an entry, and in its `#hash`.
@@ -1285,16 +1537,32 @@ export class RamsesRfUiPanel extends HTMLElement {
       ? Number(every)
       : REFRESH_DEFAULT;
     this._loading = false;
-    this._settings = new SettingsView({
-      opened: () => this._sectionOpened(),
-      back: () => this._backToSettings(),
-      saved: () => this._settingsSaved(),
-    });
+    this._settings = new SettingsView(
+      {
+        opened: () => this._sectionOpened(),
+        back: () => this._backToSettings(),
+        saved: () => this._settingsSaved(),
+      },
+      this._settingsSources,
+    );
     // The tab the settings were opened from: closing them returns to it.
     this._beforeSettings = "home";
     // When a section was saved: what the list says of it is loaded again.
     this._settingsSavedAt = -Infinity;
     this._onPop = (e) => this._popTab(e);
+    // The browser tab is closed or loaded again: the browser asks.
+    this._onUnload = (e) => {
+      if (this._unsaved) e.preventDefault();
+    };
+    // A link to another page of Home Assistant, as in its sidebar.
+    this._onLink = (e) => {
+      if (!this._unsaved || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const link = e.composedPath().find((el) => el.tagName === "A" && el.href);
+      if (!link || link.target === "_blank") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this._leave(() => link.click());
+    };
     this._onKey = (e) => {
       if (e.key !== "Escape") return;
       if (this._zoomFan) this._closeZoom();
@@ -1318,6 +1586,36 @@ export class RamsesRfUiPanel extends HTMLElement {
     return "RAMSES RF";
   }
 
+  /** The integrations that have their options in the settings. */
+  get _settingsSources() {
+    return [CC_SETTINGS];
+  }
+
+  /** The integration whose settings come first when opened from a tab. */
+  _settingsOf() {
+    return DOMAIN;
+  }
+
+  get _inSettings() {
+    return SETTINGS_TABS.includes(this._tab);
+  }
+
+  /** The settings that are open. */
+  get _openSettings() {
+    return this._settings;
+  }
+
+  /** Whether something in the open settings is not saved yet. */
+  get _unsaved() {
+    return this._inSettings && this._openSettings.unsaved;
+  }
+
+  /** Leave the page that is open by `go`: the settings may ask first. */
+  _leave(go) {
+    if (this._inSettings) this._openSettings.leave(go);
+    else go();
+  }
+
   /** The name of the tab with the controllers. */
   get _homeName() {
     return "Home";
@@ -1330,7 +1628,7 @@ export class RamsesRfUiPanel extends HTMLElement {
   _setTab(tab) {
     if (tab === this._tab) {
       // The gear again: close the settings.
-      if (tab === "settings") this._setTab(this._beforeSettings);
+      if (this._inSettings) this._setTab(this._beforeSettings);
       return;
     }
     this._showTab(tab);
@@ -1350,13 +1648,15 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._dropZoom();
     this._error = null;
     this._treeNote = null;
+    const fromSettings = SETTINGS_TABS.includes(before);
+    if (this._inSettings && !fromSettings) this._beforeSettings = before;
     if (tab === "settings") {
-      this._beforeSettings = before;
+      this._settings.startWith(this._settingsOf(before));
       // Start with the list, or with what is not saved yet.
       this._settings.showSection(this._settings.dirty);
     }
     // Nothing was loaded meanwhile.
-    if (before === "settings") this._loadAnew();
+    if (fromSettings) this._loadAnew();
   }
 
   /** On a phone a section covers the list: Back returns to the list. */
@@ -1406,10 +1706,29 @@ export class RamsesRfUiPanel extends HTMLElement {
     const tab = event.state?.[TAB_STATE] ?? tabFromHash();
     if (!TABS.includes(tab)) return;
     const other = tab !== this._tab;
+    const section = Boolean(event.state?.[SECTION_STATE]);
+    if (this._unsaved && (other || (this._settings.inSection && !section))) {
+      // Gone already: put the settings back, and ask.
+      this._putBack(tab);
+      this._leave(() => history.back());
+      return;
+    }
     if (other) this._showTab(tab);
-    if (tab === "settings")
-      this._settings.showSection(Boolean(event.state?.[SECTION_STATE]));
+    if (tab === "settings") this._settings.showSection(section);
     if (other) this._render();
+  }
+
+  /** The settings again, as the entry after the one of tab `from`. */
+  _putBack(from) {
+    history.pushState(
+      {
+        ...history.state,
+        [TAB_STATE]: this._tab,
+        [SECTION_STATE]: from === this._tab,
+      },
+      "",
+      `${location.pathname}${location.search}#${this._tab}`,
+    );
   }
 
   set hass(hass) {
@@ -1458,7 +1777,9 @@ export class RamsesRfUiPanel extends HTMLElement {
 
   /** Whether the open page is never redrawn: a form of the settings. */
   _keepsPage() {
-    return this._tab === "settings";
+    if (this._tab === "settings") return true;
+    // Those of the debugger are left when it is not there.
+    return this._inSettings && this._visibleTabs().includes(this._tab);
   }
 
   /** Redraw only the tabs above the page. */
@@ -1468,6 +1789,11 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._bindTabs(drawn);
     // The tabs come first on the page: a page can have a nav of its own.
     const old = this.shadowRoot.querySelectorAll("nav");
+    // There are more than before, as when the tree is here at last.
+    if (old.length < drawn.children.length) {
+      this._render();
+      return;
+    }
     [...drawn.children].forEach((tabs, i) => {
       const left = old[i].scrollLeft;
       old[i].replaceWith(tabs);
@@ -1510,6 +1836,8 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._tab = tabFromHash() ?? this._tab;
     history.replaceState({ ...history.state, [TAB_STATE]: this._tab }, "");
     window.addEventListener("popstate", this._onPop);
+    window.addEventListener("beforeunload", this._onUnload);
+    window.addEventListener("click", this._onLink, true);
     window.addEventListener("keydown", this._onKey);
     document.addEventListener("visibilitychange", this._onSeen);
     this._gone = false;
@@ -1529,7 +1857,7 @@ export class RamsesRfUiPanel extends HTMLElement {
    * settings. Their list says a little of it, as it was when they were opened.
    */
   get _unseen() {
-    return document.hidden || this._tab === "settings";
+    return document.hidden || this._inSettings;
   }
 
   /** Load by itself: only when that is seen, or a section was just saved. */
@@ -1557,6 +1885,8 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._gone = true;
     this._lights.stop();
     window.removeEventListener("popstate", this._onPop);
+    window.removeEventListener("beforeunload", this._onUnload);
+    window.removeEventListener("click", this._onLink, true);
     window.removeEventListener("keydown", this._onKey);
     document.removeEventListener("visibilitychange", this._onSeen);
     this._settings.close();
@@ -3364,7 +3694,9 @@ export class RamsesRfUiPanel extends HTMLElement {
 
   _bindTabs(el) {
     el.querySelectorAll("[data-tab]").forEach((b) =>
-      b.addEventListener("click", () => this._setTab(b.dataset.tab)),
+      b.addEventListener("click", () =>
+        this._leave(() => this._setTab(b.dataset.tab)),
+      ),
     );
   }
 
@@ -3384,7 +3716,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     if (this._zoomFan && this._tree && !this._zoomedFan()) this._dropZoom();
 
     const counts = this._counts();
-    const settings = this._tab === "settings";
+    const settings = this._inSettings;
     const home = this._tab === "home";
     const vent = this._tab === "ventilation";
     const gws = this._tab === "gateways";
@@ -3509,8 +3841,9 @@ export class RamsesRfUiPanel extends HTMLElement {
       const { color } = window.getComputedStyle(gear);
       const header = window.getComputedStyle(gear.parentElement).backgroundColor;
       gear.classList.toggle("on-blue", color === header);
-      this.shadowRoot.getElementById("settings-slot").append(this._settings.el);
-      this._settings.show();
+      const view = this._openSettings;
+      this.shadowRoot.getElementById("settings-slot").append(view.el);
+      view.show();
     }
 
     // The zoomed fan card is moved into the drawn slot, not replaced.
@@ -3953,6 +4286,7 @@ ${HOME_STYLE}
     display: grid; grid-template-columns: 350px minmax(0, 1fr);
     gap: 16px; align-items: start; max-width: 1140px; margin: 0 auto;
   }
+  .settings.only { grid-template-columns: minmax(0, 1fr); max-width: 780px; }
   .settings-nav {
     display: flex; flex-direction: column; gap: 0; padding: 4px 8px 8px;
     background: var(--card-background-color);
@@ -4058,7 +4392,22 @@ ${HOME_STYLE}
     background: var(--card-background-color);
   }
   .form-actions .act { min-height: 44px; padding: 8px 16px; margin: 0; }
-  .form-actions .clears { background: var(--error-color, #db4437); }
+  .form-actions .clears, .ask .clears {
+    background: var(--error-color, #db4437);
+  }
+  .ask {
+    box-sizing: border-box; width: 440px; max-width: calc(100vw - 32px);
+    padding: 20px; border: 1px solid var(--divider-color); border-radius: 12px;
+    background: var(--card-background-color); color: var(--primary-text-color);
+  }
+  .ask::backdrop { background: rgba(0, 0, 0, 0.6); }
+  .ask h2 { margin: 0 0 12px; font-size: 20px; font-weight: 400; }
+  .ask p { margin: 0; }
+  .ask ul { margin: 8px 0 20px; padding-left: 20px; }
+  .ask-actions {
+    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+  }
+  .ask .act { min-height: 44px; padding: 8px 16px; margin: 0; }
   .save-note {
     flex: 1; min-width: 0; font-size: 14px; color: var(--warning-color, #ffa600);
   }

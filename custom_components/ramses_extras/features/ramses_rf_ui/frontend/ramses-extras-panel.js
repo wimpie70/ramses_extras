@@ -22,7 +22,7 @@ const load = (name) =>
     new URL(`./${name}${new URL(import.meta.url).search}`, import.meta.url)
       .href
   );
-const { RamsesRfUiPanel } = await load("ramses-rf-ui-panel.js");
+const { RamsesRfUiPanel, SettingsView } = await load("ramses-rf-ui-panel.js");
 const {
   airValue,
   esc,
@@ -61,9 +61,6 @@ const FROM_OVERVIEW = "ramsesExtrasFromOverview";
 // for "any-pointer" would make it one.
 const SMALL_SCREEN = "(max-width: 870px), (pointer: coarse)";
 
-// Where Home Assistant has the options of Ramses Extras.
-const EXTRAS_PAGE = "/config/integrations/integration/ramses_extras";
-
 const PARTS = {
   overview: {
     name: "Overview",
@@ -100,6 +97,46 @@ const DEBUG_PAGES = {
   log: { name: "Log", card: "ramses-log-explorer" },
   traffic: { name: "Traffic", card: "ramses-traffic-analyser" },
   "packet-log": { name: "Packet log", card: "ramses-packet-log-explorer" },
+};
+// The settings of only the debugger: what the gear opens in the debugger.
+const DEBUG_SETTINGS = "debugger-settings";
+
+const FAN_ICON = PARTS.ventilation.icon;
+/** The options of Ramses Extras, for the settings: see CC_SETTINGS. */
+const EXTRAS_SETTINGS = {
+  domain: "ramses_extras",
+  name: "Ramses Extras",
+  groups: [
+    [
+      "Ramses Extras",
+      {
+        features: "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01",
+        advanced_settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+        feature_ramses_rf_ui: PARTS.heating.icon,
+        feature_ramses_debugger: PARTS.debugger.icon,
+        feature_hvac_fan_card: FAN_ICON,
+        feature_sensor_control: FAN_ICON,
+        feature_co2_control: FAN_ICON,
+        feature_temp_control: "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z",
+        feature_humidity_control: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
+      },
+    ],
+  ],
+  // A piece of a puzzle, for the other features.
+  icon:
+    "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
+  needsAChange: new Set([
+    "features",
+    "feature_ramses_rf_ui",
+    "feature_ramses_debugger",
+  ]),
+  endsInMenu: true,
+  // The page itself is named RAMSES RF UI.
+  names: { feature_ramses_rf_ui: PARTS.heating.name },
+  bare: new Set(["features", "feature_ramses_rf_ui"]),
+  asks: { features: "confirm" },
+  // "Feature: Ramses Debugger" is in a list of only those.
+  drop: /^[^:]+: /,
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
 const NEXT_PATH = "M9 5l7 7-7 7";
@@ -247,9 +284,15 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     // of their modules.
     this._debugCards = {};
     this._debugLoads = {};
+    this._debugSettings = new SettingsView(
+      { saved: () => this._settingsSaved() },
+      [EXTRAS_SETTINGS],
+      "feature_ramses_debugger",
+    );
   }
 
   set hass(hass) {
+    this._debugSettings.hass = hass;
     super.hass = hass;
     // The others get it when they are opened.
     const card = this._debugCards[this._tab];
@@ -269,6 +312,19 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return "Overview";
   }
 
+  get _settingsSources() {
+    return [EXTRAS_SETTINGS, ...super._settingsSources];
+  }
+
+  /** From the overview those of Ramses Extras come first. */
+  _settingsOf(tab) {
+    return tab === "overview" ? EXTRAS_SETTINGS.domain : super._settingsOf(tab);
+  }
+
+  get _openSettings() {
+    return this._tab === DEBUG_SETTINGS ? this._debugSettings : super._openSettings;
+  }
+
   /** Whether there are cards instead of tabs. */
   get _small() {
     return Boolean(this._screen?.matches);
@@ -276,12 +332,15 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   connectedCallback() {
     super.connectedCallback();
+    // A reload, or a link: the gear closes them to the debugger.
+    if (this._tab === DEBUG_SETTINGS) this._beforeSettings = "log";
     this._remember();
     this._screen?.addEventListener("change", this._onScreen);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this._debugSettings.close();
     this._screen?.removeEventListener("change", this._onScreen);
   }
 
@@ -303,7 +362,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     parts.push({ id: "gateways", tabs: ["gateways"] });
     // Only when the user turned the debugger on.
     if (this._tree?.debugger)
-      parts.push({ id: "debugger", tabs: Object.keys(DEBUG_PAGES) });
+      parts.push({
+        id: "debugger",
+        tabs: [...Object.keys(DEBUG_PAGES), DEBUG_SETTINGS],
+      });
     return parts.map((part) => ({ ...PARTS[part.id], ...part }));
   }
 
@@ -326,6 +388,9 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
    */
   _setTab(tab) {
     const from = this._tab;
+    // In the debugger the gear is for the debugger.
+    if (tab === "settings" && this._part()?.id === "debugger")
+      tab = DEBUG_SETTINGS;
     if (tab === "overview" && history.state?.[FROM_OVERVIEW]) {
       history.back();
       return;
@@ -343,6 +408,14 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._remember();
   }
 
+  _putBack(from) {
+    super._putBack(from);
+    history.replaceState(
+      { ...history.state, [FROM_OVERVIEW]: from === "overview" },
+      "",
+    );
+  }
+
   /** One step back from a section is the list of the settings. */
   _sectionOpened() {
     super._sectionOpened();
@@ -351,7 +424,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** The page, for when the user wants it again the next time. */
   _remember() {
-    if (this._tab !== "settings") keep(LAST_TAB_KEY, this._tab);
+    if (!this._inSettings) keep(LAST_TAB_KEY, this._tab);
   }
 
   _renderTitle() {
@@ -517,15 +590,13 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   _settingsPage() {
+    if (this._tab === DEBUG_SETTINGS) return super._settingsPage();
     return `<section class="card extras-settings">
         <label><input type="checkbox" id="open-last" ${
           this._openLast ? "checked" : ""
         }><span>Open on the page I used last
           <small class="muted">Without this it opens on the overview. Kept in
           this browser, so each of your devices can have its own.</small></span></label>
-        <a href="${EXTRAS_PAGE}"><span>Ramses Extras options
-          <small class="muted">Turn components on or off, in Home
-          Assistant.</small></span>${outline(NEXT_PATH)}</a>
       </section>
       ${super._settingsPage()}`;
   }
@@ -592,13 +663,11 @@ const STYLE = `
   }
   .extras-settings > * {
     display: flex; align-items: center; gap: 12px; min-height: 56px;
-    color: inherit; text-decoration: none; cursor: pointer;
+    color: inherit; cursor: pointer;
   }
-  .extras-settings > a { border-top: 1px solid var(--divider-color); }
   .extras-settings span { flex: 1; padding: 8px 0; }
   .extras-settings small { display: block; font-size: 13px; }
   .extras-settings input { width: 18px; height: 18px; margin: 0; flex: none; }
-  .extras-settings .outline { width: 18px; height: 18px; flex: none; }
   /* On a phone a section of the settings has the screen to itself. */
   @media (max-width: 760px) {
     main:has(.settings.in-section .nav-item) .extras-settings {
