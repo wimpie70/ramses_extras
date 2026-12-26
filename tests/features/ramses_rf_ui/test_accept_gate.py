@@ -10,6 +10,7 @@ from custom_components.ramses_extras.features.ramses_rf_ui.accept_gate import (
     foreign_gateways,
     has_other_gateway,
     owner_choices,
+    schema_controllers,
 )
 
 
@@ -98,6 +99,23 @@ def test_a_schema_entry_without_an_owner_is_not_accepted() -> None:
 
     # Assert
     assert roles["hgi"] is False
+
+
+def test_schema_controllers_are_those_with_an_entry() -> None:
+    # Arrange: ramses_cc puts a device under any of these, whoever's it is
+    schema: dict[str, Any] = {
+        "_owner": "me",
+        "main_tcs": "01:000001",
+        "18:000001": {"_owner": "me"},
+        "01:000001": {"_owner": "me", "zones": {}},
+        "01:000002": {"_owner": "neighbour"},
+        "23:000003": {},
+        "04:000001": {"_owner": "me", "_bound": "01:000004"},
+    }
+
+    # Act / Assert
+    assert schema_controllers(schema) == ["01:000001", "01:000002", "23:000003"]
+    assert schema_controllers({}) == []
 
 
 def test_owner_choices_default_to_me() -> None:

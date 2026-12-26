@@ -348,6 +348,22 @@ def test_discovery_devices_sorted() -> None:
     ]
 
 
+def test_discovery_devices_name_the_controllers_in_the_schema() -> None:
+    # Arrange: one in the schema, one that was only heard
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry("01:000009"),
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 4})
+
+    # Assert: the panel can tell which controller has to be accepted first
+    (_, result) = conn.results[0]
+    assert result["controllers"] == ["01:145038"]
+
+
 def _note_entry(zone_id: str, note: str) -> MagicMock:
     entry = MagicMock()
     entry.to_dict.return_value = {

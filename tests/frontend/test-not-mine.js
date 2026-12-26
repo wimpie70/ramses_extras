@@ -52,6 +52,9 @@ const panelWith = async (devices, tab = 'devices') => {
         ? {
             scan_enabled: true,
             accepted: { hgi: true, controller: true },
+            controllers: panel.devices
+              .filter((d) => d.in_schema && d.likely_type === 'CTL')
+              .map((d) => d.device_id),
             owner: 'me',
             root_owner: 'me',
             owners: ['me'],
@@ -85,6 +88,19 @@ const discarded = (panel) =>
     return data.device_id;
   });
 const asked = () => window.confirm.mock.calls.map(([text]) => text);
+/** Let the services wait: each call of the result lets one of them go. */
+const slowly = (panel) => {
+  const real = panel._hass.callService;
+  const waiting = [];
+  panel._hass.callService = jest.fn((...call) => {
+    const gone = real(...call);
+    return new Promise((done) => waiting.push(done)).then(() => gone);
+  });
+  return async () => {
+    waiting.shift()();
+    await new Promise((done) => setTimeout(done));
+  };
+};
 
 beforeEach(() => {
   localStorage.clear();
@@ -215,6 +231,21 @@ describe('Accept on a discarded device', () => {
     expect(status('04:000020')).toBe('accepted');
   });
 
+  test('waits for its own controller, also when we accepted another one', async () => {
+    const panel = await panelWith(neighbours());
+    await press(inRow(panel));
+    const valve = () => $(panel, '[data-action="accept"][data-id="04:000020"]');
+    const why = () => valve().closest('td').querySelector('div.muted')?.textContent;
+    expect(valve().disabled).toBe(true);
+    expect(why()).toBe(`Accept controller ${THEIRS} first.`);
+    // Our own new valve does not have to wait.
+    expect($(panel, '[data-action="accept"][data-id="04:000011"]').disabled).toBe(false);
+    expect(await accept(panel, '04:000020')).toEqual([]);
+    await accept(panel, THEIRS);
+    expect(valve().disabled).toBe(false);
+    expect(why()).toBeUndefined();
+  });
+
   test('makes it ours, not of the other owner it has in the schema', async () => {
     const devices = neighbours('discarded');
     Object.assign(devices[3], { in_schema: true, schema_owner: 'not-me' });
@@ -248,6 +279,62 @@ describe('The note about devices heard later', () => {
     expect(noteText(panel)).toContain("which is another owner's: 04:000020, 04:000021.");
     await press(note(panel).querySelector('button'));
     expect(discarded(panel)).toEqual(['04:000020', '04:000021']);
+  });
+
+  test('its button is off until all of them are discarded', async () => {
+    const panel = await panelWith(neighbours('discarded'));
+    const next = slowly(panel);
+    const button = () => note(panel).querySelector('button');
+    expect(button().disabled).toBe(false);
+    await press(button());
+    expect(button().disabled).toBe(true);
+    await press(button());
+    // Nor can the controller be accepted meanwhile.
+    expect($(panel, `[data-action="accept"][data-id="${THEIRS}"]`)).toBeNull();
+    // One that is heard just now does not turn it on.
+    panel.devices.push(device('04:000022', 'new', THEIRS));
+    await next();
+    await panel._load();
+    expect(button().disabled).toBe(true);
+    await next();
+    expect(asked()).toHaveLength(1);
+    expect(discarded(panel)).toEqual(['04:000020', '04:000021']);
+    expect(panel._busy.size).toBe(0);
+    expect(noteText(panel)).toContain('1 new device heard');
+    expect(button().disabled).toBe(false);
+    expect($(panel, `[data-action="accept"][data-id="${THEIRS}"]`).disabled).toBe(false);
+  });
+
+  test('two clicks while an owner is still saved are one', async () => {
+    const panel = await panelWith(neighbours('discarded'));
+    let saved;
+    panel._ownerSaving = new Promise((done) => (saved = done));
+    note(panel).querySelector('button').click();
+    note(panel).querySelector('button').click();
+    expect(asked()).toEqual([]);
+    saved();
+    await new Promise((done) => setTimeout(done));
+    expect(asked()).toHaveLength(1);
+    expect(discarded(panel)).toEqual(['04:000020', '04:000021']);
+  });
+
+  test.each([
+    ['in the note', 'discarded', note],
+    ['on the controller', 'new', (panel) => inRow(panel).parentElement],
+  ])('the button %s is off while one of them is being accepted', async (_where, status, at) => {
+    const panel = await panelWith(neighbours(status));
+    const button = () => at(panel).querySelector('[data-not-mine]');
+    expect(button().disabled).toBe(false);
+    panel._busy.add('04:000021');
+    panel._render();
+    expect(button().disabled).toBe(true);
+    await panel._notMine(THEIRS);
+    expect(asked()).toEqual([]);
+    // Another device does not matter.
+    panel._busy.delete('04:000021');
+    panel._busy.add('04:000011');
+    panel._render();
+    expect(button().disabled).toBe(false);
   });
 
   test.each([

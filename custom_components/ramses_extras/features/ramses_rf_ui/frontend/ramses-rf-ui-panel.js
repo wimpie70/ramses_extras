@@ -367,8 +367,10 @@ const HEAT_PREFIXES = [
   "22:", "30:", "34:",
 ];
 
+const isControllerId = (id) => /^(01|23):/.test(id);
+
 const isController = (d) =>
-  /^(01|23):/.test(d.device_id) || d.likely_type === "CTL";
+  isControllerId(d.device_id) || d.likely_type === "CTL";
 
 /** The parent of its remotes and sensors, as a controller is of its own. */
 const isFan = (d) => d.likely_type === "FAN";
@@ -439,11 +441,13 @@ const boundCell = (d) => {
 /**
  * Why a device cannot be accepted yet, or null. ramses_cc does not
  * check the order, so the panel does: the gateway (HGI), then a
- * controller, then the heating devices.
+ * controller, then the heating devices of that controller.
  * @param {object} d A scan entry.
- * @param {object|null} accepted `{hgi, controller}` from the scan result.
+ * @param {object|null} data The scan result: `accepted` has `{hgi,
+ *   controller}`, `controllers` the ids of those in the schema.
  */
-const acceptBlock = (d, accepted) => {
+const acceptBlock = (d, data) => {
+  const accepted = data?.accepted;
   if (!accepted || !canAccept(d)) return null;
   const id = String(d.device_id);
   if (id.startsWith("18:")) return null;
@@ -454,7 +458,13 @@ const acceptBlock = (d, accepted) => {
   const heat =
     HEAT_TYPES.has(d.likely_type) ||
     HEAT_PREFIXES.some((p) => id.startsWith(p));
-  return heat && !accepted.controller ? "Accept a controller first." : null;
+  if (!heat) return null;
+  // The controller it was heard with, not just any: when that one is not
+  // in the schema, ramses_cc puts the device under the main controller.
+  const own = [d.bound_to, d.scan_bound_to].find(isControllerId);
+  if (own && !(data.controllers ?? []).includes(own))
+    return `Accept controller ${own} first.`;
+  return accepted.controller ? null : "Accept a controller first.";
 };
 
 /** Make sure Home Assistant's <ha-form> and <ha-markdown> are defined. */
@@ -2703,6 +2713,10 @@ class RamsesRfUiPanel extends HTMLElement {
     }
   }
 
+  _anyBusy(devices) {
+    return devices.some((d) => this._busy.has(d.device_id));
+  }
+
   /**
    * Discard the new devices heard with a controller that is not ours,
    * and the controller when it is new too. It goes last: when one of them
@@ -2715,6 +2729,8 @@ class RamsesRfUiPanel extends HTMLElement {
     const ctl = devices.find((d) => d.device_id === ctlId);
     const isNew = ctl?.status === "new";
     if (!found.length) return;
+    // A second click, or one of them is being accepted.
+    if (this._busy.has(ctlId) || this._anyBusy(found)) return;
     const list = found
       .map((d) =>
         [d.device_id, d.likely_type, this._nameOf(d.device_id) || d.name]
@@ -2733,7 +2749,9 @@ class RamsesRfUiPanel extends HTMLElement {
     )
       return;
     const ids = [...found.map((d) => d.device_id), ...(isNew ? [ctlId] : [])];
-    for (const id of ids) this._busy.add(id);
+    // The controller always, so none of its buttons can be pressed.
+    const busy = new Set([...ids, ctlId]);
+    for (const id of busy) this._busy.add(id);
     this._error = null;
     this._render();
     let at;
@@ -2747,7 +2765,7 @@ class RamsesRfUiPanel extends HTMLElement {
     } catch (err) {
       this._error = `Not mine ${at}: ${errorText(err)}`;
     } finally {
-      for (const id of ids) this._busy.delete(id);
+      for (const id of busy) this._busy.delete(id);
       await this._load();
     }
   }
@@ -3186,17 +3204,17 @@ class RamsesRfUiPanel extends HTMLElement {
         const foreign =
           ctl.in_schema && ctl.schema_owner && ctl.schema_owner !== root;
         if (!foreign && ctl.status !== "discarded") return "";
-        const ids = newDevicesOf(devices, ctl.device_id).map((d) =>
-          esc(d.device_id),
-        );
-        if (!ids.length) return "";
+        const found = newDevicesOf(devices, ctl.device_id);
+        if (!found.length) return "";
+        const ids = found.map((d) => esc(d.device_id));
+        const off = this._anyBusy([ctl, ...found]) ? "disabled" : "";
         const id = esc(ctl.device_id);
         return `<div class="note heads-up strangers"><div><strong>Not
           yours?</strong> ${plural(ids.length, "new device")} heard with
           controller <span class="mono">${id}</span>, which ${
             foreign ? "is another owner's" : "you discarded"
           }: <span class="mono">${ids.join(", ")}</span>.</div>
-          <button class="act" data-not-mine="${id}">Not mine</button></div>`;
+          <button class="act" data-not-mine="${id}" ${off}>Not mine</button></div>`;
       })
       .join("");
   }
@@ -3284,7 +3302,7 @@ class RamsesRfUiPanel extends HTMLElement {
   _renderRow(d) {
     const busy = this._busy.has(d.device_id);
     // Accepting is in order: gateway, controller, heating devices.
-    const block = acceptBlock(d, this._data?.accepted ?? null);
+    const block = acceptBlock(d, this._data);
     const buttons =
       actionsFor(d)
         .map((a) => {
@@ -3299,11 +3317,12 @@ class RamsesRfUiPanel extends HTMLElement {
     // Of a controller that is a neighbour's: its devices are too.
     const its =
       d.status === "new" && isController(d)
-        ? newDevicesOf(this._data?.devices ?? [], d.device_id).length
-        : 0;
-    const notMine = its
+        ? newDevicesOf(this._data?.devices ?? [], d.device_id)
+        : [];
+    const notMine = its.length
       ? `<button class="act discard" data-not-mine="${esc(d.device_id)}"
-          title="Discard it, and the ${plural(its, "new device")} heard with it">Not mine</button>`
+          ${this._anyBusy(its) ? "disabled" : ""}
+          title="Discard it, and the ${plural(its.length, "new device")} heard with it">Not mine</button>`
       : "";
     // What a faked sensor sends, as on Home. One to restore may not be
     // on Home (yet): the controller did not report it.

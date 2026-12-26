@@ -744,7 +744,8 @@ the new controller discards it and all the new devices heard with it at once:
   devices of a controller you discarded, or that has another owner in the
   schema, with the same button.
 - To take it back, press **Accept** on each device under the **Discarded** filter,
-  the controller first.
+  the controller first. Until then its devices
+  [wait for it](#the-accept-order).
 
 ### The accept order
 
@@ -754,8 +755,12 @@ Devices are accepted in order, so the schema is built right:
 2. then a **controller** (`01:`, `23:`, CTL): until a gateway is accepted its
    Accept is off and says **Accept the gateway (HGI) first.**;
 3. then the **heating devices** (TRVs, thermostats, relays, boiler
-   interface, …): until a controller is accepted they say **Accept a
-   controller first.**
+   interface, …) of that controller: until the controller a device was heard
+   with is in the schema, it says **Accept controller 01:… first.** One that was
+   not heard with a controller yet waits for any: **Accept a controller first.**
+
+Having another controller is not enough: `ramses_cc` would put the device under
+your main controller, without telling you.
 
 RAMSES RF reloads when you accept a gateway. The devices that are not accepted yet
 disappear from the list then, and are back as soon as they are heard again.

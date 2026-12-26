@@ -364,10 +364,13 @@ behind a gear:
   **Accept** and **Discard** of a new device are next to its status. **Not mine**
   on a new controller, a neighbour's, discards it together with the new devices
   heard with it, after showing which. When more of them are heard later, a note
-  offers to discard those too. A discarded device can still be accepted, with
-  **Accept** under the **Discarded** filter. A device of
-  the schema's own owner that `ramses_cc` has no record of shows as accepted;
-  it has no **Disable**, as `ramses_cc` cannot disable it.
+  offers to discard those too. The button is off until all of them are done.
+  A discarded device can still be accepted, with **Accept** under the
+  **Discarded** filter. A heating device can only be accepted when the controller
+  it was heard with is in the schema; `ramses_cc` would put it under the main
+  controller otherwise. A device of the schema's own owner that `ramses_cc` has
+  no record of shows as accepted; it has no **Disable**, as `ramses_cc` cannot
+  disable it.
   A blue bell on the tab gives the number of new devices to accept.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from

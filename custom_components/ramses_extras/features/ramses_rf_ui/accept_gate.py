@@ -1,8 +1,9 @@
 """RAMSES RF UI - What must be accepted before a device can be.
 
-ramses_cc puts an accepted device under its main controller and does
-not check the order, so the panel does: the gateway (HGI) first, then
-a controller, then the heating devices of that controller.
+ramses_cc puts an accepted device under the controller it was heard with,
+or under its main controller when that one is not in the schema.  It does
+not check the order, so the panel does: the gateway (HGI) first, then a
+controller, then the heating devices of that controller.
 """
 
 from __future__ import annotations
@@ -80,6 +81,24 @@ def accepted_roles(
             for i in ids
         ),
     }
+
+
+def schema_controllers(schema: Mapping[str, Any]) -> list[str]:
+    """Return the controllers a device can be put under.
+
+    As ramses_cc's own rule: each one the schema has an entry of, whether
+    it is accepted or not.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :returns: The controller ids, in schema order.
+    :rtype: list[str]
+    """
+    return [
+        dev_id
+        for dev_id in schema
+        if isinstance(dev_id, str) and dev_id.startswith(CONTROLLER_PREFIXES)
+    ]
 
 
 def _active_gateways(

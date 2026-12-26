@@ -74,6 +74,7 @@ from .accept_gate import (
     has_other_gateway,
     owner_choices,
     root_owner,
+    schema_controllers,
 )
 from .cc import (
     ORDER_SCHEMA,
@@ -285,6 +286,7 @@ def ws_discovery_devices(
             "scan_enabled": True,
             "devices": devices,
             "accepted": accepted_roles(schema, devices),
+            "controllers": schema_controllers(schema),
             "owner": owner_choices(schema)[0],
             "owners": owner_choices(schema),
             "root_owner": root_owner(schema),

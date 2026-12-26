@@ -13,13 +13,18 @@ const TRV = '04:120170';
 /** The status cell and the last cell of the row of a TRV. */
 const cellsOf = (
   row,
-  { accepted = { hgi: true, controller: true }, busy, tab = 'devices' } = {}
+  {
+    accepted = { hgi: true, controller: true },
+    controllers = ['01:000001'],
+    busy,
+    tab = 'devices',
+  } = {}
 ) => {
   const Panel = customElements.get('ramses-rf-ui-panel');
   const panel = new Panel();
   panel._tab = tab;
   panel._hass = { states: {}, devices: {}, entities: {} };
-  panel._data = { accepted, owners: ['me'], devices: [] };
+  panel._data = { accepted, controllers, owners: ['me'], devices: [] };
   if (busy) panel._busy.add(TRV);
   const body = document.createElement('tbody');
   body.innerHTML = panel._renderRow({ device_id: TRV, likely_type: 'TRV', enabled: true, ...row });
@@ -70,6 +75,61 @@ describe('The buttons of a device', () => {
     expect(again.querySelector('.muted').textContent).toBe('Accept a controller first.');
     expect(status.querySelector('.muted').textContent).toBe('Accept a controller first.');
     expect(last.textContent.trim()).toBe('');
+  });
+
+  describe('the controller a device was heard with has to be in the schema', () => {
+    const OURS = '01:000001';
+    const THEIRS = '01:000002';
+    /** What Accept waits for, or null when it can be pressed. */
+    const waitsFor = (row, options) => {
+      const { status } = cellsOf({ status: 'new', ...row }, options);
+      const text = status.querySelector('div.muted')?.textContent ?? null;
+      expect(status.querySelector('[data-action="accept"]').disabled).toBe(text !== null);
+      return text;
+    };
+    const first = `Accept controller ${THEIRS} first.`;
+
+    test.each([
+      ['a new valve', {}],
+      ['a discarded valve', { status: 'discarded' }],
+      ['a relay, or it becomes our hot water valve', { likely_type: 'BDR' }],
+      ['a boiler interface', { likely_type: 'OTB' }],
+      ['a hot water sensor', { likely_type: 'DHW' }],
+      ['a valve of an unknown type', { likely_type: 'unknown' }],
+    ])('%s', (_what, row) => {
+      expect(waitsFor({ bound_to: THEIRS, ...row })).toBe(first);
+      expect(waitsFor({ bound_to: OURS, ...row })).toBeNull();
+      expect(waitsFor({ bound_to: THEIRS, ...row }, { controllers: [OURS, THEIRS] })).toBeNull();
+    });
+
+    test('also when only the last time it was heard says which', () => {
+      expect(waitsFor({ bound_to: null, scan_bound_to: THEIRS })).toBe(first);
+      expect(waitsFor({ bound_to: null, scan_bound_to: OURS })).toBeNull();
+      expect(waitsFor({ bound_to: OURS, scan_bound_to: THEIRS })).toBeNull();
+    });
+
+    test('also a controller that is a 23:', () => {
+      expect(waitsFor({ bound_to: '23:000001' })).toBe('Accept controller 23:000001 first.');
+    });
+
+    test('any controller will do when it was not heard with one', () => {
+      expect(waitsFor({ bound_to: null })).toBeNull();
+      expect(waitsFor({ bound_to: '30:000001' })).toBeNull();
+      const none = { accepted: { hgi: true }, controllers: [] };
+      expect(waitsFor({ bound_to: null }, none)).toBe('Accept a controller first.');
+      expect(waitsFor({ bound_to: THEIRS }, none)).toBe(first);
+    });
+
+    test('not a device that is not for heating: that never goes under a controller', () => {
+      expect(waitsFor({ bound_to: THEIRS, likely_type: 'REM', ventilation: true })).toBeNull();
+      expect(waitsFor({ bound_to: THEIRS, likely_type: 'HUM', device_id: '32:000001' })).toBeNull();
+    });
+
+    test('one that is in the schema, but not accepted, has to be accepted too', () => {
+      expect(waitsFor({ bound_to: OURS }, { accepted: { hgi: true } })).toBe(
+        'Accept a controller first.'
+      );
+    });
   });
 
   test('while it is saved, the dots are where the buttons were', () => {
