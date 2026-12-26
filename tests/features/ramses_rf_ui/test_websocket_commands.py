@@ -364,6 +364,28 @@ def test_discovery_devices_name_the_controllers_in_the_schema() -> None:
     assert result["controllers"] == ["01:145038"]
 
 
+def test_discovery_devices_name_the_main_controller() -> None:
+    # Arrange: none in the schema, one that runs
+    coordinator = _coordinator()
+    coordinator.client.tcs.id = "01:145038"
+    coordinator.discovery_manager.get_devices.return_value = []
+
+    def answer() -> Any:
+        """Return which one the panel is told."""
+        conn = _FakeConnection()
+        ws_discovery_devices(_hass(coordinator), conn, {"id": 4})
+        return conn.results[0][1]["main_controller"]
+
+    # Act / Assert: as ramses_cc takes it, for a device it is not sure of
+    assert answer() == "01:145038"
+    coordinator.entry.options["schema"]["main_tcs"] = "01:000009"
+    assert answer() == "01:000009"
+    # RAMSES RF is not running yet, and the schema has none.
+    del coordinator.entry.options["schema"]["main_tcs"]
+    coordinator.client = None
+    assert answer() is None
+
+
 def _note_entry(zone_id: str, note: str) -> MagicMock:
     entry = MagicMock()
     entry.to_dict.return_value = {

@@ -444,7 +444,8 @@ const boundCell = (d) => {
  * controller, then the heating devices of that controller.
  * @param {object} d A scan entry.
  * @param {object|null} data The scan result: `accepted` has `{hgi,
- *   controller}`, `controllers` the ids of those in the schema.
+ *   controller}`, `controllers` the ids of those in the schema, and
+ *   `main_controller` the one ramses_cc takes when in doubt.
  */
 const acceptBlock = (d, data) => {
   const accepted = data?.accepted;
@@ -464,6 +465,11 @@ const acceptBlock = (d, data) => {
   const own = [d.bound_to, d.scan_bound_to].find(isControllerId);
   if (own && !(data.controllers ?? []).includes(own))
     return `Accept controller ${own} first.`;
+  // ramses_cc only goes by the controller it hears the device with now, not
+  // by the one it had before a restart. It cannot be told which one either:
+  // its service refuses the documented ctl_id.
+  if (own && own !== d.bound_to && own !== data.main_controller)
+    return `Wait until RAMSES RF hears it with controller ${own} again.`;
   return accepted.controller ? null : "Accept a controller first.";
 };
 

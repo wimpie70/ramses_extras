@@ -16,6 +16,7 @@ const cellsOf = (
   {
     accepted = { hgi: true, controller: true },
     controllers = ['01:000001'],
+    main_controller = '01:000001',
     busy,
     tab = 'devices',
   } = {}
@@ -24,7 +25,7 @@ const cellsOf = (
   const panel = new Panel();
   panel._tab = tab;
   panel._hass = { states: {}, devices: {}, entities: {} };
-  panel._data = { accepted, controllers, owners: ['me'], devices: [] };
+  panel._data = { accepted, controllers, main_controller, owners: ['me'], devices: [] };
   if (busy) panel._busy.add(TRV);
   const body = document.createElement('tbody');
   body.innerHTML = panel._renderRow({ device_id: TRV, likely_type: 'TRV', enabled: true, ...row });
@@ -106,6 +107,40 @@ describe('The buttons of a device', () => {
       expect(waitsFor({ bound_to: null, scan_bound_to: THEIRS })).toBe(first);
       expect(waitsFor({ bound_to: null, scan_bound_to: OURS })).toBeNull();
       expect(waitsFor({ bound_to: OURS, scan_bound_to: THEIRS })).toBeNull();
+    });
+
+    describe('ramses_cc only goes by what it hears now, else by the main controller', () => {
+      const both = (main_controller) => ({ controllers: [OURS, THEIRS], main_controller });
+      const again = `Wait until RAMSES RF hears it with controller ${THEIRS} again.`;
+
+      test.each([
+        ['not heard since a restart', null],
+        ['heard with something else last', '18:000001'],
+      ])('%s: it waits, or it would go under the wrong one', (_what, bound_to) => {
+        const row = { bound_to, scan_bound_to: THEIRS };
+        expect(waitsFor(row, both(OURS))).toBe(again);
+        expect(waitsFor({ ...row, status: 'discarded' }, both(OURS))).toBe(again);
+        expect(waitsFor({ ...row, likely_type: 'BDR' }, both(OURS))).toBe(again);
+        // No main one: it would go under none.
+        expect(waitsFor(row, both(null))).toBe(again);
+        // Its own is the main one: that is where it goes.
+        expect(waitsFor(row, both(THEIRS))).toBeNull();
+      });
+
+      test('heard with it again: it can be accepted', () => {
+        const row = { bound_to: THEIRS, scan_bound_to: THEIRS };
+        expect(waitsFor(row, both(OURS))).toBeNull();
+      });
+
+      test('its controller comes first when that is not in the schema either', () => {
+        const row = { bound_to: null, scan_bound_to: THEIRS };
+        expect(waitsFor(row, { main_controller: OURS })).toBe(first);
+      });
+
+      test('a device that is not for heating does not wait', () => {
+        const row = { bound_to: null, scan_bound_to: THEIRS, ventilation: true };
+        expect(waitsFor({ ...row, likely_type: 'REM' }, both(OURS))).toBeNull();
+      });
     });
 
     test('also a controller that is a 23:', () => {

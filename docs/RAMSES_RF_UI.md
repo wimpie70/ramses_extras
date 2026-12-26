@@ -762,6 +762,10 @@ Devices are accepted in order, so the schema is built right:
 Having another controller is not enough: `ramses_cc` would put the device under
 your main controller, without telling you.
 
+The same would happen after a restart, until the device is heard again. A device of
+another controller than the main one then says **Wait until RAMSES RF hears it with
+controller 01:… again.** Accept is back by itself once it is.
+
 RAMSES RF reloads when you accept a gateway. The devices that are not accepted yet
 disappear from the list then, and are back as soon as they are heard again.
 

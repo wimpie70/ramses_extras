@@ -368,7 +368,9 @@ behind a gear:
   A discarded device can still be accepted, with **Accept** under the
   **Discarded** filter. A heating device can only be accepted when the controller
   it was heard with is in the schema; `ramses_cc` would put it under the main
-  controller otherwise. A device of the schema's own owner that `ramses_cc` has
+  controller otherwise. After a restart, one of another controller than the main
+  one also waits until it is heard with that controller again. A device of the
+  schema's own owner that `ramses_cc` has
   no record of shows as accepted; it has no **Disable**, as `ramses_cc` cannot
   disable it.
   A blue bell on the tab gives the number of new devices to accept.

@@ -1,15 +1,18 @@
 """RAMSES RF UI - What must be accepted before a device can be.
 
-ramses_cc puts an accepted device under the controller it was heard with,
-or under its main controller when that one is not in the schema.  It does
-not check the order, so the panel does: the gateway (HGI) first, then a
-controller, then the heating devices of that controller.
+ramses_cc puts an accepted device under the controller it hears it with
+now, or under its main controller when it does not or when that one is
+not in the schema.  It does not check the order, so the panel does: the
+gateway (HGI) first, then a controller, then the heating devices of that
+controller.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Final
+
+from .const import SZ_MAIN_TCS
 
 SZ_OWNER: Final = "_owner"
 SZ_DISABLED: Final = "_disabled"
@@ -99,6 +102,23 @@ def schema_controllers(schema: Mapping[str, Any]) -> list[str]:
         for dev_id in schema
         if isinstance(dev_id, str) and dev_id.startswith(CONTROLLER_PREFIXES)
     ]
+
+
+def main_controller(schema: Mapping[str, Any], running: str | None) -> str | None:
+    """Return the controller ramses_cc puts a device under when in doubt.
+
+    That is when the scan does not have the device with a controller now,
+    as after a restart, until the device is heard again.
+
+    :param schema: The ramses_cc system schema.
+    :type schema: Mapping[str, Any]
+    :param running: The main controller ramses_rf uses now, if known.
+    :type running: str | None
+    :returns: The controller id, None when there is none.
+    :rtype: str | None
+    """
+    main = schema.get(SZ_MAIN_TCS)
+    return main if isinstance(main, str) and main else running
 
 
 def _active_gateways(

@@ -9,6 +9,7 @@ from custom_components.ramses_extras.features.ramses_rf_ui.accept_gate import (
     adoptable_owners,
     foreign_gateways,
     has_other_gateway,
+    main_controller,
     owner_choices,
     schema_controllers,
 )
@@ -116,6 +117,25 @@ def test_schema_controllers_are_those_with_an_entry() -> None:
     # Act / Assert
     assert schema_controllers(schema) == ["01:000001", "01:000002", "23:000003"]
     assert schema_controllers({}) == []
+
+
+@pytest.mark.parametrize(
+    ("schema", "running", "expected"),
+    [
+        ({"main_tcs": "01:000001"}, None, "01:000001"),
+        # The schema goes first, as in ramses_cc.
+        ({"main_tcs": "01:000001"}, "01:000002", "01:000001"),
+        ({}, "01:000002", "01:000002"),
+        ({"main_tcs": None}, "01:000002", "01:000002"),
+        ({"main_tcs": ""}, "01:000002", "01:000002"),
+        # Not one of the controllers: ramses_cc does not take the first.
+        ({"01:000001": {"_owner": "me"}}, None, None),
+    ],
+)
+def test_main_controller(
+    schema: dict[str, Any], running: str | None, expected: str | None
+) -> None:
+    assert main_controller(schema, running) == expected
 
 
 def test_owner_choices_default_to_me() -> None:

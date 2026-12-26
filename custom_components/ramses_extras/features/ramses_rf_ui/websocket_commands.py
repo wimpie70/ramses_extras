@@ -72,6 +72,7 @@ from .accept_gate import (
     adoptable_owners,
     foreign_gateways,
     has_other_gateway,
+    main_controller,
     owner_choices,
     root_owner,
     schema_controllers,
@@ -287,6 +288,9 @@ def ws_discovery_devices(
             "devices": devices,
             "accepted": accepted_roles(schema, devices),
             "controllers": schema_controllers(schema),
+            "main_controller": main_controller(
+                schema, _str_or_none(_safe(lambda: coordinator.client.tcs.id))
+            ),
             "owner": owner_choices(schema)[0],
             "owners": owner_choices(schema),
             "root_owner": root_owner(schema),
