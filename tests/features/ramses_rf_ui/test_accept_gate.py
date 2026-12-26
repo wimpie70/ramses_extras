@@ -1,8 +1,14 @@
 """Tests for what must be accepted first (ramses_rf_ui accept_gate)."""
 
+from typing import Any
+
+import pytest
+
 from custom_components.ramses_extras.features.ramses_rf_ui.accept_gate import (
     accepted_roles,
+    adoptable_owners,
     foreign_gateways,
+    has_other_gateway,
     owner_choices,
 )
 
@@ -166,3 +172,110 @@ def test_foreign_gateways_default_the_root_owner_to_me() -> None:
 
     # Act / Assert
     assert foreign_gateways(schema) == [{"id": "18:000001", "owner": "HomeG"}]
+
+
+def test_a_gateway_taken_out_of_the_pool_is_not_reported() -> None:
+    # Arrange: left out by hand, so another owner would not bring it back
+    schema = {
+        "_owner": "me",
+        "18:000001": {"_owner": "x", "_removed_from_pool": True},
+    }
+
+    # Act / Assert
+    assert foreign_gateways(schema) == []
+
+
+FOREIGN = {"_class": "HGI", "_owner": "neighbor"}
+
+
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [
+        ({"_owner": "me"}, True),
+        # no owner yet: ramses_cc listens with it until it is accepted
+        ({"_class": "HGI"}, True),
+        ({"_owner": "jan"}, False),
+        ({"_owner": "me", "_disabled": True}, False),
+        ({"_owner": "me", "_skipped": True}, False),
+        ({"_owner": "me", "_removed_from_pool": True}, False),
+    ],
+)
+def test_has_other_gateway_in_the_schema(
+    second: dict[str, Any], expected: bool
+) -> None:
+    # Arrange
+    schema = {"_owner": "me", "18:199999": FOREIGN, "18:000002": second}
+
+    # Act / Assert: also when that gateway is running
+    assert has_other_gateway(schema) is expected
+    assert has_other_gateway(schema, ["18:000002"]) is expected
+
+
+@pytest.mark.parametrize(
+    ("running", "expected"),
+    [
+        ([], False),
+        ([None], False),
+        (["18:149488"], True),
+        ([None, "18:199999", "18:149488"], True),
+        # the other owner's own, and ramses_rf's id for an unknown one
+        (["18:199999", "18:000730"], False),
+    ],
+)
+def test_has_other_gateway_that_is_only_running(
+    running: list[str | None], expected: bool
+) -> None:
+    # Arrange: the schema has no gateway but the other owner's
+    schema = {"_owner": "me", "18:199999": FOREIGN, "01:000001": {"_owner": "me"}}
+
+    # Act / Assert
+    assert has_other_gateway(schema, running) is expected
+
+
+def test_adoptable_owner_when_everything_has_the_gateways_owner() -> None:
+    # Arrange: the real case: schema "me", gateway and controller "HomeG"
+    schema = {
+        "_owner": "me",
+        "01:087800": {"_owner": "HomeG"},
+        "04:000001": {"_class": "TRV"},
+        "18:109940": {"_owner": "HomeG"},
+    }
+
+    # Act / Assert: also when the schema has no own owner, which is "me"
+    assert adoptable_owners(schema) == ["HomeG"]
+    del schema["_owner"]
+    assert adoptable_owners(schema) == ["HomeG"]
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        # the issue's case: a neighbour's gateway next to our own devices
+        {"01:000001": {"_owner": "me"}},
+        # a neighbour's gateway and controller, next to our own
+        {"01:000001": {"_owner": "me"}, "01:000002": {"_owner": "neighbor"}},
+        # only our gateway has the schema's own owner
+        {"18:000002": {"_owner": "me"}, "01:000002": {"_owner": "neighbor"}},
+        # a new installation: no device but the gateway has the name
+        {},
+        {"18:000002": {"_owner": "neighbor"}},
+        {"01:000001": {"_class": "CTL"}},
+        {"01:000001": {"_owner": "jan"}},
+    ],
+)
+def test_no_adoptable_owner_when_only_the_gateway_is_wrong(
+    others: dict[str, Any],
+) -> None:
+    # Arrange
+    schema = {"_owner": "me", "18:199999": FOREIGN, **others}
+
+    # Act / Assert
+    assert adoptable_owners(schema) == []
+
+
+def test_no_adoptable_owner_without_a_foreign_gateway() -> None:
+    # Arrange: only a neighbour's controller
+    schema = {"_owner": "me", "01:000001": {"_owner": "neighbor"}}
+
+    # Act / Assert
+    assert adoptable_owners(schema) == []
