@@ -663,14 +663,14 @@ describe('panel: not in the way of the user', () => {
   test('a settings form of another tab is not kept up to date', async () => {
     const { panel } = await open(openPanel, makeHass());
     const form = { isConnected: false };
-    panel._settings._form = form;
+    panel._settings._forms = [form];
 
     panel.hass = makeHass();
     expect(form.hass).toBeUndefined();
     form.isConnected = true;
     panel.hass = makeHass();
     expect(form.hass).toBeDefined();
-    panel._settings._form = null;
+    panel._settings._forms = [];
   });
 });
 

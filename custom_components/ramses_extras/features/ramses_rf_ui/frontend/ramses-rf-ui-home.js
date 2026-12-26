@@ -256,7 +256,7 @@ const HEARTBEAT = [
 ];
 
 // How long RAMSES RF may take to load before that is shown as an error.
-const RELOAD_MS = 60000;
+export const RELOAD_MS = 60000;
 // How soon to ask again meanwhile.
 export const RELOAD_RETRY_MS = 2000;
 
@@ -456,6 +456,10 @@ export const openItem = (host, hass, el) => {
   );
 };
 
+/** The gear that opens the settings of the panel, in a line of text. */
+export const gear = () =>
+  `<svg class="gear" viewBox="0 0 24 24" role="img" aria-label="Settings"><path d="${COG_PATH}"/></svg>`;
+
 /** Whether a zone is heating: as the integration reports it. */
 const isHeating = (r) =>
   !isNone(r.climate?.state) && r.climate?.attributes?.hvac_action === "heating";
@@ -470,8 +474,8 @@ const EDIT_PATH =
   "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
 const DELETE_PATH =
   "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
-// mdi:cog, for the zone's devices.
-const DEVICE_PATH =
+// mdi:cog, for the zone's devices and the settings of the panel.
+export const COG_PATH =
   "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 " +
   "15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 " +
   "19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 " +
@@ -886,7 +890,7 @@ const zoneBox = (hass, zone, opts = {}) => {
   const editDevice = zone.devices.some((d) => !d.learned)
     ? `<button class="tool-btn edit" data-edit-devices="${key}"
           title="Edit a device of this zone" aria-label="Edit device">${toolIcon(
-            DEVICE_PATH,
+            COG_PATH,
           )}<span class="tool-label">Edit device</span></button>`
     : "";
   const zoneTools = zone.learned
@@ -1543,7 +1547,7 @@ export const assignDialog = (hass, tree, a) => {
           a.from
             ? " <b>Take out of zone</b> moves it to the orphans (orphans_heat), out of every zone."
             : ""
-        } This changes the system schema, as Settings → System schema does,
+        } This changes the system schema, as ${gear()} → System schema does,
           and RAMSES RF reloads to apply it.${" Only the schema changes: nothing is sent to the controller or the device."}</p>
         ${dialogError(a)}
         <div class="dialog-actions">
@@ -1642,7 +1646,7 @@ export const addZoneDialog = (hass, tree, a) => {
         </label>
         <p class="muted">For a zone that was not detected automatically.
           The zone starts empty; put its sensor and valves in it
-          afterwards. This changes the system schema, as Settings →
+          afterwards. This changes the system schema, as ${gear()} →
           System schema does, and RAMSES RF reloads to apply it.${" Only the schema changes: nothing is sent to the controller or the device. The controller does not get this zone."}</p>
         ${dialogError(a)}
         ${dialogActions("addzone", a, "Add zone")}
@@ -2181,7 +2185,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   return parts.length
     ? `<div class="home">${parts.join("")}</div>${dialog}`
     : `<p class="empty">No heating system found yet. Configure one in
-        Settings → System schema, or wait for the controller to be seen.</p>`;
+        ${opts.editable ? "" : "RAMSES RF UI → "}${gear()} → System schema, or wait for the controller to be seen.</p>`;
 };
 
 /** Styles of the home view, also for use outside the panel. */
@@ -2189,6 +2193,9 @@ export const HOME_STYLE = `
   .spacer { flex: 1; }
   .mono { font-family: var(--ha-font-family-code, monospace); }
   .muted { color: var(--secondary-text-color); font-size: 12px; }
+  .gear {
+    width: 1.25em; height: 1.25em; vertical-align: -.27em; fill: currentColor;
+  }
   .name-mismatch { color: var(--warning-color, #ffa600); font-size: 12px; margin-top: 4px; }
   .name-mark {
     display: inline-flex; vertical-align: middle; margin-left: 5px; flex: none;
