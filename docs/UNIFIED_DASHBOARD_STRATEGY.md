@@ -275,6 +275,7 @@ still open.
 | 2c | [ ] Admin levels — decide what non-admin users see; panel is admin-only end-to-end today | open (design first) | — | — | — |
 | 2d | [ ] Config-space constructs in topology view — areas, virtual sensors, DIY valves next to schema devices | open | — | — | — |
 | 2e | [ ] Translations/i18n for the panel — decide the machinery early, before strings accumulate | open | — | — | — |
+| 2f | [ ] Ventilation control interaction — enrich Airflow & comfort (CO2 resolution fix, comfort temp `param_75`, filter remaining/dirty, override timer) and make Areas & control operational: dehumidify/CO2/temp control toggles + active badges + key knobs (RH min/max, CO2 threshold, desired speed). Deep 2411/params editing deliberately stays in the `<hvac-fan-card>` zoom — no duplicate maintenance. Non-admin read-only rendering deferred to 2c | W | 2a | #425 | — |
 
 ### Phase 3 — unified configuration
 
