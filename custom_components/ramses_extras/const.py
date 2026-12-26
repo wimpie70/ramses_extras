@@ -8,6 +8,11 @@ from typing import Any, Callable
 
 DOMAIN = "ramses_extras"
 
+# Top-level hass.data key marking a config-entry reload in progress.
+# It cannot live in hass.data[DOMAIN]: unload pops that whole dict
+# before the unload callbacks run, so nothing there survives a reload.
+RELOAD_PENDING_KEY = "ramses_extras_reload_pending"
+
 # Get the integration directory
 INTEGRATION_DIR = Path(__file__).parent
 
