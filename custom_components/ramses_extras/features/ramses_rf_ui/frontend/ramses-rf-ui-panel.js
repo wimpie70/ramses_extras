@@ -3734,6 +3734,56 @@ class RamsesRfUiPanel extends HTMLElement {
         this._openZoom(b.dataset.zoomFan);
       }),
     );
+    root.querySelectorAll("[data-fan-toggle]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._hass?.callService("switch", "toggle", {
+          entity_id: b.dataset.fanToggle,
+        });
+      }),
+    );
+    root.querySelectorAll("[data-area-toggle]").forEach((b) =>
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        // Optimistic: the write is the truth, so show it at once
+        // instead of waiting for the reload and the tree round-trip.
+        const wasOn = b.dataset.areaOn === "1";
+        const row = b.closest(".air-row");
+        const flip = (on) => {
+          b.dataset.areaOn = on ? "1" : "0";
+          b.textContent = on ? "on" : "off";
+          b.classList.toggle("on", on);
+          row?.classList.toggle("area-off", !on);
+        };
+        flip(!wasOn);
+        // Patch the cached tree too: a redraw before the refetch
+        // otherwise renders the stale flag and reverts the flip.
+        const fanNode = (this._tree?.ventilation ?? []).find(
+          (f) => f.id === b.dataset.areaDevice,
+        );
+        const areaNode = fanNode?.areas?.find(
+          (a) => (a.area_id || a.source_id) === b.dataset.areaId,
+        );
+        if (areaNode) areaNode.enabled = !wasOn;
+        b.disabled = true;
+        try {
+          await this._hass?.callWS({
+            type: "ramses_extras/sensor_control/set_area_enabled",
+            device_id: b.dataset.areaDevice,
+            area_id: b.dataset.areaId,
+            enabled: !wasOn,
+          });
+          // The write lands in the options at once, but the control
+          // features reload on it — fetch the fresh tree a few times
+          // while the reload settles.
+          for (const delay of [2000, 5000])
+            setTimeout(() => this._load(), delay);
+        } catch {
+          flip(wasOn);
+          b.disabled = false;
+        }
+      }),
+    );
     root.querySelectorAll("[data-close-zoom]").forEach((b) =>
       b.addEventListener("click", () => this._closeZoom()),
     );

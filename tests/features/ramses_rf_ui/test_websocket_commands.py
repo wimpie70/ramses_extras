@@ -1621,6 +1621,11 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
         "sensor.bath_temp": SimpleNamespace(state="22.1"),
         "sensor.bath_rh": SimpleNamespace(state="68"),
         "sensor.bath_co2": SimpleNamespace(state="810"),
+        "switch.dehumidify_32_153289": SimpleNamespace(state="on"),
+        "number.relative_humidity_minimum_32_153289": SimpleNamespace(state="40"),
+        "number.relative_humidity_maximum_32_153289": SimpleNamespace(state="60"),
+        "number.co2_threshold_32_153289": SimpleNamespace(state="800"),
+        "select.temp_control_desired_speed_32_153289": SimpleNamespace(state="medium"),
     }
     hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
     conn = _FakeConnection()
@@ -1638,3 +1643,9 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     assert fan["areas"][0]["humidity_entity"] == "sensor.bath_rh"
     assert fan["control"]["control_mode"] == "manual_override"
     assert fan["control"]["resolved_command"] == "fan_high"
+    # The control-row knobs land in the tree next to their switches.
+    assert "switch.dehumidify_32_153289" in fan["entities"]
+    assert "number.relative_humidity_minimum_32_153289" in fan["entities"]
+    assert "number.relative_humidity_maximum_32_153289" in fan["entities"]
+    assert "number.co2_threshold_32_153289" in fan["entities"]
+    assert "select.temp_control_desired_speed_32_153289" in fan["entities"]

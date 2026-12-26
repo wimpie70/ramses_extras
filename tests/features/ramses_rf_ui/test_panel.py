@@ -240,3 +240,50 @@ async def test_stop_removes_everything() -> None:
         assert fe.fe.remove_extra_js_url.call_count == 2
         fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
     assert web.as_dict() == {"panel_domain": None, "js_urls": []}
+
+
+async def test_stop_keeps_the_panel_while_a_reload_is_pending() -> None:
+    # Arrange: a started panel manager, with the reload flag on
+    hass = _hass([_cc_entry()])
+    web = RamsesRfUi(hass, _extras_entry())
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data["frontend_panels"] = {PANEL_URL_PATH: object()}
+        hass.data["ramses_extras_reload_pending"] = True
+
+        # Act
+        web.async_stop()
+
+        # Assert: the panel is not removed
+        assert not fe.fe.async_remove_panel.called
+
+
+async def test_stop_removes_the_panel_without_a_reload() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    web = RamsesRfUi(hass, _extras_entry())
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data["frontend_panels"] = {PANEL_URL_PATH: object()}
+
+        # Act
+        web.async_stop()
+
+        # Assert
+        assert fe.fe.async_remove_panel.called
+
+
+async def test_sync_adopts_the_panel_that_survived_a_reload() -> None:
+    # Arrange: the panel still registered from before the reload
+    hass = _hass([_cc_entry()])
+    hass.data["frontend_panels"] = {PANEL_URL_PATH: object()}
+    hass.data["ramses_extras_reload_pending"] = True
+    web = RamsesRfUi(hass, _extras_entry())
+    with _Frontend() as fe:
+        # Act
+        await web.async_start()
+
+        # Assert: no remove, no re-register, but the domain is adopted
+        assert not fe.fe.async_remove_panel.called
+        assert not fe.pc.async_register_panel.called
+        assert web._panel_domain == "ramses_cc"

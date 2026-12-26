@@ -399,6 +399,12 @@ _EXTRAS_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
     "switch.temp_control_{slug}",
     "binary_sensor.temp_control_active_{slug}",
     "sensor.temp_control_status_{slug}",
+    # The knobs of the control rows: the day-to-day settings next to
+    # their toggles. Deeper tuning stays in the fan card's settings.
+    "number.relative_humidity_minimum_{slug}",
+    "number.relative_humidity_maximum_{slug}",
+    "number.co2_threshold_{slug}",
+    "select.temp_control_desired_speed_{slug}",
 )
 
 

@@ -1398,6 +1398,32 @@ const fanStateWith = (hass, fan, text) => {
   return id ? (hass.states[id] ?? null) : null;
 };
 
+/**
+ * The state of a fan's own entity for the suffix, or — when the fan
+ * itself does not report it — of the same reading on one of its sensor
+ * devices. A ClimaRad/Orcon fan can have no CO2 of its own while its
+ * bound CO2 sensor reports it fine.
+ */
+const fanAirState = (hass, fan, suffix) => {
+  const own = fanState(hass, fan, suffix);
+  if (own && !isNone(own.state)) return own;
+  for (const dev of [...(fan.sensors ?? []), ...(fan.remotes ?? [])]) {
+    const id = (dev.entities ?? []).find((eid) => eid.endsWith(suffix));
+    const s = id ? hass.states[id] : null;
+    if (s && !isNone(s.state)) return s;
+  }
+  return own ?? null;
+};
+
+/** The entity of a fan ending in the suffix, preferring exact fan-owned ids. */
+const fanEntity = (hass, fan, suffix, preferPrefix = null) => {
+  const ids = (fan.entities ?? []).filter((eid) => eid.endsWith(suffix));
+  if (!ids.length) return null;
+  const pick = preferPrefix ? ids.find((eid) => eid.startsWith(preferPrefix)) : null;
+  const id = pick ?? ids[0];
+  return hass.states[id] ?? null;
+};
+
 const FAN_AIR_ROWS = [
   ["Supply", "_supply_temp", "temp"],
   ["Exhaust", "_exhaust_temp", "temp"],
@@ -1423,13 +1449,45 @@ const airValue = (state, kind) => {
  */
 const airflowBlock = (hass, fan) => {
   const rows = FAN_AIR_ROWS.map(([labelText, suffix, kind]) => {
-    const s = fanState(hass, fan, suffix);
+    const s = fanAirState(hass, fan, suffix);
     const value = airValue(s, kind);
     if (!s || value === null) return "";
     return `<div class="air-row" data-more-info="${esc(s.entity_id)}">
         <span class="muted">${labelText}</span><span class="air-val">${value}</span>
       </div>`;
   }).join("");
+  const comfort = fanEntity(hass, fan, "_param_75", "number.");
+  const comfortRow =
+    comfort && !isNone(comfort.state) && num(comfort.state) !== null
+      ? `<div class="air-row" data-more-info="${esc(comfort.entity_id)}"
+          title="Comfort temperature (2411 parameter 0x75)">
+        <span class="muted">Comfort temp</span><span class="air-val">${fmtTemp(num(comfort.state))}</span>
+      </div>`
+      : "";
+  // Prefer the fan's own days-remaining entity over the percent variant
+  // ramses_cc also exposes as sensor.fan_<id>_filter_remaining.
+  const slug = fan.id.replace(":", "_").toLowerCase();
+  const filter = fanEntity(hass, fan, "_filter_remaining", `sensor.${slug}_`);
+  const filterDirty = fanEntity(hass, fan, "_filter_dirty");
+  const dirty = filterDirty && filterDirty.state === "on";
+  const filterRow =
+    filter && !isNone(filter.state)
+      ? `<div class="air-row${dirty ? " air-warn" : ""}" data-more-info="${esc(filter.entity_id)}"
+          title="${dirty ? "The filter is dirty — replace or clean it" : "Days left until filter replacement"}">
+        <span class="muted">Filter</span><span class="air-val">${esc(
+          label(hass, filter, null, filter.state),
+        )}${dirty ? " ⚠" : ""}</span>
+      </div>`
+      : "";
+  const override = fanEntity(hass, fan, "_remaining_mins");
+  const overrideMins = override && !isNone(override.state) ? num(override.state) : null;
+  const overrideRow =
+    overrideMins
+      ? `<div class="air-row" data-more-info="${esc(override.entity_id)}"
+          title="A manual override is active — the fan returns to automatic when this ends">
+        <span class="muted">Override</span><span class="air-val">${Math.round(overrideMins)} min left</span>
+      </div>`
+      : "";
   const bypass = fanState(hass, fan, "_bypass_position");
   const bypassRow =
     bypass && !isNone(bypass.state)
@@ -1439,13 +1497,157 @@ const airflowBlock = (hass, fan) => {
         )}</span>
       </div>`
       : "";
-  if (!rows.trim() && !bypassRow) return "";
+  const extra = `${comfortRow}${filterRow}${overrideRow}`;
+  if (!rows.trim() && !bypassRow && !extra) return "";
   return `<div class="zone air-block">
       <div class="zone-head"><div>
         <div class="zone-name">Airflow &amp; comfort</div>
       </div></div>
-      <div class="air-grid">${rows}${bypassRow}</div>
+      <div class="air-grid">${rows}${comfortRow}${filterRow}${overrideRow}${bypassRow}</div>
     </div>`;
+};
+
+/**
+ * One control feature of a fan as an operational row: its toggle, an
+ * active badge when it is driving the fan, and its day-to-day knob.
+ * The knob opens the entity's more-info dialog, where Home Assistant
+ * gives the number input or the speed dropdown — deeper tuning stays
+ * in the fan card's settings.
+ */
+const CONTROL_ROWS = [
+  {
+    labelText: "Dehumidify",
+    switchSuffix: "switch.dehumidify_",
+    activeSuffix: "binary_sensor.dehumidifying_active_",
+    knobSuffixes: ["number.relative_humidity_minimum_", "number.relative_humidity_maximum_"],
+    knobKind: "pct-range",
+  },
+  {
+    labelText: "CO2 control",
+    switchSuffix: "switch.co2_control_",
+    activeSuffix: "binary_sensor.co2_active_",
+    knobSuffixes: ["number.co2_threshold_"],
+    knobKind: "ppm",
+  },
+  {
+    labelText: "Temp control",
+    switchSuffix: "switch.temp_control_",
+    activeSuffix: "binary_sensor.temp_control_active_",
+    knobSuffixes: ["select.temp_control_desired_speed_"],
+    knobKind: "select",
+  },
+];
+
+/** The state of the fan entity whose id starts with the prefix. */
+const fanPrefixed = (hass, fan, prefix) => {
+  const id = (fan.entities ?? []).find((eid) => eid.startsWith(prefix));
+  return id ? (hass.states[id] ?? null) : null;
+};
+
+/** The knob text of a control row, with the entities it comes from. */
+const knobCell = (hass, fan, row) => {
+  const states = row.knobSuffixes
+    .map((prefix) => fanPrefixed(hass, fan, prefix))
+    .filter(Boolean);
+  if (!states.length) return "";
+  if (row.knobKind === "pct-range" && states.length === 2) {
+    const [lo, hi] = states;
+    const loV = isNone(lo.state) ? null : num(lo.state);
+    const hiV = isNone(hi.state) ? null : num(hi.state);
+    if (loV === null || hiV === null) return "";
+    return `<span class="ctl-knob" data-more-info="${esc(lo.entity_id)}"
+        title="Humidity range — open to adjust (minimum, then maximum)">${loV.toFixed(0)}–${hiV.toFixed(0)}%</span>`;
+  }
+  const s = states[0];
+  if (isNone(s.state)) return "";
+  const text =
+    row.knobKind === "ppm"
+      ? `${Math.round(num(s.state) ?? 0)} ppm`
+      : esc(words(s.state));
+  return `<span class="ctl-knob" data-more-info="${esc(s.entity_id)}"
+      title="${row.knobKind === "ppm" ? "CO2 threshold — open to adjust" : "Desired speed — open to change"}">${text}</span>`;
+};
+
+/**
+ * The operational control rows of a fan: dehumidify, CO2 and temp
+ * control, each with its toggle and state. Only rows whose feature is
+ * enabled — its switch exists — appear.
+ */
+const controlRows = (hass, fan) =>
+  CONTROL_ROWS.map((row) => {
+    const sw = fanPrefixed(hass, fan, row.switchSuffix);
+    if (!sw) return "";
+    const on = sw.state === "on";
+    const active = fanPrefixed(hass, fan, row.activeSuffix);
+    const busy = active && active.state === "on";
+    return `<div class="ctl-row">
+      <button class="ctl-toggle${on ? " on" : ""}" data-fan-toggle="${esc(sw.entity_id)}"
+        title="${on ? "Switch off" : "Switch on"} — the fan stays under this control while it is on">
+        ${esc(row.labelText)}</button>
+      ${busy ? '<span class="ctl-active" title="This control is driving the fan speed now">active</span>' : ""}
+      ${knobCell(hass, fan, row)}
+    </div>`;
+  }).join("");
+
+/**
+ * The keys that mark an area as a trigger of what the fan does now:
+ * the sources of the arbiter's active demands — an overrun slot is
+ * "humidity_overrun:<area key>" — plus the trigger attributes of the
+ * control features' status entities, the same attributes the fan card
+ * reads. Boost demands themselves carry no area linkage
+ * (source_id is just "humidity_control"), so without these attributes
+ * a triggering area would never highlight.
+ */
+const triggerKeys = (hass, fan) => {
+  const keys = new Set();
+  const add = (v) => {
+    if (typeof v === "string" && v) keys.add(v);
+  };
+  const addList = (list) => {
+    if (Array.isArray(list)) list.forEach(add);
+  };
+  for (const d of fan.control?.active_demands ?? []) {
+    add(d.source_id);
+    const m = /^humidity_overrun:(.+)$/.exec(d.source_id ?? "");
+    if (m) add(m[1]);
+  }
+  const attrsOf = (prefix) => fanPrefixed(hass, fan, prefix)?.attributes ?? {};
+  const dehum = attrsOf("binary_sensor.dehumidifying_active_");
+  add(dehum.active_trigger_area_id);
+  add(dehum.active_trigger_source_id);
+  addList(dehum.active_trigger_source_ids);
+  addList(dehum.active_trigger_entity_ids);
+  for (const prefix of ["sensor.co2_zone_status_", "sensor.temp_control_status_"]) {
+    const attrs = attrsOf(prefix);
+    add(attrs.active_trigger_source_id);
+    addList(attrs.active_trigger_source_ids);
+    addList(attrs.active_trigger_entity_ids);
+    addList(attrs.triggered_zone_ids);
+    for (const t of attrs.triggered_sources ?? []) {
+      if (typeof t === "string") add(t);
+      else if (t && typeof t === "object") {
+        add(t.area_id);
+        add(t.source_id);
+        add(t.zone_id);
+        add(t.entity_id);
+      }
+    }
+  }
+  keys.delete("indoor");
+  return keys;
+};
+
+/** Whether an area is one of the fan's current triggers. */
+const areaIsTrigger = (area, keys) => {
+  const own = [
+    area.area_id,
+    area.source_id,
+    area.zone_id,
+    area.temperature_entity,
+    area.humidity_entity,
+    area.co2_entity,
+  ].filter(Boolean);
+  return own.some((id) => keys.has(id));
 };
 
 /**
@@ -1453,27 +1655,44 @@ const airflowBlock = (hass, fan) => {
  * what the fan speed arbiter is doing. An area that is driving the fan
  * speed right now is highlighted.
  */
-const areasBlock = (hass, fan) => {
-  const areas = (fan.areas ?? []).filter((a) => a?.enabled !== false);
+const areasBlock = (hass, fan, opts = {}) => {
+  // Disabled areas are configuration, not operation: they show greyed
+  // in edit mode, where the rest of the management chrome is too.
+  const areas = (fan.areas ?? []).filter(
+    (a) => a?.enabled !== false || opts.editable,
+  );
   const control = fan.control ?? null;
-  const demands = control?.active_demands ?? [];
+  const keys = triggerKeys(hass, fan);
   const rows = areas
     .map((a) => {
-      const active = demands.some(
-        (d) => d.source_id && d.source_id === (a.source_id ?? a.area_id),
-      );
+      const off = a?.enabled === false;
+      const active = !off && areaIsTrigger(a, keys);
       const cells = [
         airValue(hass.states[a.temperature_entity], "temp"),
         airValue(hass.states[a.humidity_entity], "pct"),
         a.area_co2_enabled ? airValue(hass.states[a.co2_entity], "ppm") : null,
       ].filter(Boolean);
-      return `<div class="air-row${active ? " area-active" : ""}"${
-        active ? ' title="This area is driving the fan speed now"' : ""
-      }>
+      const areaKey = a.area_id || a.source_id || "";
+      const toggle = opts.editable
+        ? `<button class="ctl-toggle area-toggle${off ? "" : " on"}"
+            data-area-toggle data-area-device="${esc(fan.id)}" data-area-id="${esc(areaKey)}"
+            data-area-on="${off ? "0" : "1"}"
+            title="${off ? "Enable" : "Disable"} this area in the sensor_control settings">
+            ${off ? "off" : "on"}</button>`
+        : "";
+      return `<div class="air-row${active ? " area-active" : ""}${off ? " area-off" : ""}"
+        title="${
+          active
+            ? "This area is driving the fan speed now"
+            : off
+              ? "This area is disabled in the sensor_control settings"
+              : ""
+        }">
         <span class="muted">${esc(
           a.label || a.area_id || a.source_id || "Area",
-        )}</span>
+        )}${off && !opts.editable ? ' <span class="area-off-mark">off</span>' : ""}</span>
         <span class="air-val">${cells.join(" · ") || NONE}</span>
+        ${toggle}
       </div>`;
     })
     .join("");
@@ -1489,13 +1708,15 @@ const areasBlock = (hass, fan) => {
     : control?.resolved_command
       ? `<div class="muted area-note">${esc(words(control.resolved_command))}</div>`
       : "";
-  if (!rows && !note) return "";
+  const ctl = controlRows(hass, fan);
+  if (!rows && !note && !ctl) return "";
   return `<div class="zone air-block">
       <div class="zone-head"><div>
         <div class="zone-name">Areas &amp; control</div>
         <div class="muted">sensor_control</div>
       </div></div>
-      <div class="air-grid">${rows}</div>
+      ${ctl ? `<div class="ctl-rows">${ctl}</div>` : ""}
+      ${rows ? `<div class="air-grid">${rows}</div>` : ""}
       ${note}
     </div>`;
 };
@@ -1575,7 +1796,7 @@ const fanCard = (hass, fan, opts = {}) => {
   const rows = devices
     .map((d) => deviceRow(hass, d, edit ? "rename" : null))
     .join("");
-  const blocks = `${airflowBlock(hass, fan)}${areasBlock(hass, fan)}`;
+  const blocks = `${airflowBlock(hass, fan)}${areasBlock(hass, fan, { editable: edit })}`;
   return `<section class="system fan-system">
       <div class="system-head ${main ? "click" : ""}" ${moreInfo(main)}>
         <span class="dtype big-type">${esc(fan.type || "FAN")}</span>
@@ -2895,6 +3116,24 @@ export const HOME_STYLE = `
     gap: 8px; font-size: 13px; padding: 2px 0;
   }
   .air-row[data-more-info] { cursor: pointer; }
+  .ctl-rows { padding: 6px 10px; display: flex; flex-direction: column; gap: 6px;
+    border-bottom: 1px solid var(--divider-color, #333); }
+  .ctl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ctl-toggle { border: 1px solid var(--divider-color, #555); background: none;
+    color: var(--primary-text-color); border-radius: 12px; padding: 2px 10px;
+    font-size: 0.85em; cursor: pointer; opacity: 0.75; }
+  .ctl-toggle.on { border-color: var(--primary-color); color: var(--primary-color);
+    opacity: 1; font-weight: 500; }
+  .ctl-toggle:active { transform: scale(0.96); }
+  .ctl-active { font-size: 0.72em; color: var(--primary-color); text-transform: uppercase;
+    letter-spacing: 0.04em; }
+  .ctl-knob { font-size: 0.85em; color: var(--secondary-text-color); cursor: pointer;
+    border-bottom: 1px dashed var(--divider-color, #555); }
+  .air-warn .air-val { color: var(--error-color, #db4437); }
+  .air-row.area-off { opacity: 0.45; }
+  .area-off-mark { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--secondary-text-color); }
+  .area-toggle { margin-left: auto; font-size: 0.75em; padding: 1px 8px; }
   .air-val { font-weight: 500; }
   .air-row.area-active .air-val, .air-row.area-active .muted { color: var(--primary-color); }
   .area-note { padding-top: 4px; }
