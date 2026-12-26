@@ -23,6 +23,7 @@ const WS = 'ramses_extras/ramses_rf_ui';
 const POLL = 'ramses_debugger_default_poll_ms';
 const DEBUGGER = 'Ramses Debugger';
 const FEATURES = 'Enable/Disable Features';
+const HEATING = 'Heating Control';
 const OTHER_OPTIONS = ['config', 'packet_log'];
 const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
 
@@ -94,7 +95,8 @@ const answer = (flow, body) => {
     flow.step = step.step_id;
     return step;
   };
-  const form = (id, data_schema) => go({ type: 'form', step_id: id, data_schema, errors: null });
+  const form = (id, data_schema, more) =>
+    go({ type: 'form', step_id: id, data_schema, errors: null, ...more });
   if (body.next_step_id) {
     if (!flow.step.match(/init|main_menu/)) throw refuse({ message: 'User input malformed' });
     const id = body.next_step_id;
@@ -107,7 +109,13 @@ const answer = (flow, body) => {
     flow.features = body.features;
     if (body.features.includes('device_simulator'))
       return form('device_simulator_warning', [field('acknowledge', false, { type: 'boolean' })]);
-    return form('confirm', []);
+    const lines = FEATURE_OPTIONS.filter(
+      ({ value }) => on.has(value) !== body.features.includes(value)
+    ).map(
+      ({ value, label }) =>
+        `- ${label.split(' - ')[0]} (${value}): ${on.has(value) ? 'DISABLED' : 'ENABLED'}`
+    );
+    return form('confirm', [], { description_placeholders: { info: lines.join('\n') } });
   }
   if (flow.step === 'confirm') {
     if (String(flow.features) !== String([...on])) modified += 1;
@@ -143,11 +151,12 @@ const callApi = async (method, path, body) => {
   return { ...step, flow_id: id };
 };
 
-const localize = (key) => {
+const localize = (key, placeholders = {}) => {
   const [, domain, , ...path] = key.split('.');
   // Those of ramses_cc: only that they are asked from ramses_cc.
   if (domain === 'ramses_cc') return path[0] === 'step' ? `cc ${path.at(-1)}` : '';
-  return path.reduce((texts, name) => texts?.[name], TEXTS) ?? '';
+  const text = path.reduce((texts, name) => texts?.[name], TEXTS) ?? '';
+  return text.replace(/\{(\w+)\}/g, (all, name) => placeholders[name] ?? all);
 };
 
 const makeHass = () => ({
@@ -284,7 +293,7 @@ describe('The list of the settings', () => {
       'Advanced Settings',
       'Hvac Fan Card',
       DEBUGGER,
-      'Heating',
+      HEATING,
       'cc config',
       'cc packet_log',
     ]);
@@ -480,7 +489,7 @@ describe('A section of Ramses Extras', () => {
       FEATURES,
       'Advanced Settings',
       'Hvac Fan Card',
-      'Heating',
+      HEATING,
       'cc config',
       'cc packet_log',
     ]);
@@ -491,7 +500,8 @@ describe('A section of Ramses Extras', () => {
     await click(gear());
     expect(heading()).toBe(FEATURES);
     const { select } = form('features').schema[0].selector;
-    expect(select).toEqual({ options: FEATURE_OPTIONS, multiple: true, mode: 'list' });
+    expect(select).toMatchObject({ multiple: true, mode: 'list' });
+    expect(select.options.map((o) => o.value)).toEqual(FEATURE_OPTIONS.map((o) => o.value));
     expect($('.settings .description')).toBeNull();
     expect($$('.settings .field-name')).toHaveLength(0);
     // For who cannot see the page, the group still has its name.
@@ -507,11 +517,35 @@ describe('A section of Ramses Extras', () => {
     expect($$('.settings .field-name').length).toBeGreaterThan(1);
   });
 
-  test('of the RAMSES RF UI feature is named Heating, without an introduction', async () => {
-    await openSection('Heating');
+  test('of the features has the RAMSES RF UI one as Heating Control', async () => {
+    await open();
+    await click(gear());
+    const { options } = form('features').schema[0].selector.select;
+    const others = FEATURE_OPTIONS.filter((o) => o.value !== 'ramses_rf_ui');
+    expect(options.filter((o) => o.value !== 'ramses_rf_ui')).toEqual(others);
+    // Who has no heating must not lose the page by taking it off.
+    expect(options.find((o) => o.value === 'ramses_rf_ui').label).toBe(
+      'Heating Control - Heating and its dashboard card. Turned off, this whole page is gone ' +
+        'too (temporary, until the transition to the general UI is complete)'
+    );
+
+    // Also where it is asked about, and what is sent is not another name.
+    fill('features', ['hvac_fan_card', 'ramses_debugger']);
+    await click(tab('home'));
+    expect(changes()).toEqual(['Heating Control: off']);
+    await say('Keep editing');
+    await click(save());
+    expect(heading()).toBe('Confirm Feature Removal');
+    expect(words($('.settings .description'))).toBe('- Heating Control (ramses_rf_ui): DISABLED');
+    expect([...flows.values()].at(-1).features).toEqual(['hvac_fan_card', 'ramses_debugger']);
+    expect(words($('.settings'))).not.toContain('RAMSES RF UI');
+  });
+
+  test('of the RAMSES RF UI feature is named so too, without an introduction', async () => {
+    await openSection(HEATING);
     expect(started.at(-1)).toBe('ramses_extras');
     expect([...flows.values()].at(-1).step).toBe('feature_ramses_rf_ui');
-    expect(heading()).toBe('Heating');
+    expect(heading()).toBe(HEATING);
     expect(words($('.settings'))).not.toContain('RAMSES RF UI');
     expect($('.settings .description')).toBeNull();
     // It has more than one switch: each says what it is for.
@@ -521,7 +555,7 @@ describe('A section of Ramses Extras', () => {
     ]);
     fill('ramses_rf_ui_card', false);
     await click(tab('home'));
-    expect(words(dialog())).toContain('Changed in Heating, but not saved yet:');
+    expect(words(dialog())).toContain('Changed in Heating Control, but not saved yet:');
     await say('Discard');
   });
 

@@ -102,6 +102,42 @@ const DEBUG_PAGES = {
 const DEBUG_SETTINGS = "debugger-settings";
 
 const FAN_ICON = PARTS.ventilation.icon;
+// RAMSES RF UI is the name of this whole page. In its settings the feature of
+// that name is the heating, next to Humidity Control and the others.
+const HEATING = "Heating Control";
+
+/** A step of the options of Ramses Extras, with that name for the feature. */
+const withHeating = (step) => {
+  const info = step.description_placeholders?.info;
+  const rename = (option) =>
+    option.value === "ramses_rf_ui"
+      ? {
+          ...option,
+          label:
+            `${HEATING} - Heating and its dashboard card. ` +
+            "Turned off, this whole page is gone too (temporary, until the " +
+            "transition to the general UI is complete)",
+        }
+      : option;
+  return {
+    ...step,
+    ...(info && {
+      description_placeholders: {
+        ...step.description_placeholders,
+        info: info.replaceAll("RAMSES RF UI", HEATING),
+      },
+    }),
+    ...(step.step_id === "features" && {
+      data_schema: step.data_schema.map((field) => {
+        const select = field.selector?.select;
+        if (!select) return field;
+        const options = select.options.map(rename);
+        return { ...field, selector: { select: { ...select, options } } };
+      }),
+    }),
+  };
+};
+
 /** The options of Ramses Extras, for the settings: see CC_SETTINGS. */
 const EXTRAS_SETTINGS = {
   domain: "ramses_extras",
@@ -131,8 +167,8 @@ const EXTRAS_SETTINGS = {
     "feature_ramses_debugger",
   ]),
   endsInMenu: true,
-  // The page itself is named RAMSES RF UI.
-  names: { feature_ramses_rf_ui: PARTS.heating.name },
+  names: { feature_ramses_rf_ui: HEATING },
+  asShown: withHeating,
   bare: new Set(["features", "feature_ramses_rf_ui"]),
   asks: { features: "confirm" },
   // "Feature: Ramses Debugger" is in a list of only those.

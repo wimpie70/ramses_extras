@@ -156,7 +156,8 @@ const NEEDS_A_CHANGE = new Set([
  * its menu says before the name of each section, `names` for a section that
  * has another name here, `bare` for a step without its introduction, and
  * without a name for its field when it has only one, `asks` for a step that
- * is followed by one that only asks whether to go on.
+ * is followed by one that only asks whether to go on, `asShown` for what is
+ * changed in a step before it is shown.
  */
 const CC_SETTINGS = {
   domain: DOMAIN,
@@ -1038,7 +1039,7 @@ export class SettingsView {
       this._step?.step_id === step.step_id &&
       Object.keys(step.errors ?? {}).length > 0;
     this._flowId = step.flow_id ?? this._flowId;
-    this._step = step;
+    this._step = this._source.asShown?.(step) ?? step;
     if (step.type === "form") {
       this._data = initialData(step.data_schema);
       if (!refused) this._loaded = this._data;
