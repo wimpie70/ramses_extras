@@ -468,10 +468,12 @@ instead. Turned off, it is the page above again.
 - It opens on an **Overview** with a box for each component. A box with a problem
   has a red edge. Tap it to open the component.
   - _Heating_: zones heating, hot water, new devices, and faked sensors that are
-    not detected.
+    not detected. On a big screen also every zone with its temperature, by
+    controller, with an orange flame when it is heating.
   - _Ventilation_: the speed and air of the fan. With several fans: how many, and
     the worst CO₂ and humidity.
-  - _Gateways_: how many, and whether they are connected.
+  - _Gateways_: how many, and whether they are connected. On a big screen each one
+    by name.
   - _Debugger_: errors, warnings and messages.
 - A component is only there when you have it: heating and ventilation with devices,
   the debugger with its feature on. The gateways are always there.
@@ -485,9 +487,10 @@ instead. Turned off, it is the page above again.
 - The gear also has the options of **Ramses Extras**: turn features on and off, the
   advanced settings, and those of each feature. In the debugger it opens only the
   settings of the debugger.
-- **Open on the page I used last**, in the settings, opens the page you had open the
-  last time instead of the overview. It is kept in the browser, so each phone or
-  computer has its own.
+- **Open on**, in the settings, is what you see first: the overview, one of the
+  components you have, or the page you used last. It is the overview until you pick
+  something else, and when that component is no longer there. It is kept in the
+  browser, so each phone or computer has its own.
 - It asks Home Assistant for nothing more than the page above does, except on the
   pages of the debugger.
 

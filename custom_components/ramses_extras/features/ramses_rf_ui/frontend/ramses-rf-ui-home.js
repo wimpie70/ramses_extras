@@ -461,7 +461,7 @@ export const gear = () =>
   `<svg class="gear" viewBox="0 0 24 24" role="img" aria-label="Settings"><path d="${COG_PATH}"/></svg>`;
 
 /** Whether a zone is heating: as the integration reports it. */
-const isHeating = (r) =>
+export const isHeating = (r) =>
   !isNone(r.climate?.state) && r.climate?.attributes?.hvac_action === "heating";
 
 // mdi:battery

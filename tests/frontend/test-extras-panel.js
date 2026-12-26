@@ -111,6 +111,15 @@ const rows = (name) =>
     if (!value) return [name];
     return value.className ? [name, words(value), value.className] : [name, words(value)];
   });
+/** The zones in the box of the heating, [[controller, count, [zone, temperature, look]…]]. */
+const zones = () =>
+  $$('.sys-line').map((sys) => [
+    ...[...sys.children].map(words),
+    ...[...sys.nextElementSibling.children].map((line) => [
+      ...[...line.querySelectorAll('span, b')].map(words),
+      line.className.replace('zone-line', '').trim(),
+    ]),
+  ]);
 const parts = () => $$('.parts .tab').map((el) => el.textContent.replace(/\d+$/, '').trim());
 const inner = () => $$('nav:not(.parts) .tab').map((el) => el.dataset.tab);
 const innerNames = () =>
@@ -250,7 +259,8 @@ describe('The overview', () => {
     }
   });
 
-  test('heating: the zones, the hot water and the new devices', async () => {
+  test('heating: a small screen counts the zones, with the hot water and the new devices', async () => {
+    small = true;
     await open();
     expect(rows('Heating')).toEqual([
       ['Zones heating', '2 of 3'],
@@ -261,6 +271,7 @@ describe('The overview', () => {
   });
 
   test('heating: two controllers together, without hot water or new devices', async () => {
+    small = true;
     tree.systems.push(system(CTL2, ['idle', 'heating'], 49));
     scan.devices = [];
     await open();
@@ -272,6 +283,60 @@ describe('The overview', () => {
     tree.systems = [system(CTL, [], null)];
     await open();
     expect(rows('Heating')).toEqual([['No zones yet']]);
+  });
+
+  test('heating: a big screen has every zone, by controller', async () => {
+    const [main] = tree.systems;
+    main.schema_name = 'Main <i>house</i>';
+    // By the name in the schema, else the one in Home Assistant.
+    main.zones[1].name = '';
+    states[main.zones[1].entities[0]].attributes.friendly_name = 'Hall <b>1</b>';
+    main.zones[2].name = '';
+    tree.systems.push(system(CTL2, ['idle'], null));
+    states[tree.systems[1].zones[0].entities[0]].state = 'unavailable';
+    states[tree.systems[1].zones[0].entities[0]].attributes = {};
+    await open();
+    expect(zones()).toEqual([
+      [
+        'Main <i>house</i>',
+        '2 of 3 heating',
+        ['Zone 00', '20.0°', 'on'],
+        ['Hall <b>1</b>', '20.0°', ''],
+        ['Zone 02', '20.0°', 'on'],
+        ['Hot water', '54.2°', 'water'],
+      ],
+      [CTL2, '0 of 1 heating', ['Zone 00', '--', '']],
+    ]);
+    // Not said twice.
+    expect(rows('Heating')).toEqual([['New devices', '1', 'new']]);
+    expect($$('.zone-line i, .zone-line b b, .sys-line i').length).toBe(0);
+
+    tree.systems = [system(CTL, [], null)];
+    await open();
+    expect(zones()).toEqual([[CTL, 'No zones yet']]);
+  });
+
+  test('the zones are only on a big screen, and the boxes are all alike', async () => {
+    await open();
+    expect($$('.boxes > .box').length).toBe(3);
+    expect($$('.zone-line').length).toBe(4);
+    expect($('.zone-line > span').title).toBe('Zone 00');
+
+    small = true;
+    await open();
+    expect($$('.boxes > .box').length).toBe(3);
+    expect($$('.zone-line, .sys-line').length).toBe(0);
+  });
+
+  test('the zones follow the states', async () => {
+    await open();
+    const [id] = tree.systems[0].zones[1].entities;
+    const attributes = { ...states[id].attributes, current_temperature: 18.6 };
+    attributes.hvac_action = 'heating';
+    panel.hass = { ...hass, states: { ...states, [id]: { ...states[id], attributes } } };
+    await wait(1100);
+    expect(zones()[0][1]).toBe('3 of 3 heating');
+    expect(zones()[0][3]).toEqual(['Zone 01', '18.6°', 'on']);
   });
 
   test('heating: red when a faked sensor is not detected', async () => {
@@ -357,7 +422,8 @@ describe('The overview', () => {
     ['one is down', [true, false], '1 not connected', 'bad'],
     ['one of them is not known', [true, null], '1 connected', undefined],
     ['none is known', [null], '--', undefined],
-  ])('gateways: %s', async (_name, connected, text, look) => {
+  ])('gateways, together on a small screen: %s', async (_name, connected, text, look) => {
+    small = true;
     tree.gateways = connected.map((c, n) => gateway(`18:00000${n}`, c));
     await open();
     expect(rows('Gateways')).toEqual([
@@ -365,7 +431,35 @@ describe('The overview', () => {
       ['Status', text, ...(look ? [look] : [])],
     ]);
     expect(box('Gateways').classList.contains('bad')).toBe(look === 'bad');
+    small = false;
+    await open();
     expect(Boolean($('.parts [data-tab="gateways"] .missing-count'))).toBe(look === 'bad');
+  });
+
+  test('gateways: each of them on a big screen', async () => {
+    tree.gateways = [
+      { ...gateway('18:000001', true), schema_name: 'Attic <i>1</i>' },
+      gateway('18:000002', null),
+    ];
+    await open();
+    expect(rows('Gateways')).toEqual([
+      ['Attic <i>1</i>', 'connected', 'good'],
+      ['18:000002', '--'],
+    ]);
+    expect(box('Gateways').classList.contains('bad')).toBe(false);
+
+    tree.gateways = [
+      gateway('18:000001', true, true),
+      gateway('18:000002', false, true),
+      gateway('18:000003', true),
+    ];
+    await open();
+    expect(rows('Gateways')).toEqual([
+      ['18:000001', 'problem', 'bad'],
+      ['18:000002', 'not connected', 'bad'],
+      ['18:000003', 'connected', 'good'],
+    ]);
+    expect(box('Gateways').classList.contains('bad')).toBe(true);
   });
 
   test('gateways: connected, but its status sensor has a problem', async () => {
@@ -374,21 +468,31 @@ describe('The overview', () => {
       // Not counted twice.
       gateway('18:000002', false, true),
     ];
+    small = true;
     await open();
     expect(rows('Gateways')[1]).toEqual(['Status', '1 not connected, 1 with a problem', 'bad']);
   });
 
-  test('stays, and says that it connects, while RAMSES RF reloads', async () => {
+  test.each([
+    [
+      'a big screen',
+      false,
+      ['18:000002', 'connecting', 'warn'],
+      ['18:000002', 'connected', 'good'],
+    ],
+    ['a small one', true, ['Status', 'connecting', 'warn'], ['Status', 'all connected', 'good']],
+  ])('stays, and says that it connects, while RAMSES RF reloads: %s', async (_n, is, busy, ok) => {
+    small = is;
     await open();
     down = Object.assign(new Error('not loaded'), { code: 'not_loaded' });
     await later();
     expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
-    expect(rows('Gateways')[1]).toEqual(['Status', 'connecting', 'warn']);
+    expect(rows('Gateways')[1]).toEqual(busy);
     expect($('.reload-note')).not.toBeNull();
 
     down = null;
     await wait(3000);
-    expect(rows('Gateways')[1]).toEqual(['Status', 'all connected', 'good']);
+    expect(rows('Gateways')[1]).toEqual(ok);
   });
 
   test('says what went wrong', async () => {
@@ -550,7 +654,7 @@ describe('On a small screen', () => {
     await click(gear());
     await wait(500);
     expect(title()).toBe('Settings');
-    expect($('#open-last')).not.toBeNull();
+    expect($('#open-on')).not.toBeNull();
     // New data is not drawn over them.
     await later();
     expect($('.settings')).not.toBeNull();
@@ -848,11 +952,14 @@ describe('The debugger', () => {
 });
 
 describe('The page it opens on', () => {
-  const tick = async (on) => {
+  const choices = () => [...$('#open-on').options].map((o) => o.text);
+  const chosen = () => $('#open-on').selectedOptions[0].text;
+  const pick = async (name) => {
     await click(gear());
-    $('#open-last').checked = on;
-    $('#open-last').dispatchEvent(new window.Event('change'));
+    $('#open-on').value = [...$('#open-on').options].find((o) => o.text === name).value;
+    $('#open-on').dispatchEvent(new window.Event('change'));
   };
+  const LAST = 'The page I used last';
 
   test('the overview, whatever was used last', async () => {
     await open();
@@ -862,21 +969,92 @@ describe('The page it opens on', () => {
     expect(boxes().length).toBe(3);
   });
 
+  test('one of the parts that are there', async () => {
+    tree.debugger = { errors: 0, warnings: 0, messages: 1 };
+    await open();
+    await click(gear());
+    expect(choices()).toEqual(['Overview', 'Heating', 'Ventilation', 'Gateways', 'Debugger', LAST]);
+    expect(chosen()).toBe('Overview');
+    await click(gear());
+
+    for (const [name, tab] of [
+      ['Heating', 'home'],
+      ['Ventilation', 'ventilation'],
+      ['Gateways', 'gateways'],
+      ['Debugger', 'log'],
+    ]) {
+      await pick(name);
+      // Whatever was used last.
+      await click($(`.parts [data-tab="${name === 'Gateways' ? 'home' : 'gateways'}"]`));
+      await open();
+      expect(words($('.parts .on'))).toContain(name);
+      expect(window.history.state.ramsesRfUiTab).toBe(tab);
+      // The gear of the debugger is only for the debugger.
+      await click($('.parts [data-tab="overview"]'));
+      await click(gear());
+      expect(chosen()).toBe(name);
+      await click(gear());
+    }
+
+    await pick('Overview');
+    await open();
+    expect(boxes().length).toBe(4);
+  });
+
+  test('the overview while that part is not there', async () => {
+    tree.debugger = { errors: 0, warnings: 0, messages: 1 };
+    await open();
+    await pick('Debugger');
+
+    delete tree.debugger;
+    await open();
+    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
+    await click(gear());
+    expect(choices()).not.toContain('Debugger');
+    expect(chosen()).toBe('Overview');
+
+    // Turned on in the settings that are open: it can be picked there.
+    const select = $('#open-on');
+    const [first] = select.options;
+    panel._refresh();
+    // The same: an open list stays open.
+    expect(select.options[0] === first).toBe(true);
+    tree.debugger = { errors: 0, warnings: 0, messages: 1 };
+    panel._settingsSaved();
+    await wait(1100);
+    expect($('#open-on') === select).toBe(true);
+    expect(choices()).toContain('Debugger');
+    // It was the choice, and is not forgotten.
+    expect(chosen()).toBe('Debugger');
+    await open();
+    expect(words($('.parts .on'))).toContain('Debugger');
+  });
+
+  test('on a small screen too, with the arrow to the overview', async () => {
+    small = true;
+    await open();
+    await pick('Heating');
+    await open();
+    expect(title()).toBe('Heating');
+    await click(arrow());
+    expect(boxes().length).toBe(3);
+  });
+
   test('the page used last, once the user asks for that', async () => {
     await open();
-    await tick(true);
+    await pick(LAST);
     await click($('.parts [data-tab="home"]'));
     await click($('nav:not(.parts) [data-tab="health"]'));
     await open();
     expect($('nav:not(.parts) .on').dataset.tab).toBe('health');
     await click(gear());
-    expect($('#open-last').checked).toBe(true);
+    expect(chosen()).toBe(LAST);
 
     // Not the settings: the page before them.
     await open();
     expect($('nav:not(.parts) .on').dataset.tab).toBe('health');
 
-    await tick(false);
+    await pick('Overview');
     await click($('.parts [data-tab="gateways"]'));
     await open();
     expect(boxes().length).toBe(3);
@@ -887,14 +1065,14 @@ describe('The page it opens on', () => {
     await click(box('Gateways'));
     // The next visit starts, and stays, on the overview.
     await open();
-    await tick(true);
+    await pick(LAST);
     await open();
     expect(boxes().length).toBe(3);
   });
 
   test('Back and Forward count as well', async () => {
     await open();
-    await tick(true);
+    await pick(LAST);
     await click($('.parts [data-tab="gateways"]'));
     await click($('.parts [data-tab="ventilation"]'));
     window.history.back();
@@ -906,14 +1084,14 @@ describe('The page it opens on', () => {
 
   test('a link to a page goes before all that', async () => {
     await open();
-    await tick(true);
+    await pick(LAST);
     await open({ hash: '#devices' });
     expect($('nav:not(.parts) .on').dataset.tab).toBe('devices');
   });
 
   test('the overview when the page used last is gone', async () => {
     await open();
-    await tick(true);
+    await pick(LAST);
     await click($('.parts [data-tab="ventilation"]'));
     tree.ventilation = [];
     await open();
@@ -928,8 +1106,8 @@ describe('The page it opens on', () => {
     try {
       await click(box('Gateways'));
       expect(words($('.parts .on'))).toContain('Gateways');
-      await tick(true);
-      expect($('#open-last').checked).toBe(true);
+      await pick(LAST);
+      expect(chosen()).toBe(LAST);
     } finally {
       full.mockRestore();
     }
@@ -961,7 +1139,7 @@ describe('The heat and ventilation panel', () => {
     expect(words($('nav .on'))).toBe('Home');
     expect($('.box')).toBeNull();
     await click(gear());
-    expect($('#open-last')).toBeNull();
+    expect($('#open-on')).toBeNull();
   });
 
   test('a link to the ventilation works at the first visit too', async () => {

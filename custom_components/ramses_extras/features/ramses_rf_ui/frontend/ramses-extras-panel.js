@@ -4,7 +4,8 @@
  * components in one place, the first version of issue 425.
  *
  * It is the panel of ramses-rf-ui-panel.js with an overview before it: a
- * box for each component. On a big screen each component also has a tab.
+ * box for each component. On a big screen each component also has a tab,
+ * and the overview names all zones and gateways.
  * On a phone or a tablet the boxes are the way around, with an arrow back.
  * What opens in a component is drawn by that panel, as it is there.
  * It takes the place of that panel in the sidebar when it is switched on.
@@ -31,17 +32,22 @@ const {
   fmtTemp,
   haNameOf,
   heatingCount,
+  isHeating,
   label,
   missingCount,
   readings,
   statesOf,
+  systemName,
+  zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
 
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 
 // Kept in this browser: each device opens the way its user likes.
-const OPEN_LAST_KEY = `${DOMAIN}.open_last`;
+// What the page opens on: a tab, or LAST_USED for the one used last.
+const OPEN_ON_KEY = `${DOMAIN}.open_on`;
 const LAST_TAB_KEY = `${DOMAIN}.last_tab`;
+const LAST_USED = "last";
 
 const keep = (key, value) => {
   try {
@@ -102,6 +108,7 @@ const DEBUG_PAGES = {
 const DEBUG_SETTINGS = "debugger-settings";
 
 const FAN_ICON = PARTS.ventilation.icon;
+const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
 // RAMSES RF UI is the name of this whole page. In its settings the feature of
 // that name is the heating, next to Humidity Control and the others.
 const HEATING = "Heating Control";
@@ -154,7 +161,7 @@ const EXTRAS_SETTINGS = {
         feature_sensor_control: FAN_ICON,
         feature_co2_control: FAN_ICON,
         feature_temp_control: "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z",
-        feature_humidity_control: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
+        feature_humidity_control: WATER_ICON,
       },
     ],
   ],
@@ -186,7 +193,7 @@ const outline = (path, color = "") =>
  * What a box says: [name, value, look], the look being "good", "warn",
  * "bad" or "new". A row with only a name is a remark.
  */
-const heatingRows = (hass, tree) => {
+const heatingRows = (hass, tree, small) => {
   const systems = tree.systems ?? [];
   const zones = systems.reduce((n, sys) => n + sys.zones.length, 0);
   const heating = systems.reduce((n, sys) => n + heatingCount(hass, sys), 0);
@@ -196,11 +203,39 @@ const heatingRows = (hass, tree) => {
       fmtTemp(readings(statesOf(hass, sys.dhw.entities)).temperature),
     );
   if (!systems.length) return [["No heating system found yet"]];
+  // On a big screen the zones themselves are there.
+  if (!small) return [];
   return [
     zones ? ["Zones heating", `${heating} of ${zones}`] : ["No zones yet"],
     ...(water.length ? [["Hot water", water.join(" / ")]] : []),
   ];
 };
+
+/** A zone or the hot water, with its temperature. */
+const zoneLine = (name, { temperature }, icon, look) =>
+  `<span class="zone-line ${look}">${outline(icon)}<span title="${esc(
+    name,
+  )}">${esc(name)}</span><b>${fmtTemp(temperature)}</b></span>`;
+
+/** Every zone, by controller, for a big screen. */
+const zoneList = (hass, systems) =>
+  systems
+    .map((sys) => {
+      const total = sys.zones.length;
+      const lines = sys.zones.map((zone) => {
+        const r = readings(statesOf(hass, zone.entities));
+        const name = zoneNameNow(hass, zone) || `Zone ${zone.index}`;
+        return zoneLine(name, r, PARTS.heating.icon, isHeating(r) ? "on" : "");
+      });
+      if (sys.dhw) {
+        const r = readings(statesOf(hass, sys.dhw.entities));
+        lines.push(zoneLine("Hot water", r, WATER_ICON, "water"));
+      }
+      return `<span class="sys-line"><b>${esc(systemName(hass, sys))}</b><span>${
+        total ? `${heatingCount(hass, sys)} of ${total} heating` : "No zones yet"
+      }</span></span><span class="zone-lines">${lines.join("")}</span>`;
+    })
+    .join("");
 
 const fanName = (hass, fan) => fan.schema_name || haNameOf(hass, fan) || fan.id;
 
@@ -243,18 +278,33 @@ const ventilationRows = (hass, fans, small) => {
   return rows;
 };
 
-/** How many gateways there are, and whether they all work. */
-const gatewayRows = (hass, gateways, reloading) => {
+/** The "Gateway status" sensor of ramses_cc: on means a problem. */
+const hasProblem = (hass, gw) =>
+  statesOf(hass, gw.entities).some(
+    (s) => s.entity_id.startsWith("binary_sensor.") && s.state === "on",
+  );
+
+/** One gateway: its name, and whether it works. */
+const gatewayRow = (hass, gw, reloading) => {
+  let status = ["--", ""];
+  if (reloading) status = ["connecting", "warn"];
+  else if (gw.pool && !gw.pool.connected) status = ["not connected", "bad"];
+  else if (gw.pool)
+    status = hasProblem(hass, gw) ? ["problem", "bad"] : ["connected", "good"];
+  return [gw.schema_name || haNameOf(hass, gw) || gw.id, ...status];
+};
+
+/**
+ * Whether the gateways work: each of them, or on a small screen how many
+ * there are and how they do together.
+ */
+const gatewayRows = (hass, gateways, reloading, small) => {
   const total = gateways.length;
   if (!total) return [["No gateway found yet"]];
+  if (!small) return gateways.map((gw) => gatewayRow(hass, gw, reloading));
   const connected = gateways.filter((g) => g.pool?.connected);
   const down = gateways.filter((g) => g.pool && !g.pool.connected).length;
-  // The "Gateway status" sensor of ramses_cc: on means a problem.
-  const trouble = connected.filter((g) =>
-    statesOf(hass, g.entities).some(
-      (s) => s.entity_id.startsWith("binary_sensor.") && s.state === "on",
-    ),
-  ).length;
+  const trouble = connected.filter((g) => hasProblem(hass, g)).length;
   const wrong = [
     down ? `${down} not connected` : "",
     trouble ? `${trouble} with a problem` : "",
@@ -308,10 +358,12 @@ const debuggerBadge = ({ errors, warnings }) => {
 class RamsesExtrasPanel extends RamsesRfUiPanel {
   constructor() {
     super();
-    // The overview the first time, and until the user asks for the last page.
-    this._openLast = localStorage.getItem(OPEN_LAST_KEY) === "1";
+    // The overview, until the user picks another page.
+    this._openOn = localStorage.getItem(OPEN_ON_KEY) || "overview";
     this._tab =
-      (this._openLast && localStorage.getItem(LAST_TAB_KEY)) || "overview";
+      this._openOn === LAST_USED
+        ? localStorage.getItem(LAST_TAB_KEY) || "overview"
+        : this._openOn;
     // Where the gear goes back to when it closes the settings.
     this._beforeSettings = "overview";
     this._screen = window.matchMedia?.(SMALL_SCREEN);
@@ -458,6 +510,35 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     history.replaceState({ ...history.state, [FROM_OVERVIEW]: false }, "");
   }
 
+  /**
+   * The pages to open on: of the parts that are shown now, or the one used
+   * last. A part that is not there, as a debugger that was turned off,
+   * leaves the first: the overview.
+   */
+  _openOnOptions() {
+    return [
+      ...this._parts().map(({ name, tabs }) => [tabs[0], name]),
+      [LAST_USED, "The page I used last"],
+    ]
+      .map(
+        ([value, name]) =>
+          `<option value="${value}" ${
+            value === this._openOn ? "selected" : ""
+          }>${name}</option>`,
+      )
+      .join("");
+  }
+
+  /** The settings are not drawn again: what can be picked there may change. */
+  _refreshTabs() {
+    super._refreshTabs();
+    const select = this.shadowRoot.getElementById("open-on");
+    const options = this._openOnOptions();
+    if (!select || options === this._openOnDrawn) return;
+    this._openOnDrawn = options;
+    select.innerHTML = options;
+  }
+
   /** The page, for when the user wants it again the next time. */
   _remember() {
     if (!this._inSettings) keep(LAST_TAB_KEY, this._tab);
@@ -516,7 +597,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _rows(part) {
     const tree = this._tree;
     let rows;
-    if (part.id === "heating") rows = heatingRows(this._hass, tree);
+    if (part.id === "heating") rows = heatingRows(this._hass, tree, this._small);
     else if (part.id === "ventilation")
       rows = ventilationRows(this._hass, tree.ventilation, this._small);
     else if (part.id === "debugger")
@@ -526,6 +607,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         this._hass,
         tree.gateways ?? [],
         this._wait.waiting,
+        this._small,
       );
     const toAccept = part.tabs.includes("devices") ? this._toAccept() : 0;
     if (toAccept) rows.push(["New devices", String(toAccept), "new"]);
@@ -599,40 +681,47 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return Boolean(customElements.get(card));
   }
 
+  _box(part) {
+    const { systems } = this._tree;
+    const rows = this._rows(part);
+    const bad = rows.some(([, , look]) => look === "bad");
+    return `<button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
+          <span class="box-head">${outline(part.icon, part.color)}<span>${
+            part.name
+          }</span>${outline(NEXT_PATH)}</span>
+          ${
+            part.id === "heating" && !this._small
+              ? zoneList(this._hass, systems)
+              : ""
+          }${rows
+            .map(
+              ([name, value, look = ""]) =>
+                `<span class="box-row"><span>${esc(name)}</span>${
+                  value ? `<b class="${look}">${esc(value)}</b>` : ""
+                }</span>`,
+            )
+            .join("")}
+        </button>`;
+  }
+
   _overviewPage() {
     if (this._treeError) return `<div class="error">${esc(this._treeError)}</div>`;
     if (!this._hass || !Array.isArray(this._tree?.systems))
       return `<p class="empty">Loading…</p>`;
     return `<div class="boxes">${this._parts()
       .filter((part) => part.id !== "overview")
-      .map((part) => {
-        const rows = this._rows(part);
-        const bad = rows.some(([, , look]) => look === "bad");
-        return `<button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
-          <span class="box-head">${outline(part.icon, part.color)}<span>${
-            part.name
-          }</span>${outline(NEXT_PATH)}</span>
-          ${rows
-            .map(
-              ([name, value, look = ""]) =>
-                `<span class="box-row"><span>${name}</span>${
-                  value ? `<b class="${look}">${esc(value)}</b>` : ""
-                }</span>`,
-            )
-            .join("")}
-        </button>`;
-      })
+      .map((part) => this._box(part))
       .join("")}</div>`;
   }
 
   _settingsPage() {
     if (this._tab === DEBUG_SETTINGS) return super._settingsPage();
+    this._openOnDrawn = this._openOnOptions();
     return `<section class="card extras-settings">
-        <label><input type="checkbox" id="open-last" ${
-          this._openLast ? "checked" : ""
-        }><span>Open on the page I used last
-          <small class="muted">Without this it opens on the overview. Kept in
-          this browser, so each of your devices can have its own.</small></span></label>
+        <label><span>Open on
+          <small class="muted">What you see first. Kept in this browser, so
+          each of your devices can have its own.</small></span>
+          <select id="open-on">${this._openOnDrawn}</select></label>
       </section>
       ${super._settingsPage()}`;
   }
@@ -640,10 +729,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _bind() {
     super._bind();
     this.shadowRoot
-      .getElementById("open-last")
+      .getElementById("open-on")
       ?.addEventListener("change", (e) => {
-        this._openLast = e.target.checked;
-        keep(OPEN_LAST_KEY, this._openLast ? "1" : "0");
+        this._openOn = e.target.value;
+        this._openOnDrawn = this._openOnOptions();
+        keep(OPEN_ON_KEY, this._openOn);
       });
     this._mountDebugCard();
   }
@@ -688,11 +778,35 @@ const STYLE = `
     padding: 9px 0; border-top: 1px solid var(--divider-color);
   }
   .box-row > span { color: var(--secondary-text-color); }
-  .box-row b { font-weight: 500; text-align: right; min-width: 0; }
+  .box-row b { font-weight: 500; text-align: right; }
   .box-row .good { color: var(--success-color, #43a047); }
   .box-row .warn { color: var(--warning-color, #ffa600); }
   .box-row .bad { color: var(--error-color, #db4437); }
   .box-row .new { color: var(--info-color, #039be5); }
+  .sys-line {
+    display: flex; justify-content: space-between; gap: 12px;
+    padding: 9px 0 4px; border-top: 1px solid var(--divider-color);
+  }
+  .sys-line b { font-weight: 500; min-width: 0; }
+  .sys-line span { flex: none; color: var(--secondary-text-color); }
+  .zone-lines {
+    display: grid; column-gap: 24px; padding-bottom: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  }
+  .zone-line {
+    display: flex; align-items: center; gap: 8px; padding: 4px 0;
+    min-width: 0;
+  }
+  .zone-line .outline {
+    flex: none; width: 16px; height: 16px;
+    color: var(--disabled-text-color, #6f6f6f);
+  }
+  .zone-line.on .outline { color: #ff8100; }
+  .zone-line.water .outline { color: #29b6f6; }
+  .zone-line > span {
+    flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .zone-line b { font-weight: 500; }
   .extras-settings {
     display: flex; flex-direction: column; max-width: 1140px;
     box-sizing: border-box; margin: 0 auto 16px; padding: 4px 16px;
@@ -703,7 +817,11 @@ const STYLE = `
   }
   .extras-settings span { flex: 1; padding: 8px 0; }
   .extras-settings small { display: block; font-size: 13px; }
-  .extras-settings input { width: 18px; height: 18px; margin: 0; flex: none; }
+  .extras-settings select {
+    flex: none; max-width: 50%; padding: 8px; font: inherit; font-size: 15px;
+    cursor: pointer; border-radius: 6px; border: 1px solid var(--divider-color);
+    background: var(--card-background-color); color: inherit;
+  }
   /* On a phone a section of the settings has the screen to itself. */
   @media (max-width: 760px) {
     main:has(.settings.in-section .nav-item) .extras-settings {

@@ -834,7 +834,7 @@ describe('The gear in the debugger', () => {
     expect(heading()).toBe(DEBUGGER);
     expect(form(POLL)).toBeDefined();
     expect($$('.nav-item')).toEqual([]);
-    expect($('#open-last')).toBeNull();
+    expect($('#open-on')).toBeNull();
     expect($('.settings-back')).toBeNull();
     // Still in the debugger, with its pages next to it.
     expect(words($('.parts .on'))).toBe('Debugger');
@@ -931,7 +931,8 @@ describe('The gear in the debugger', () => {
   test('is not the page used last', async () => {
     await open();
     await click(gear());
-    $('#open-last').click();
+    $('#open-on').value = 'last';
+    $('#open-on').dispatchEvent(new window.Event('change'));
     await click(tab('traffic') ?? tab('log'));
     await click(gear());
     panel.disconnectedCallback();
@@ -955,7 +956,7 @@ describe('The gear in the debugger', () => {
     await click(gear());
     expect($('.settings').classList.contains('in-section')).toBe(false);
     expect(labels()[0]).toBe(FEATURES);
-    expect($('#open-last')).not.toBeNull();
+    expect($('#open-on')).not.toBeNull();
   });
 
   test('is not in the heat and ventilation panel, nor are those of Ramses Extras', async () => {

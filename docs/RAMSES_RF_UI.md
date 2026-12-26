@@ -916,19 +916,19 @@ turn on **Show all components in the sidebar panel** in the settings of the feat
 ([Enabling](#enabling)). **RAMSES RF UI** in the sidebar then shows this page. Turn
 it off, and it is the page of [The panel](#the-panel) again.
 
-<a href="ramses-rf-ui/extras-overview.png"><img src="ramses-rf-ui/extras-overview.png" width="900" alt="The overview: tabs for Overview, Heating, Ventilation, Gateways and Debugger, and a box for each component. The box of the debugger has a red edge"/></a>
+<a href="ramses-rf-ui/extras-overview.png"><img src="ramses-rf-ui/extras-overview.png" width="900" alt="The overview: tabs for Overview, Heating, Ventilation, Gateways and Debugger, and a box for each component. The box of the heating has every zone with its temperature. The box of the debugger has a red edge"/></a>
 
 ### The overview
 
 The page opens on the **Overview**, with a box for each component. Click a box to
 open its component. A box with a problem has a red edge.
 
-| Box             | What it says                                                                                                                                                            |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Heating**     | How many zones are heating, the hot water, the new devices to accept (blue), and the faked sensors that are not detected (red).                                         |
-| **Ventilation** | One fan: its speed, the indoor temperature, CO₂ and humidity, as far as it reports them. Several: how many, and the highest CO₂ and humidity with the name of that fan. |
-| **Gateways**    | How many there are, and whether they are connected. Red when one is not connected or its status sensor has a problem.                                                   |
-| **Debugger**    | The errors (red) and warnings (orange) in the log, and how many messages were counted.                                                                                  |
+| Box             | What it says                                                                                                                                                                                                                                                                              |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Heating**     | On a computer every zone with its temperature, by controller, with an orange flame when it is heating, and the hot water. On a phone or a tablet how many zones are heating, and the hot water. Then the new devices to accept (blue), and the faked sensors that are not detected (red). |
+| **Ventilation** | One fan: its speed, the indoor temperature, CO₂ and humidity, as far as it reports them. Several: how many, and the highest CO₂ and humidity with the name of that fan.                                                                                                                   |
+| **Gateways**    | On a computer each gateway by its name, and whether it is connected. On a phone or a tablet how many there are, and whether they are connected. Red when one is not connected or its status sensor has a problem.                                                                         |
+| **Debugger**    | The errors (red) and warnings (orange) in the log, and how many messages were counted.                                                                                                                                                                                                    |
 
 A component is only there when you have it: heating and ventilation with devices, the
 debugger when its feature is on. The gateways are always there.
@@ -971,9 +971,11 @@ tabs.
 
 <a href="ramses-rf-ui/extras-settings.png"><img src="ramses-rf-ui/extras-settings.png" width="900" alt="The settings with the group Ramses Extras, and the list of features with a checkbox for each"/></a>
 
-- **Open on the page I used last**: off, the page opens on the overview; on, it opens
-  where you were the last time (the settings do not count). This is kept in the
-  browser, so your phone and your computer can differ.
+- **Open on**: what you see first. Pick the overview, one of the components you have,
+  or **The page I used last** (the settings do not count). It is the overview until you
+  pick something else, and while the component you picked is not there, such as a
+  debugger that is turned off. This is kept in the browser, so your phone and your
+  computer can differ.
 - **Ramses Extras**: the same options as **Settings → Devices & services → Ramses
   Extras → Configure**. _Enable/Disable Features_ has a checkbox for each feature,
   _Advanced Settings_ has the options of Ramses Extras itself, and a feature that is
@@ -1169,7 +1171,7 @@ dashboard.
   and a link or reload opens that tab.
 - Kept per browser: the selected controller, **Show learned**, **Zones per
   row**, how often the panel refreshes by itself, and with all components in one place
-  the page used last and whether to open on it.
+  the page used last and what to open on.
 
 ---
 
