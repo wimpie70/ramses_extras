@@ -472,15 +472,24 @@ instead. Turned off, it is the page above again.
     controller, with an orange flame when it is heating.
   - _Ventilation_: the speed and air of the fan. With several fans: how many, and
     the worst CO₂ and humidity.
-  - _Gateways_: how many, and whether they are connected. On a big screen each one
-    by name.
+  - _Gateways_, on a phone or a tablet: how many, whether they are connected, and
+    new ones to accept.
   - _Debugger_: errors, warnings and messages.
 - A component is only there when you have it: heating and ventilation with devices,
   the debugger with its feature on. The gateways are always there.
 - On a big screen each component is also a tab. On a phone or a tablet the boxes
   are the way in, with ← to go back.
-- Heating, ventilation and gateways open as in the page above. Device management and
-  Health are under Heating, or under Ventilation in a house without heating.
+- On a big screen the **gateways** are in a bar above the tabs, on every page and
+  always in view, also when you scroll. It has all that the Gateways tab has, with
+  the status that beats like a heart at each packet. On a phone or a tablet they
+  have their own box and page instead.
+- All that is done with a gateway is done there: **Accept** or **Discard** a new one,
+  ✎ to name it, and under **Actions** its owner, **Disable** and **Remove**, and the
+  gateway actions (Discover known devices, Force update, Sync topology). Device
+  management does not list the gateways here. The accept order stays: the gateway
+  first, then a controller, then its devices.
+- Heating and ventilation open as in the page above. Device management and Health
+  are under Heating, or under Ventilation in a house without heating.
 - **Debugger** has the three cards of the Ramses Debugger: log, traffic and packet
   log. Errors and warnings are those of RAMSES RF and Ramses Extras in the log of
   Home Assistant.
@@ -491,8 +500,9 @@ instead. Turned off, it is the page above again.
   components you have, or the page you used last. It is the overview until you pick
   something else, and when that component is no longer there. It is kept in the
   browser, so each phone or computer has its own.
-- It asks Home Assistant for nothing more than the page above does, except on the
-  pages of the debugger.
+- It asks Home Assistant for the same as the page above does, and more only on the
+  pages of the debugger. On a big screen it also refreshes while the settings are
+  open, and the gateways beat on every page, because the bar is in view there.
 
 The heating is named **Heating Control** in the features there. For now the whole page
 belongs to it, so turning it off removes the page too. That is temporary, until the

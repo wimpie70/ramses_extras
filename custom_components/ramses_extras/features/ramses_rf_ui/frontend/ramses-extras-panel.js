@@ -1,17 +1,19 @@
-/* global URL, localStorage, history */
+/* global URL, ResizeObserver, localStorage, history */
 /**
  * Ramses Extras panel for Home Assistant (feature ramses_rf_ui): all
  * components in one place, the first version of issue 425.
  *
  * It is the panel of ramses-rf-ui-panel.js with an overview before it: a
  * box for each component. On a big screen each component also has a tab,
- * and the overview names all zones and gateways.
+ * and the overview names all zones. The gateways are in a bar there, on every
+ * page and always in view.
  * On a phone or a tablet the boxes are the way around, with an arrow back.
+ * The gateways have a box there too: a bar would take too much of the screen.
+ * The bar or the page of that box is the place for all that is done with them.
  * What opens in a component is drawn by that panel, as it is there.
  * It takes the place of that panel in the sidebar when it is switched on.
  *
- * The overview is drawn from what that panel loads anyway: it asks Home
- * Assistant for nothing more.
+ * The overview and the bar are drawn from what that panel loads anyway.
  *
  * The debugger has the cards of the Ramses Debugger feature, when that is
  * on. Only the card that is open is on the page: the others are silent.
@@ -30,6 +32,8 @@ const {
   fanAirState,
   fanSpeedState,
   fmtTemp,
+  gatewayActions,
+  gatewayRow,
   haNameOf,
   heatingCount,
   isHeating,
@@ -40,6 +44,8 @@ const {
   systemName,
   zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
+
+const isGateway = (d) => d.device_id.startsWith("18:");
 
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 
@@ -183,6 +189,7 @@ const EXTRAS_SETTINGS = {
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
 const NEXT_PATH = "M9 5l7 7-7 7";
+const DOWN_PATH = "M5 9l7 7 7-7";
 
 const outline = (path, color = "") =>
   `<svg class="outline" viewBox="0 0 24 24" aria-hidden="true" ${
@@ -284,24 +291,10 @@ const hasProblem = (hass, gw) =>
     (s) => s.entity_id.startsWith("binary_sensor.") && s.state === "on",
   );
 
-/** One gateway: its name, and whether it works. */
-const gatewayRow = (hass, gw, reloading) => {
-  let status = ["--", ""];
-  if (reloading) status = ["connecting", "warn"];
-  else if (gw.pool && !gw.pool.connected) status = ["not connected", "bad"];
-  else if (gw.pool)
-    status = hasProblem(hass, gw) ? ["problem", "bad"] : ["connected", "good"];
-  return [gw.schema_name || haNameOf(hass, gw) || gw.id, ...status];
-};
-
-/**
- * Whether the gateways work: each of them, or on a small screen how many
- * there are and how they do together.
- */
-const gatewayRows = (hass, gateways, reloading, small) => {
+/** How many gateways there are and how they do together, for a small screen. */
+const gatewayRows = (hass, gateways, reloading) => {
   const total = gateways.length;
   if (!total) return [["No gateway found yet"]];
-  if (!small) return gateways.map((gw) => gatewayRow(hass, gw, reloading));
   const connected = gateways.filter((g) => g.pool?.connected);
   const down = gateways.filter((g) => g.pool && !g.pool.connected).length;
   const trouble = connected.filter((g) => hasProblem(hass, g)).length;
@@ -364,6 +357,13 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       this._openOn === LAST_USED
         ? localStorage.getItem(LAST_TAB_KEY) || "overview"
         : this._openOn;
+    // Whether the bar also shows what can be done with the gateways.
+    this._barOpen = false;
+    this._barSize =
+      window.ResizeObserver &&
+      new ResizeObserver(([{ target }]) =>
+        this.style.setProperty("--gateway-bar", `${target.offsetHeight}px`),
+      );
     // Where the gear goes back to when it closes the settings.
     this._beforeSettings = "overview";
     this._screen = window.matchMedia?.(SMALL_SCREEN);
@@ -380,11 +380,16 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   set hass(hass) {
+    const before = this._hass;
     this._debugSettings.hass = hass;
     super.hass = hass;
     // The others get it when they are opened.
     const card = this._debugCards[this._tab];
     if (card) card.hass = this._hass;
+    // Not every page is drawn again for a new state, the bar is.
+    const isNew = (id) => this._hass.states[id] !== before?.states[id];
+    if (this._tree?.gateways?.some((gw) => gw.entities.some(isNew)))
+      this._refreshBar();
   }
 
   // A setter alone would hide the getter of the class above.
@@ -411,6 +416,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   get _openSettings() {
     return this._tab === DEBUG_SETTINGS ? this._debugSettings : super._openSettings;
+  }
+
+  /** On a big screen the gateways are in view in the settings too. */
+  get _unseen() {
+    return this._small ? super._unseen : document.hidden;
   }
 
   /** Whether there are cards instead of tabs. */
@@ -447,7 +457,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         id: "ventilation",
         tabs: ["ventilation", ...(heating ? [] : lists)],
       });
-    parts.push({ id: "gateways", tabs: ["gateways"] });
+    if (this._small) parts.push({ id: "gateways", tabs: ["gateways"] });
     // Only when the user turned the debugger on.
     if (this._tree?.debugger)
       parts.push({
@@ -529,9 +539,175 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       .join("");
   }
 
+  /** The gateways are not on Device management: all is done where they are. */
+  _managed() {
+    return super._managed().filter((d) => !isGateway(d));
+  }
+
+  /** Also where: it is not in the list that says so. */
+  get _gatewayFirst() {
+    return `Accept the gateway (HGI) first, ${
+      this._small ? "on the Gateways page" : "in the bar at the top"
+    }.`;
+  }
+
+  /** The gateways the device scan has found. */
+  _scannedGateways() {
+    return (this._data?.devices ?? []).filter(isGateway);
+  }
+
+  /**
+   * Each gateway, also one that waits for Accept. `all`: with all that can be
+   * done with them, and also those that are not used, such as a discarded one.
+   */
+  _gatewayList(all) {
+    const gateways = this._tree.gateways;
+    const can = Boolean(this._hass.user?.is_admin);
+    const scanned = this._scannedGateways();
+    const others = scanned.filter(
+      (d) =>
+        (all || d.status === "new") &&
+        !gateways.some((gw) => gw.id === d.device_id),
+    );
+    const rows = [
+      ...gateways,
+      ...others.map((d) => ({ id: d.device_id, entities: [] })),
+    ].map((gw) => {
+      const d = scanned.find(({ device_id }) => device_id === gw.id);
+      const row = gatewayRow(this._hass, gw, {
+        edit: can,
+        reloading: this._wait.waiting,
+        scan: d?.status,
+      });
+      return can && d && (all || d.status === "new")
+        ? row + this._gatewayDecide(d)
+        : row;
+    });
+    const services = Object.keys(this._hass.services?.[DOMAIN] ?? {});
+    return `<ul class="devs">${
+      rows.join("") ||
+      `<li class="muted">No gateway found yet. One appears here when
+        ramses_cc connects to it.</li>`
+    }</ul>${
+      all && can ? gatewayActions({ ...this._gatewayAction, services }) : ""
+    }`;
+  }
+
+  /** The gateways above the tabs of a big screen, always in view. */
+  _gatewayBar() {
+    if (!this._hass || !this._tree?.gateways) return "";
+    const open = this._barOpen;
+    // The settings and the debugger do not show what went wrong.
+    const error =
+      this._inSettings || DEBUG_PAGES[this._tab]
+        ? (this._error ?? this._treeNote)
+        : null;
+    return `<section class="gateway-bar ${open ? "open" : ""}" aria-label="Gateways">
+        <div>${
+          this._treeError
+            ? '<p class="muted">The gateways are not known now.</p>'
+            : this._gatewayList(open)
+        }${error ? `<div class="error">${esc(error)}</div>` : ""}</div>
+        <button data-bar aria-expanded="${open}" title="${
+          open ? "Close" : "What you can do with the gateways"
+        }">Actions${outline(DOWN_PATH)}</button>
+      </section>`;
+  }
+
+  /** The page of the gateways, on a small screen. */
+  _gatewayPage() {
+    if (this._treeError) return `<div class="error">${esc(this._treeError)}</div>`;
+    if (!this._hass || !this._tree?.gateways)
+      return `<p class="empty">Loading…</p>`;
+    return `<div class="home"><section class="system">${this._gatewayList(
+      true,
+    )}</section></div>`;
+  }
+
+  /** Below its line: a click on that opens the gateway in Home Assistant. */
+  _gatewayDecide(d) {
+    const owner =
+      d.in_schema || d.status === "new"
+        ? `<label>Owner ${this._ownerCell(d, null)}</label>`
+        : "";
+    const acts = this._busy.has(d.device_id)
+      ? "…"
+      : this._actionButtons(d, null);
+    return owner || acts ? `<li class="decide-row">${owner}${acts}</li>` : "";
+  }
+
+  get _bar() {
+    return this.shadowRoot.querySelector(".gateway-bar");
+  }
+
+  /** Not while the user types or presses in it. */
+  _refreshBar() {
+    if (!this._barInUse()) this._drawBar();
+  }
+
+  /** Draw only the bar. */
+  _drawBar() {
+    const old = this._bar;
+    if (!old) return;
+    const drawn = document.createElement("div");
+    drawn.innerHTML = this._gatewayBar();
+    this._bindRow(drawn);
+    const bar = drawn.firstElementChild;
+    const { scrollTop } = old;
+    old.replaceWith(bar);
+    bar.scrollTop = scrollTop;
+    this._drawer.watch(bar);
+    this._lights.update(this._hass);
+    this._measureBar();
+  }
+
+  _barInUse() {
+    const active = this.shadowRoot.activeElement;
+    return (
+      this._drawer.pressed ||
+      Boolean(active?.matches(".gateway-bar .owner-in"))
+    );
+  }
+
+  _toggleBar() {
+    this._barOpen = !this._barOpen;
+    // How the last action went is old by the next time.
+    if (!this._gatewayAction.busy)
+      this._gatewayAction = { busy: null, note: null, error: null };
+    this._drawBar();
+    this.shadowRoot.querySelector("[data-bar]").focus();
+  }
+
+  _bindRow(root) {
+    super._bindRow(root);
+    root
+      .querySelector("[data-bar]")
+      ?.addEventListener("click", () => this._toggleBar());
+  }
+
+  /** Its height, for what else stays in view: see the styles. */
+  _measureBar() {
+    if (!this._barSize) return;
+    this._barSize.disconnect();
+    if (this._bar) this._barSize.observe(this._bar);
+    else this.style.removeProperty("--gateway-bar");
+  }
+
+  _render(onlyIfNew = false) {
+    const scrollTop = this._bar?.scrollTop;
+    super._render(onlyIfNew);
+    if (scrollTop && this._bar) this._bar.scrollTop = scrollTop;
+    this._measureBar();
+  }
+
   /** The settings are not drawn again: what can be picked there may change. */
   _refreshTabs() {
+    if (this._barInUse()) {
+      this._queueRefresh();
+      return;
+    }
     super._refreshTabs();
+    this._measureBar();
     const select = this.shadowRoot.getElementById("open-on");
     const options = this._openOnOptions();
     if (!select || options === this._openOnDrawn) return;
@@ -558,17 +734,15 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _partBadges(part) {
     return `${part.tabs.includes("devices") ? this._acceptBadge() : ""}${
       part.id === "heating" ? missingCount(this._missingFaked().length) : ""
-    }${part.id === "gateways" ? this._gatewayBadge() : ""}${
-      part.id === "debugger" ? debuggerBadge(this._tree.debugger) : ""
-    }`;
+    }${part.id === "debugger" ? debuggerBadge(this._tree.debugger) : ""}`;
   }
 
-  /** The tabs of the components, and those of the one that is open. */
+  /** The gateways, the tabs of the components, and those of what is open. */
   _renderTabs() {
     const open = this._part();
     const parts = this._small
       ? ""
-      : `<nav class="parts">${this._parts()
+      : `${this._gatewayBar()}<nav class="parts">${this._parts()
           .map(
             (part) => `<button class="tab ${
               part.id === open?.id ? "on" : ""
@@ -602,13 +776,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       rows = ventilationRows(this._hass, tree.ventilation, this._small);
     else if (part.id === "debugger")
       rows = debuggerRows(this._hass, tree.debugger);
-    else
-      rows = gatewayRows(
-        this._hass,
-        tree.gateways ?? [],
-        this._wait.waiting,
-        this._small,
-      );
+    else {
+      rows = gatewayRows(this._hass, tree.gateways ?? [], this._wait.waiting);
+      const isNew = this._scannedGateways().filter((d) => d.status === "new");
+      if (isNew.length) rows.push(["New gateways", String(isNew.length), "new"]);
+    }
     const toAccept = part.tabs.includes("devices") ? this._toAccept() : 0;
     if (toAccept) rows.push(["New devices", String(toAccept), "new"]);
     const missing = part.id === "heating" ? this._missingFaked().length : 0;
@@ -619,6 +791,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   _ownPage(notes) {
     if (this._tab === "overview") return notes + this._overviewPage();
+    if (this._tab === "gateways") return notes + this._gatewayPage();
     if (!DEBUG_PAGES[this._tab]) return null;
     return '<div id="debug-slot"><p class="empty">Loading…</p></div>';
   }
@@ -749,7 +922,34 @@ const STYLE = `
   .parts .outline { width: 20px; height: 20px; }
   .parts .tab .missing-count { top: 0; }
   .missing-count.warnings { background: var(--warning-color, #ffa600); }
-  .parts + nav { background: transparent; }
+  .parts ~ nav { background: transparent; }
+  .gateway-bar {
+    position: sticky; top: 0; z-index: 2; box-sizing: border-box;
+    display: flex; align-items: flex-start; gap: 12px;
+    max-height: 60vh; overflow-y: auto; padding: 0 16px;
+    background: var(--card-background-color);
+    border-bottom: 1px solid var(--divider-color);
+  }
+  .gateway-bar > div { flex: 1; min-width: 0; }
+  .gateway-bar .devs { margin: 0; border-top: none; }
+  .gateway-bar .devs li { min-height: 28px; font-size: 14px; }
+  .system > .devs:first-child { margin-top: 0; border-top: none; }
+  .devs li:has(+ .decide-row) { border-bottom: none; }
+  .decide-row label { margin-right: 6px; }
+  .gateway-bar [data-bar] {
+    display: flex; align-items: center; gap: 6px; flex: none; height: 28px;
+    margin: 5px 0; padding: 0 8px; background: none;
+    color: var(--secondary-text-color);
+  }
+  .gateway-bar [data-bar]:hover { color: var(--primary-color); }
+  .gateway-bar [data-bar] .outline { width: 18px; height: 18px; }
+  .gateway-bar.open [data-bar] .outline { transform: rotate(180deg); }
+  .gateway-bar .arrange-row, .gateway-bar .ok-note, .gateway-bar .error {
+    margin: 8px 0;
+  }
+  /* What else stays in view goes below the bar. */
+  .settings { scroll-margin-top: var(--gateway-bar, 0px); }
+  .settings-nav { top: calc(8px + var(--gateway-bar, 0px)); }
   .boxes {
     display: grid; gap: 16px; align-items: start; max-width: 1400px;
     margin: 0 auto;

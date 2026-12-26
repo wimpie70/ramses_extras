@@ -140,6 +140,7 @@ const open = async ({ hash = '', element = 'ramses-extras-panel' } = {}) => {
   document.body.append(root);
   root.getElementById = (id) => root.querySelector(`#${id}`);
   panel.shadowRoot = root;
+  panel.style = root.style;
   panel.isConnected = true;
   window.history.pushState(null, '', `/ramses-rf${hash}`);
   hass = {
@@ -223,18 +224,18 @@ describe('The overview', () => {
   test('has a box for each component that is there', async () => {
     await open();
     expect(title()).toBe('RAMSES RF');
-    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
+    expect(boxes()).toEqual(['Heating', 'Ventilation']);
 
     tree.ventilation = [];
     await open();
-    expect(boxes()).toEqual(['Heating', 'Gateways']);
-    expect(parts()).toEqual(['Overview', 'Heating', 'Gateways']);
+    expect(boxes()).toEqual(['Heating']);
+    expect(parts()).toEqual(['Overview', 'Heating']);
 
     // A house with only ventilation.
     tree.systems = [];
     tree.ventilation = [mainFan()];
     await open();
-    expect(boxes()).toEqual(['Ventilation', 'Gateways']);
+    expect(boxes()).toEqual(['Ventilation']);
   });
 
   test('says so when nothing is found yet', async () => {
@@ -242,14 +243,18 @@ describe('The overview', () => {
     scan.devices = [];
     await open();
     expect(rows('Heating')).toEqual([['No heating system found yet']]);
+    expect(words($('.gateway-bar'))).toContain('No gateway found yet.');
+    small = true;
+    await open();
     expect(rows('Gateways')).toEqual([['No gateway found yet']]);
+    await click(box('Gateways'));
+    expect(words($('main'))).toContain('No gateway found yet.');
   });
 
   test('a box opens its component', async () => {
     for (const [name, tab] of [
       ['Heating', 'home'],
       ['Ventilation', 'ventilation'],
-      ['Gateways', 'gateways'],
     ]) {
       await open();
       await click(box(name));
@@ -318,7 +323,7 @@ describe('The overview', () => {
 
   test('the zones are only on a big screen, and the boxes are all alike', async () => {
     await open();
-    expect($$('.boxes > .box').length).toBe(3);
+    expect($$('.boxes > .box').length).toBe(2);
     expect($$('.zone-line').length).toBe(4);
     expect($('.zone-line > span').title).toBe('Zone 00');
 
@@ -431,35 +436,6 @@ describe('The overview', () => {
       ['Status', text, ...(look ? [look] : [])],
     ]);
     expect(box('Gateways').classList.contains('bad')).toBe(look === 'bad');
-    small = false;
-    await open();
-    expect(Boolean($('.parts [data-tab="gateways"] .missing-count'))).toBe(look === 'bad');
-  });
-
-  test('gateways: each of them on a big screen', async () => {
-    tree.gateways = [
-      { ...gateway('18:000001', true), schema_name: 'Attic <i>1</i>' },
-      gateway('18:000002', null),
-    ];
-    await open();
-    expect(rows('Gateways')).toEqual([
-      ['Attic <i>1</i>', 'connected', 'good'],
-      ['18:000002', '--'],
-    ]);
-    expect(box('Gateways').classList.contains('bad')).toBe(false);
-
-    tree.gateways = [
-      gateway('18:000001', true, true),
-      gateway('18:000002', false, true),
-      gateway('18:000003', true),
-    ];
-    await open();
-    expect(rows('Gateways')).toEqual([
-      ['18:000001', 'problem', 'bad'],
-      ['18:000002', 'not connected', 'bad'],
-      ['18:000003', 'connected', 'good'],
-    ]);
-    expect(box('Gateways').classList.contains('bad')).toBe(true);
   });
 
   test('gateways: connected, but its status sensor has a problem', async () => {
@@ -473,26 +449,18 @@ describe('The overview', () => {
     expect(rows('Gateways')[1]).toEqual(['Status', '1 not connected, 1 with a problem', 'bad']);
   });
 
-  test.each([
-    [
-      'a big screen',
-      false,
-      ['18:000002', 'connecting', 'warn'],
-      ['18:000002', 'connected', 'good'],
-    ],
-    ['a small one', true, ['Status', 'connecting', 'warn'], ['Status', 'all connected', 'good']],
-  ])('stays, and says that it connects, while RAMSES RF reloads: %s', async (_n, is, busy, ok) => {
-    small = is;
+  test('gateways: they stay, and connect, while RAMSES RF reloads', async () => {
+    small = true;
     await open();
     down = Object.assign(new Error('not loaded'), { code: 'not_loaded' });
     await later();
     expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
-    expect(rows('Gateways')[1]).toEqual(busy);
+    expect(rows('Gateways')[1]).toEqual(['Status', 'connecting', 'warn']);
     expect($('.reload-note')).not.toBeNull();
 
     down = null;
     await wait(3000);
-    expect(rows('Gateways')[1]).toEqual(ok);
+    expect(rows('Gateways')[1]).toEqual(['Status', 'all connected', 'good']);
   });
 
   test('says what went wrong', async () => {
@@ -521,7 +489,7 @@ describe('The overview', () => {
 describe('On a big screen', () => {
   test('each component is a tab, with the one of the overview first', async () => {
     await open();
-    expect(parts()).toEqual(['Overview', 'Heating', 'Ventilation', 'Gateways']);
+    expect(parts()).toEqual(['Overview', 'Heating', 'Ventilation']);
     expect(words($('.parts .on'))).toBe('Overview');
     expect(inner()).toEqual([]);
     expect(arrow()).toBeNull();
@@ -566,14 +534,14 @@ describe('On a big screen', () => {
 
   test('the gear opens the settings, and closes them again', async () => {
     await open();
-    await click(box('Gateways'));
+    await click(box('Ventilation'));
     await click(gear());
     expect($('.settings')).not.toBeNull();
     expect($$('nav .tab.on')).toEqual([]);
     expect(title()).toBe('RAMSES RF');
     await click(gear());
     expect($('.settings')).toBeNull();
-    expect(words($('.parts .on'))).toContain('Gateways');
+    expect(words($('.parts .on'))).toContain('Ventilation');
 
     // Opened first, there is nothing before them.
     await open({ hash: '#settings' });
@@ -585,9 +553,9 @@ describe('On a big screen', () => {
     await open();
     await click(gear());
     const slot = $('#settings-slot');
-    panel._tree.gateways[0].pool.connected = false;
+    panel._data.devices.push({ device_id: '04:000003', status: 'new' });
     panel._refresh();
-    expect($('.parts [data-tab="gateways"] .missing-count').textContent).toBe('1');
+    expect($('.parts [data-tab="home"] .to-accept').textContent).toBe('2');
     expect($('#settings-slot')).toBe(slot);
   });
 });
@@ -670,7 +638,7 @@ describe('On a small screen', () => {
     expect($('nav')).toBeNull();
     small = false;
     for (const changed of screenChanged) changed();
-    expect(parts().length).toBe(4);
+    expect(parts().length).toBe(3);
 
     panel.disconnectedCallback();
     expect(screenChanged.size).toBe(0);
@@ -696,7 +664,7 @@ describe('What is a small screen', () => {
     });
   };
 
-  const ALL = ['Overview', 'Heating', 'Ventilation', 'Gateways'];
+  const ALL = ['Overview', 'Heating', 'Ventilation'];
 
   test.each([
     ['a computer', [1366, 'fine'], ALL],
@@ -710,7 +678,9 @@ describe('What is a small screen', () => {
     device(...about);
     await open();
     expect(parts()).toEqual(tabs);
-    expect($$('.box').length).toBe(3);
+    // The gateways are in a bar next to the tabs, else in a box.
+    expect($$('.box').length).toBe(tabs.length ? 2 : 3);
+    expect($$('.gateway-bar').length).toBe(tabs.length ? 1 : 0);
   });
 });
 
@@ -751,14 +721,14 @@ describe('The debugger', () => {
   test('is nowhere when it is off', async () => {
     tree.debugger = null;
     await open();
-    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
-    expect(parts()).toEqual(['Overview', 'Heating', 'Ventilation', 'Gateways']);
+    expect(boxes()).toEqual(['Heating', 'Ventilation']);
+    expect(parts()).toEqual(['Overview', 'Heating', 'Ventilation']);
     expect(made).toEqual([]);
   });
 
   test('has a box and a tab when it is on', async () => {
     await open();
-    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways', 'Debugger']);
+    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Debugger']);
     expect(parts().at(-1)).toBe('Debugger');
     expect(rows('Debugger')).toEqual([
       ['Errors', '0'],
@@ -858,18 +828,18 @@ describe('The debugger', () => {
     const slot = $('#debug-slot');
     const shown = card();
     tree.debugger = { errors: 1, warnings: 0, messages: 18350 };
-    tree.gateways[0].pool.connected = false;
+    scan.devices.push({ device_id: '04:000003', status: 'new' });
     await wait(31_000);
     expect($('#debug-slot')).toBe(slot);
     expect(card()).toBe(shown);
     // Both rows of tabs.
     expect($('.parts [data-tab="log"] .missing-count').textContent).toBe('1');
-    expect($('.parts [data-tab="gateways"] .missing-count').textContent).toBe('1');
+    expect($('.parts [data-tab="home"] .to-accept').textContent).toBe('2');
     expect(tab('log').querySelector('.missing-count').textContent).toBe('1');
     // And they still work.
     await click(tab('traffic'));
     expect(card().id).toBe('ramses-traffic-analyser');
-    await click($('.parts [data-tab="gateways"]'));
+    await click($('.parts [data-tab="ventilation"]'));
     expect($('#debug-slot')).toBeNull();
   });
 
@@ -879,7 +849,7 @@ describe('The debugger', () => {
     tree.debugger = null;
     await wait(31_000);
     expect($('#debug-slot')).toBeNull();
-    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
+    expect(boxes()).toEqual(['Heating', 'Ventilation']);
   });
 
   test('a link to a page of it waits until it is known to be on', async () => {
@@ -951,6 +921,577 @@ describe('The debugger', () => {
   });
 });
 
+describe('The gateways', () => {
+  const NEW = '18:000009';
+  const bar = () => $('.gateway-bar');
+  /** Where they are: in the bar, or on their page on a small screen. */
+  const place = () => bar() ?? $('main .system');
+  /** The lines of the bar, without the one below a gateway. */
+  const lines = () =>
+    [...place().querySelectorAll('li:not(.decide-row)')].map((li) =>
+      [...li.querySelectorAll('.dtype, .dname, .mono, .chip, .vals, .badge')]
+        .map(words)
+        .filter(Boolean)
+    );
+  const line = (id) =>
+    [...place().querySelectorAll('li')].find((li) => li.textContent.includes(id));
+  /** What is below the line of a gateway. */
+  const below = (id) => {
+    const next = line(id).nextElementSibling;
+    return next?.matches('.decide-row') ? next : null;
+  };
+  const button = (el, name) => [...el.querySelectorAll('button')].find((b) => words(b) === name);
+  const buttons = (el) => [...el.querySelectorAll('button')].map(words).filter(Boolean);
+  const more = () => $('[data-bar]');
+  const newGateway = (more = {}) => ({ device_id: NEW, status: 'new', ...more });
+  const inSchema = (id, more = {}) => ({
+    device_id: id,
+    status: 'accepted',
+    enabled: true,
+    in_schema: true,
+    schema_owner: 'home',
+    ...more,
+  });
+  const PAGES = ['overview', 'home', 'ventilation', 'devices', 'health', 'log', 'settings'];
+  let made;
+
+  beforeEach(() => {
+    tree.debugger = { errors: 0, warnings: 0, messages: 7 };
+    Object.assign(scan, { owner: 'home', root_owner: 'home', owners: ['home'] });
+    window.confirm = jest.fn(() => true);
+    // The cards of the debugger are not loaded here.
+    const real = document.createElement.bind(document);
+    made = jest.spyOn(document, 'createElement').mockImplementation((name) => {
+      const el = real(name);
+      if (name === 'ramses-log-explorer') el.setConfig = jest.fn();
+      return el;
+    });
+    const get = customElements.get.getMockImplementation();
+    customElements.get.mockImplementation((name) =>
+      name === 'ramses-log-explorer' ? HTMLElement : get(name)
+    );
+  });
+
+  afterEach(() => {
+    made.mockRestore();
+    delete window.confirm;
+    delete window.ResizeObserver;
+  });
+
+  test('are in one bar on every page of a big screen, and have no page there', async () => {
+    await open();
+    for (const page of PAGES) {
+      panel._setTab(page);
+      await wait(1100);
+      expect($$('.gateway-bar').length).toBe(1);
+      expect(lines().length).toBe(2);
+      // Above all the tabs.
+      expect(bar().previousElementSibling.localName).toBe('header');
+      expect(bar().nextElementSibling.className).toBe('parts');
+    }
+    expect($$('[data-tab="gateways"]').length).toBe(0);
+  });
+
+  test('all there is to know of them', async () => {
+    Object.assign(tree.gateways[0], {
+      schema_name: 'Attic <i>1</i>',
+      active: true,
+      pool: { connected: true, port_name: '/dev/ttyACM0', pkts_received: 48213 },
+    });
+    await open();
+    expect(lines()).toEqual([
+      [
+        'HGI',
+        'Attic <i>1</i>',
+        '18:000001',
+        'USB',
+        'active',
+        'connected',
+        '/dev/ttyACM0 · 48213 packets',
+        'OK',
+      ],
+      ['HGI', '18:000002', 'USB', 'connected', 'OK'],
+    ]);
+  });
+
+  test('how each of them does', async () => {
+    tree.gateways = [
+      gateway('18:000001', true, true),
+      gateway('18:000002', false),
+      gateway('18:000003', null),
+    ];
+    await open();
+    expect(lines()).toEqual([
+      ['HGI', '18:000001', 'USB', 'connected', 'problem'],
+      ['HGI', '18:000002', 'USB', 'not connected', 'OK'],
+      ['HGI', '18:000003', 'USB', 'OK'],
+    ]);
+
+    // RAMSES RF reloads: they stay.
+    down = Object.assign(new Error('not loaded'), { code: 'not_loaded' });
+    await later();
+    expect(boxes().length).toBe(3);
+    expect(lines()[1]).toEqual(['HGI', '18:000002', 'USB', 'connecting', 'OK']);
+    down = null;
+    await wait(3000);
+    expect(lines()[1]).toEqual(['HGI', '18:000002', 'USB', 'not connected', 'OK']);
+
+    // What was known is not shown as if it still is.
+    down = new Error('Broken');
+    await later();
+    expect(words(bar())).toContain('The gateways are not known now.');
+    expect(words(bar())).not.toContain('18:000001');
+  });
+
+  test('beat on every page, for one connection', async () => {
+    await open();
+    // The heartbeat has the mocked shadow root of the start.
+    panel._lights._root = root;
+    // The refresh icon turns with it too.
+    const animate = jest.fn(() => ({ effect: { updateTiming: () => {} } }));
+    window.Element.prototype.animate = animate;
+    let packet;
+    const unsubscribe = jest.fn();
+    const connection = {
+      subscribeMessage: jest.fn(async (fn) => {
+        packet = fn;
+        return unsubscribe;
+      }),
+    };
+    panel.hass = { ...hass, connection };
+    await later();
+    for (const page of PAGES) {
+      panel._setTab(page);
+      await wait(2000);
+      animate.mockClear();
+      packet({ gateways: ['18:000001'] });
+      const badge = line('18:000001').querySelector('.badge');
+      expect(animate.mock.contexts.filter((el) => el === badge).length).toBe(1);
+    }
+    // Drawn again meanwhile, without the page: it goes on.
+    panel._refresh();
+    const badge = line('18:000001').querySelector('.badge');
+    expect(animate.mock.contexts.at(-1) === badge).toBe(true);
+    delete window.Element.prototype.animate;
+    expect(connection.subscribeMessage).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  test.each(PAGES)('follow their state on every page: %s', async (page) => {
+    await open({ hash: `#${page}` });
+    await wait(1100);
+    const main = $('main');
+    const id = 'binary_sensor.18_000002_status';
+    panel.hass = { ...hass, states: { ...states, [id]: { ...states[id], state: 'on' } } };
+    await wait(1100);
+    expect(words(line('18:000002').querySelector('.badge'))).toBe('problem');
+    // The pages with a form or a card are left alone.
+    const redrawn = ['overview', 'home', 'ventilation'].includes(page);
+    expect($('main') === main).toBe(!redrawn);
+  });
+
+  test('are loaded in the settings too, but not while nobody looks', async () => {
+    await open();
+    await click(gear());
+    await wait(1100);
+    const slot = $('#settings-slot');
+    tree.gateways[1].pool.connected = false;
+    await wait(31_000);
+    expect(lines()[1]).toContain('not connected');
+    expect($('#settings-slot') === slot).toBe(true);
+
+    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const before = asked().length;
+    await wait(61_000);
+    expect(asked().length).toBe(before);
+    hidden.mockRestore();
+  });
+
+  test('what acts on all of them is behind Actions', async () => {
+    await open();
+    panel.hass = {
+      ...hass,
+      services: { ramses_cc: { force_update: {}, sync_topology: {} } },
+    };
+    expect(buttons(bar())).toEqual(['✎', '✎', 'Actions']);
+    expect(more().getAttribute('aria-expanded')).toBe('false');
+    await click(more());
+    expect(more().getAttribute('aria-expanded')).toBe('true');
+    // Only those ramses_cc has.
+    expect(buttons(bar())).toEqual(['✎', '✎', 'Force update', 'Sync topology', 'Actions']);
+
+    await click(button(bar(), 'Sync topology'));
+    expect(hass.callService).toHaveBeenCalledWith('ramses_cc', 'sync_topology', {});
+    expect(words(bar())).toContain('Synced.');
+    await click(more());
+    await click(more());
+    expect(words(bar())).not.toContain('Synced.');
+  });
+
+  test.each(PAGES)('can be named from every page: %s', async (page) => {
+    await open({ hash: `#${page}` });
+    await wait(1100);
+    await click(line('18:000002').querySelector('[data-rename-device]'));
+    expect($$('.dialog').length).toBe(1);
+    const name = $('#renamezone-name');
+    name.value = 'Barn';
+    name.dispatchEvent(new window.Event('input'));
+    // New data does not close it.
+    await wait(31_000);
+    expect($$('.dialog').length).toBe(1);
+    await click($('[data-renamezone-save]'));
+    await wait(1100);
+    expect(hass.callWS).toHaveBeenCalledWith({
+      type: `${WS}/devices/name`,
+      device_id: '18:000002',
+      name: 'Barn',
+    });
+    expect($$('.dialog').length).toBe(0);
+    expect(panel._tab).toBe(page);
+  });
+
+  test('a new one is accepted there, with its owner, and nowhere else', async () => {
+    scan.devices.push(newGateway());
+    await open();
+    // Without opening the bar.
+    expect(lines()[2]).toEqual(['HGI', NEW, 'new']);
+    expect(buttons(below(NEW))).toEqual(['Accept', 'Discard']);
+    expect(below('18:000001') === null).toBe(true);
+    // The one that counts is the valve.
+    expect($('.parts [data-tab="home"] .to-accept').textContent).toBe('1');
+    expect(rows('Heating')).toContainEqual(['New devices', '1', 'new']);
+    panel._setTab('devices');
+    await wait();
+    expect($('[data-tab="devices"] span').textContent).toBe('2');
+    expect(words($('.filters'))).toContain('all 2');
+    expect(words($('.table-wrap'))).toContain('04:000001');
+    expect(words($('.table-wrap'))).not.toContain(NEW);
+
+    const owner = below(NEW).querySelector('.owner-in');
+    owner.value = 'home';
+    owner.dispatchEvent(new window.Event('input'));
+    await click(button(below(NEW), 'Accept'));
+    expect(hass.callService).toHaveBeenCalledWith('ramses_cc', 'accept_discovered_device', {
+      device_id: NEW,
+    });
+    expect(hass.callWS).toHaveBeenCalledWith({
+      type: `${WS}/devices/owner`,
+      device_id: NEW,
+      owner: 'home',
+      set_root: false,
+    });
+
+    await click(button(below(NEW), 'Discard'));
+    expect(hass.callService).toHaveBeenLastCalledWith('ramses_cc', 'discard_discovered_device', {
+      device_id: NEW,
+    });
+  });
+
+  test.each([
+    ['in the bar', false, 'in the bar at the top'],
+    ['on their page of a small screen', true, 'on the Gateways page'],
+  ])('come first in the accept order, %s', async (_name, isSmall, where) => {
+    small = isSmall;
+    const [CONTROLLER, VALVE] = ['01:000009', '04:000009'];
+    scan.devices = [
+      newGateway({ likely_type: 'HGI' }),
+      { device_id: CONTROLLER, status: 'new', likely_type: 'CTL' },
+      { device_id: VALVE, status: 'new', likely_type: 'TRV' },
+    ];
+    scan.accepted = { hgi: false, controller: false };
+    await open();
+    // What RAMSES RF does with it.
+    hass.callService.mockImplementation(async (_domain, service, { device_id }) => {
+      expect(service).toBe('accept_discovered_device');
+      const d = scan.devices.find((one) => one.device_id === device_id);
+      Object.assign(d, { status: 'accepted', in_schema: true, enabled: true });
+      scan.accepted[device_id === NEW ? 'hgi' : 'controller'] = true;
+    });
+    const row = (id) => $$('.table-wrap tr').find((tr) => tr.textContent.includes(id));
+    // Whether each can be accepted, and what it says when not.
+    const waits = (id) => {
+      const accept = button(row(id), 'Accept');
+      return accept ? [accept.disabled, accept.title] : 'accepted';
+    };
+    const accept = async (id) => {
+      await click(button(id === NEW ? below(NEW) : row(id), 'Accept'));
+      await wait(1100);
+    };
+    const manage = async () => {
+      panel._setTab('devices');
+      await wait(1100);
+    };
+
+    await manage();
+    const gatewayFirst = `Accept the gateway (HGI) first, ${where}.`;
+    expect(waits(CONTROLLER)).toEqual([true, gatewayFirst]);
+    expect(words(row(CONTROLLER))).toContain(gatewayFirst);
+    expect(waits(VALVE)).toEqual([true, 'Accept a controller first.']);
+    // Nothing happens when it is pressed all the same.
+    await click(button(row(CONTROLLER), 'Accept'));
+    expect(hass.callService).not.toHaveBeenCalled();
+
+    if (small) panel._setTab('gateways');
+    await wait(1100);
+    expect(button(below(NEW), 'Accept').disabled).toBe(false);
+    await accept(NEW);
+    await manage();
+    expect(waits(CONTROLLER)).toEqual([false, '']);
+    expect(waits(VALVE)).toEqual([true, 'Accept a controller first.']);
+
+    await accept(CONTROLLER);
+    expect(waits(CONTROLLER)).toBe('accepted');
+    expect(waits(VALVE)).toEqual([false, '']);
+    await accept(VALVE);
+    expect(hass.callService.mock.calls.map(([, , { device_id }]) => device_id)).toEqual([
+      NEW,
+      CONTROLLER,
+      VALVE,
+    ]);
+  });
+
+  test('one that is being accepted cannot be pressed again', async () => {
+    scan.devices.push(newGateway());
+    await open();
+    let done;
+    hass.callService.mockReturnValue(new Promise((resolve) => (done = resolve)));
+    await click(button(below(NEW), 'Accept'));
+    expect(buttons(below(NEW))).toEqual([]);
+    expect(words(below(NEW))).toContain('…');
+    done();
+    await wait(1100);
+    expect(buttons(below(NEW))).toEqual(['Accept', 'Discard']);
+  });
+
+  test('a new one that RAMSES RF uses already is there once', async () => {
+    tree.gateways = [gateway(NEW, true)];
+    scan.devices.push(newGateway());
+    await open();
+    expect(lines()).toEqual([['HGI', NEW, 'new', 'USB', 'connected', 'OK']]);
+    expect(buttons(below(NEW))).toEqual(['Accept', 'Discard']);
+    // Its name goes in the schema: it is not there yet.
+    expect(line(NEW).querySelectorAll('[data-rename-device]').length).toBe(0);
+  });
+
+  test('those in the schema: the owner, off and on, and out of the schema', async () => {
+    scan.devices.push(
+      inSchema('18:000001'),
+      inSchema('18:000002', { enabled: false }),
+      inSchema('18:000008', { in_schema: false, status: 'discarded', schema_owner: null })
+    );
+    await open();
+    expect(lines().length).toBe(2);
+    expect(below('18:000001') === null).toBe(true);
+    await click(more());
+    expect(buttons(below('18:000001'))).toEqual(['Disable', 'Remove']);
+    expect(buttons(below('18:000002'))).toEqual(['Enable', 'Remove']);
+    expect(below('18:000001').querySelector('.owner-in').value).toBe('home');
+    // Also what was discarded.
+    expect(lines()[2]).toEqual(['HGI', '18:000008', 'discarded']);
+    // It has no owner to change. No empty line when there is nothing to press.
+    expect(bar().querySelectorAll('.owner-in').length).toBe(2);
+    const rest = below('18:000008');
+    expect(rest === null || buttons(rest).length > 0).toBe(true);
+
+    await click(button(below('18:000002'), 'Enable'));
+    expect(hass.callService).toHaveBeenCalledWith('ramses_cc', 'enable_discovered_device', {
+      device_id: '18:000002',
+    });
+    // A click there does not open the page of the gateway in Home Assistant.
+    expect(below('18:000001').dataset.device).toBeUndefined();
+    expect(below('18:000001').dataset.moreInfo).toBeUndefined();
+  });
+
+  test('an owner that is typed stays while new data comes', async () => {
+    scan.devices.push(inSchema('18:000001'));
+    await open({ hash: '#settings' });
+    await wait(1100);
+    await click(more());
+    const owner = below('18:000001').querySelector('.owner-in');
+    owner.value = 'us';
+    // The mocked shadow root has no focus of its own.
+    root.activeElement = owner;
+    tree.gateways[1].pool.connected = false;
+    await wait(31_000);
+    expect(below('18:000001').querySelector('.owner-in') === owner).toBe(true);
+    root.activeElement = null;
+    await wait(1100);
+    expect(lines()[1]).toContain('not connected');
+  });
+
+  test.each([
+    ['of the tabs', () => panel._refresh()],
+    ['of only them', () => panel._refreshBar()],
+  ])('a click is not lost to a redraw %s', async (_name, redraw) => {
+    await open({ hash: '#settings' });
+    await wait(1100);
+    // Drawn without the page once: it is still known when it is pressed.
+    redraw();
+    const pressed = more();
+    pressed.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+    panel._refresh();
+    expect(more() === pressed).toBe(true);
+    await click(pressed);
+    expect(more().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  test.each([
+    ['the settings', 'settings', 1],
+    ['the debugger', 'log', 1],
+    ['another page, on the page itself', 'home', 0],
+  ])('what went wrong is told: %s', async (_name, page, inBar) => {
+    scan.devices.push(newGateway());
+    await open({ hash: `#${page}` });
+    await wait(1100);
+    hass.callService.mockRejectedValue(new Error('No <b>radio</b>'));
+    await click(button(below(NEW), 'Accept'));
+    await wait(1100);
+    expect(bar().querySelectorAll('.error').length).toBe(inBar);
+    expect($$('.error').length).toBe(1);
+    expect(words($('.error'))).toBe(`Accept ${NEW}: No <b>radio</b>`);
+  });
+
+  test('who may not change them has nothing to press', async () => {
+    scan.devices.push(newGateway(), inSchema('18:000001'));
+    await open();
+    panel.hass = {
+      ...hass,
+      user: { is_admin: false },
+      services: { ramses_cc: { force_update: {} } },
+    };
+    await later();
+    await click(more());
+    expect(buttons(bar())).toEqual(['Actions']);
+    expect(bar().querySelectorAll('input').length).toBe(0);
+  });
+
+  test('what else stays in view goes below them', async () => {
+    let resized;
+    const watched = [];
+    window.ResizeObserver = class {
+      constructor(fn) {
+        resized = fn;
+      }
+      observe(el) {
+        watched.push(el);
+      }
+      disconnect() {
+        watched.length = 0;
+      }
+    };
+    await open();
+    expect(watched.length).toBe(1);
+    expect(watched[0] === bar()).toBe(true);
+    // Another one is drawn: that one counts.
+    await click(more());
+    expect(watched.length).toBe(1);
+    expect(watched[0] === bar()).toBe(true);
+    resized([{ target: { offsetHeight: 78 } }]);
+    expect(panel.style.getPropertyValue('--gateway-bar')).toBe('78px');
+    // No bar any more: nothing to leave room for.
+    small = true;
+    for (const changed of screenChanged) changed();
+    expect(watched.length).toBe(0);
+    expect(panel.style.getPropertyValue('--gateway-bar')).toBe('');
+  });
+
+  describe('on a small screen', () => {
+    beforeEach(() => {
+      small = true;
+    });
+
+    test('have a box, and a page with all that can be done with them', async () => {
+      Object.assign(tree.gateways[0], { active: true });
+      scan.devices.push(inSchema('18:000001'), newGateway());
+      await open();
+      panel.hass = { ...hass, services: { ramses_cc: { force_update: {} } } };
+      expect($$('.gateway-bar').length).toBe(0);
+      expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways', 'Debugger']);
+      expect(rows('Gateways')).toEqual([
+        ['Gateways', '2'],
+        ['Status', 'all connected', 'good'],
+        ['New gateways', '1', 'new'],
+      ]);
+      // The list of the devices does not have it.
+      expect(rows('Heating')).toContainEqual(['New devices', '1', 'new']);
+
+      await click(box('Gateways'));
+      expect(title()).toBe('Gateways');
+      expect($$('.gateway-bar').length).toBe(0);
+      expect(lines()).toEqual([
+        ['HGI', '18:000001', 'USB', 'active', 'connected', 'OK'],
+        ['HGI', '18:000002', 'USB', 'connected', 'OK'],
+        ['HGI', NEW, 'new'],
+      ]);
+      expect(buttons(below('18:000001'))).toEqual(['Disable', 'Remove']);
+      expect($$('main [data-packets]').length).toBe(2);
+      await click(button($('main'), 'Force update'));
+      expect(words($('main'))).toContain('Updated.');
+
+      await click(button(below(NEW), 'Accept'));
+      expect(hass.callService).toHaveBeenLastCalledWith('ramses_cc', 'accept_discovered_device', {
+        device_id: NEW,
+      });
+      await click(line('18:000001').querySelector('[data-rename-device]'));
+      expect($$('.dialog').length).toBe(1);
+      await click($('button[data-renamezone-cancel]'));
+      await click(arrow());
+      expect(boxes().length).toBe(4);
+    });
+
+    test('say what went wrong', async () => {
+      down = new Error('Broken <b>tree</b>');
+      await open({ hash: '#gateways' });
+      expect(words($('.error'))).toBe('Broken <b>tree</b>');
+    });
+
+    test('are not loaded in the settings: they are not in view there', async () => {
+      await open();
+      await click(gear());
+      await wait(1100);
+      const before = asked().length;
+      await wait(61_000);
+      expect(asked().length).toBe(before);
+    });
+
+    test('the bar comes and goes with the width', async () => {
+      await open({ hash: '#gateways' });
+      small = false;
+      for (const changed of screenChanged) changed();
+      // They have no page there.
+      expect(bar() === null).toBe(false);
+      expect(boxes().length).toBe(3);
+      bar().scrollTop = 40;
+      small = true;
+      for (const changed of screenChanged) changed();
+      expect($$('.gateway-bar').length).toBe(0);
+      // Nothing of it is left to draw.
+      panel._refreshBar();
+      expect($$('.gateway-bar').length).toBe(0);
+    });
+  });
+
+  test('without the general UI they have their tab, where one can be named', async () => {
+    scan.devices.push(newGateway(), {
+      device_id: '01:000009',
+      status: 'new',
+      likely_type: 'CTL',
+    });
+    scan.accepted = { hgi: false, controller: false };
+    await open({ element: 'ramses-rf-ui-panel', hash: '#gateways' });
+    expect($$('.gateway-bar').length).toBe(0);
+    expect($('nav .on').dataset.tab).toBe('gateways');
+    await click($('[data-rename-device="18:000002"]'));
+    expect($$('.dialog').length).toBe(1);
+    await click($('button[data-renamezone-cancel]'));
+    expect($$('.dialog').length).toBe(0);
+    // And a new one is accepted on Device management, where the others wait.
+    await click($('[data-tab="devices"]'));
+    expect(words($('.table-wrap'))).toContain(NEW);
+    expect(words($('.table-wrap'))).toContain('Accept the gateway (HGI) first.');
+  });
+});
+
 describe('The page it opens on', () => {
   const choices = () => [...$('#open-on').options].map((o) => o.text);
   const chosen = () => $('#open-on').selectedOptions[0].text;
@@ -963,29 +1504,28 @@ describe('The page it opens on', () => {
 
   test('the overview, whatever was used last', async () => {
     await open();
-    expect(boxes().length).toBe(3);
-    await click(box('Gateways'));
+    expect(boxes().length).toBe(2);
+    await click(box('Ventilation'));
     await open();
-    expect(boxes().length).toBe(3);
+    expect(boxes().length).toBe(2);
   });
 
   test('one of the parts that are there', async () => {
     tree.debugger = { errors: 0, warnings: 0, messages: 1 };
     await open();
     await click(gear());
-    expect(choices()).toEqual(['Overview', 'Heating', 'Ventilation', 'Gateways', 'Debugger', LAST]);
+    expect(choices()).toEqual(['Overview', 'Heating', 'Ventilation', 'Debugger', LAST]);
     expect(chosen()).toBe('Overview');
     await click(gear());
 
     for (const [name, tab] of [
       ['Heating', 'home'],
       ['Ventilation', 'ventilation'],
-      ['Gateways', 'gateways'],
       ['Debugger', 'log'],
     ]) {
       await pick(name);
       // Whatever was used last.
-      await click($(`.parts [data-tab="${name === 'Gateways' ? 'home' : 'gateways'}"]`));
+      await click($(`.parts [data-tab="${name === 'Heating' ? 'ventilation' : 'home'}"]`));
       await open();
       expect(words($('.parts .on'))).toContain(name);
       expect(window.history.state.ramsesRfUiTab).toBe(tab);
@@ -998,7 +1538,7 @@ describe('The page it opens on', () => {
 
     await pick('Overview');
     await open();
-    expect(boxes().length).toBe(4);
+    expect(boxes().length).toBe(3);
   });
 
   test('the overview while that part is not there', async () => {
@@ -1008,7 +1548,7 @@ describe('The page it opens on', () => {
 
     delete tree.debugger;
     await open();
-    expect(boxes()).toEqual(['Heating', 'Ventilation', 'Gateways']);
+    expect(boxes()).toEqual(['Heating', 'Ventilation']);
     await click(gear());
     expect(choices()).not.toContain('Debugger');
     expect(chosen()).toBe('Overview');
@@ -1055,31 +1595,31 @@ describe('The page it opens on', () => {
     expect($('nav:not(.parts) .on').dataset.tab).toBe('health');
 
     await pick('Overview');
-    await click($('.parts [data-tab="gateways"]'));
+    await click($('.parts [data-tab="ventilation"]'));
     await open();
-    expect(boxes().length).toBe(3);
+    expect(boxes().length).toBe(2);
   });
 
   test('the overview is a page too', async () => {
     await open();
-    await click(box('Gateways'));
+    await click(box('Ventilation'));
     // The next visit starts, and stays, on the overview.
     await open();
     await pick(LAST);
     await open();
-    expect(boxes().length).toBe(3);
+    expect(boxes().length).toBe(2);
   });
 
   test('Back and Forward count as well', async () => {
     await open();
     await pick(LAST);
-    await click($('.parts [data-tab="gateways"]'));
     await click($('.parts [data-tab="ventilation"]'));
+    await click($('.parts [data-tab="home"]'));
     window.history.back();
     await wait(50);
-    expect(words($('.parts .on'))).toContain('Gateways');
+    expect(words($('.parts .on'))).toContain('Ventilation');
     await open();
-    expect(words($('.parts .on'))).toContain('Gateways');
+    expect(words($('.parts .on'))).toContain('Ventilation');
   });
 
   test('a link to a page goes before all that', async () => {
@@ -1089,13 +1629,30 @@ describe('The page it opens on', () => {
     expect($('nav:not(.parts) .on').dataset.tab).toBe('devices');
   });
 
+  test('the gateways, which only have a page on a small screen', async () => {
+    small = true;
+    await open();
+    await pick('Gateways');
+    await open();
+    expect(title()).toBe('Gateways');
+
+    // The same browser, in a wide window.
+    small = false;
+    await open();
+    expect(boxes().length).toBe(2);
+    await click(gear());
+    expect(chosen()).toBe('Overview');
+    await open({ hash: '#gateways' });
+    expect(boxes().length).toBe(2);
+  });
+
   test('the overview when the page used last is gone', async () => {
     await open();
     await pick(LAST);
     await click($('.parts [data-tab="ventilation"]'));
     tree.ventilation = [];
     await open();
-    expect(boxes()).toEqual(['Heating', 'Gateways']);
+    expect(boxes()).toEqual(['Heating']);
   });
 
   test('works in a browser that keeps nothing', async () => {
@@ -1104,8 +1661,8 @@ describe('The page it opens on', () => {
       throw new Error('full');
     });
     try {
-      await click(box('Gateways'));
-      expect(words($('.parts .on'))).toContain('Gateways');
+      await click(box('Ventilation'));
+      expect(words($('.parts .on'))).toContain('Ventilation');
       await pick(LAST);
       expect(chosen()).toBe(LAST);
     } finally {
@@ -1115,12 +1672,12 @@ describe('The page it opens on', () => {
 
   test('the same page is left as it is when Home Assistant puts it back', async () => {
     await open();
-    await click(box('Gateways'));
+    await click(box('Ventilation'));
     panel.disconnectedCallback();
     window.history.replaceState(null, '', '/ramses-rf');
     panel.connectedCallback();
     await wait();
-    expect(words($('.parts .on'))).toContain('Gateways');
+    expect(words($('.parts .on'))).toContain('Ventilation');
   });
 });
 

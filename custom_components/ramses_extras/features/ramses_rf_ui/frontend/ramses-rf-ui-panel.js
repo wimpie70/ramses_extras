@@ -18,6 +18,7 @@
 // so the browser never mixes versions.
 const {
   renderHome,
+  renameZoneDialog,
   renderVentilation,
   renderGateways,
   fanZoomView,
@@ -439,13 +440,14 @@ const boundCell = (d) => {
  * controller, then the heating devices.
  * @param {object} d A scan entry.
  * @param {object|null} accepted `{hgi, controller}` from the scan result.
+ * @param {string} gatewayFirst What to say when it waits for the gateway.
  */
-const acceptBlock = (d, accepted) => {
+const acceptBlock = (d, accepted, gatewayFirst) => {
   if (!accepted || d.status !== "new") return null;
   const id = String(d.device_id);
   if (id.startsWith("18:")) return null;
   if (isController(d))
-    return accepted.hgi ? null : "Accept the gateway (HGI) first.";
+    return accepted.hgi ? null : gatewayFirst;
   // By its type first: a fan can have an id that starts as a heat device's.
   if (d.ventilation) return null;
   const heat =
@@ -1794,23 +1796,25 @@ export class RamsesRfUiPanel extends HTMLElement {
     return this._inSettings && this._visibleTabs().includes(this._tab);
   }
 
-  /** Redraw only the tabs above the page. */
+  /** Redraw only what is above the page: the tabs. */
   _refreshTabs() {
     const drawn = document.createElement("div");
     drawn.innerHTML = this._renderTabs();
     this._bindTabs(drawn);
-    // The tabs come first on the page: a page can have a nav of its own.
-    const old = this.shadowRoot.querySelectorAll("nav");
-    // There are more than before, as when the tree is here at last.
-    if (old.length < drawn.children.length) {
+    this._bindRow(drawn);
+    const old = this.shadowRoot.querySelectorAll("header ~ :not(main)");
+    // More or fewer than before, as when the tree is here at last.
+    if (old.length !== drawn.children.length) {
       this._render();
       return;
     }
     [...drawn.children].forEach((tabs, i) => {
-      const left = old[i].scrollLeft;
+      const { scrollLeft, scrollTop } = old[i];
       old[i].replaceWith(tabs);
-      tabs.scrollLeft = left;
+      Object.assign(tabs, { scrollLeft, scrollTop });
+      this._drawer.watch(tabs);
     });
+    this._lights.update(this._hass);
   }
 
   /**
@@ -2755,11 +2759,6 @@ export class RamsesRfUiPanel extends HTMLElement {
         this._deleteZone(b.dataset.deleteZone);
       }),
     );
-    root.querySelectorAll("[data-gateway-action]").forEach((b) =>
-      b.addEventListener("click", () =>
-        this._runGatewayAction(b.dataset.gatewayAction),
-      ),
-    );
     root.querySelectorAll("[data-main-tcs]").forEach((b) =>
       b.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2787,12 +2786,6 @@ export class RamsesRfUiPanel extends HTMLElement {
           controller_id: controller,
           zone_idx: index,
         });
-      }),
-    );
-    root.querySelectorAll("[data-rename-device]").forEach((b) =>
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this._openRenameDevice(b.dataset.renameDevice);
       }),
     );
     root.querySelectorAll("[data-rename-zone]").forEach((b) =>
@@ -3199,7 +3192,8 @@ export class RamsesRfUiPanel extends HTMLElement {
   }
 
   _devices() {
-    const all = this._data?.devices ?? [];
+    const all =
+      this._tab === "devices" ? this._managed() : (this._data?.devices ?? []);
     const q = this._search.trim().toLowerCase();
     return all.filter((d) => {
       if (this._tab === "health" && problems(d).length === 0) return false;
@@ -3240,9 +3234,19 @@ export class RamsesRfUiPanel extends HTMLElement {
       .map(({ d }) => d);
   }
 
+  /** Why something waits for a gateway. */
+  get _gatewayFirst() {
+    return "Accept the gateway (HGI) first.";
+  }
+
+  /** The devices of Device management. */
+  _managed() {
+    return this._data?.devices ?? [];
+  }
+
   _counts() {
     const counts = { all: 0 };
-    for (const d of this._data?.devices ?? []) {
+    for (const d of this._managed()) {
       counts.all += 1;
       counts[d.status] = (counts[d.status] || 0) + 1;
     }
@@ -3255,7 +3259,7 @@ export class RamsesRfUiPanel extends HTMLElement {
    * _ownerFixedIds).
    */
   _toAccept() {
-    return (this._data?.devices ?? []).filter(
+    return this._managed().filter(
       (d) =>
         d.status === "new" &&
         !(d.in_schema && this._ownerFixed.has(d.device_id)),
@@ -3444,7 +3448,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     // only have an owner edited once a gateway is accepted.
     const hgiAccepted = !!this._data?.accepted?.hgi;
     if (!gateway && !hgiAccepted)
-      return `<span class="muted" title="Accept the gateway (HGI) first.">–</span>`;
+      return `<span class="muted" title="${this._gatewayFirst}">–</span>`;
     // The owner it has is always in the list, also when it is not a
     // gateway's; with none, a "–" is shown that cannot be picked.
     const choose = (attr, picked) =>
@@ -3489,21 +3493,30 @@ export class RamsesRfUiPanel extends HTMLElement {
     return own ? esc(own) : '<span class="muted">–</span>';
   }
 
+  /** What can be done with a device; `block`: why it cannot be accepted. */
+  _actionButtons(d, block) {
+    const busy = this._busy.has(d.device_id);
+    return actionsFor(d)
+      .map((a) => {
+        const off = busy || (a === "accept" && block);
+        return `<button class="act ${a}" data-action="${a}" data-id="${esc(
+          d.device_id,
+        )}" ${off ? "disabled" : ""} ${
+          a === "accept" && block ? `title="${esc(block)}"` : ""
+        }>${ACTIONS[a].label}</button>`;
+      })
+      .join("");
+  }
+
   _renderRow(d) {
     const busy = this._busy.has(d.device_id);
     // Accepting is in order: gateway, controller, heating devices.
-    const block = acceptBlock(d, this._data?.accepted ?? null);
-    const buttons =
-      actionsFor(d)
-        .map((a) => {
-          const off = busy || (a === "accept" && block);
-          return `<button class="act ${a}" data-action="${a}" data-id="${esc(
-            d.device_id,
-          )}" ${off ? "disabled" : ""} ${
-            a === "accept" && block ? `title="${esc(block)}"` : ""
-          }>${ACTIONS[a].label}</button>`;
-        })
-        .join("");
+    const block = acceptBlock(
+      d,
+      this._data?.accepted ?? null,
+      this._gatewayFirst,
+    );
+    const buttons = this._actionButtons(d, block);
     // What a faked sensor sends, as on Home. One to restore may not be
     // on Home (yet): the controller did not report it.
     const dev = {
@@ -3625,7 +3638,6 @@ export class RamsesRfUiPanel extends HTMLElement {
           zoomEnabled: Boolean(this._tree?.hvac_fan_card_enabled),
           cardMode: this._fanCardsMode,
           phoneColumns: this._phoneColumns,
-          renameZone: this._renameZone,
         },
       ) + (zoomed ? fanZoomView(this._hass, zoomed) : "")
     );
@@ -3796,7 +3808,6 @@ export class RamsesRfUiPanel extends HTMLElement {
                     missingIn: this._missingFaked().map((s) => s.zone),
                     assign: this._assign,
                     addZone: this._addZone,
-                    renameZone: this._renameZone,
                     faked: this._faked,
                     arrange: this._arrange,
                     reloading: this._wait.waiting,
@@ -3831,6 +3842,7 @@ export class RamsesRfUiPanel extends HTMLElement {
         ${this._renderList()}
         ${this._faked ? fakedDialog(this._hass, this._tree, this._faked) : ""}`
         }
+        ${this._renameZone ? renameZoneDialog(this._tree, this._renameZone) : ""}
       </main>`;
     // What is scrolled sideways on a phone stays where it is: the tabs, and
     // the list of the same tab.
@@ -3875,6 +3887,56 @@ export class RamsesRfUiPanel extends HTMLElement {
       input.setSelectionRange(caret, caret);
     }
     this._bind();
+  }
+
+  /** What can be done with a device in a row, and with the gateways. */
+  _bindRow(root) {
+    root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openItem(this, this._hass, el);
+      }),
+    );
+    root
+      .querySelectorAll("[data-action]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._act(b.dataset.action, b.dataset.id),
+        ),
+      );
+    root.querySelectorAll("[data-rename-device]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openRenameDevice(b.dataset.renameDevice);
+      }),
+    );
+    root.querySelectorAll("[data-gateway-action]").forEach((b) =>
+      b.addEventListener("click", () =>
+        this._runGatewayAction(b.dataset.gatewayAction),
+      ),
+    );
+    root.querySelectorAll("[data-owner]").forEach((i) =>
+      ["input", "change"].forEach((ev) =>
+        i.addEventListener(ev, () => this._owners.set(i.dataset.owner, i.value)),
+      ),
+    );
+    root.querySelectorAll("[data-owner-edit]").forEach((i) => {
+      i.addEventListener("input", () =>
+        this._owners.set(i.dataset.ownerEdit, i.value),
+      );
+      i.addEventListener("change", () => {
+        // After Enter: done typing, let the row update.
+        i.blur();
+        this._owners.delete(i.dataset.ownerEdit);
+        this._commitOwner(i.dataset.ownerEdit, i.value);
+      });
+      i.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          this._owners.delete(i.dataset.ownerEdit);
+          this._render();
+        }
+      });
+    });
   }
 
   _bind() {
@@ -4026,12 +4088,7 @@ export class RamsesRfUiPanel extends HTMLElement {
         if (e.target === el) this._closeZoom();
       }),
     );
-    root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>
-      el.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openItem(this, this._hass, el);
-      }),
-    );
+    this._bindRow(root);
     bindHomeControls(root, () => this._hass);
     this._bindAssign(root);
     root
@@ -4041,18 +4098,6 @@ export class RamsesRfUiPanel extends HTMLElement {
           this._weakSignal(b.dataset.weak, b.dataset.id),
         ),
       );
-    root
-      .querySelectorAll("[data-action]")
-      .forEach((b) =>
-        b.addEventListener("click", () =>
-          this._act(b.dataset.action, b.dataset.id),
-        ),
-      );
-    root.querySelectorAll("[data-owner]").forEach((i) =>
-      ["input", "change"].forEach((ev) =>
-        i.addEventListener(ev, () => this._owners.set(i.dataset.owner, i.value)),
-      ),
-    );
     root.querySelectorAll("[data-set-owner]").forEach((i) =>
       i.addEventListener("change", async () => {
         const id = i.dataset.setOwner;
@@ -4095,23 +4140,6 @@ export class RamsesRfUiPanel extends HTMLElement {
         this._fixGateway(b.dataset.fixGateway, b.dataset.owner),
       ),
     );
-    root.querySelectorAll("[data-owner-edit]").forEach((i) => {
-      i.addEventListener("input", () =>
-        this._owners.set(i.dataset.ownerEdit, i.value),
-      );
-      i.addEventListener("change", () => {
-        // After Enter: done typing, let the row update.
-        i.blur();
-        this._owners.delete(i.dataset.ownerEdit);
-        this._commitOwner(i.dataset.ownerEdit, i.value);
-      });
-      i.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          this._owners.delete(i.dataset.ownerEdit);
-          this._render();
-        }
-      });
-    });
   }
 }
 

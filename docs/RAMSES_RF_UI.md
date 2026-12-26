@@ -57,6 +57,7 @@ It comes as:
 - [All components in one place](#all-components-in-one-place)
   - [The overview](#the-overview)
   - [The components](#the-components)
+  - [The gateways](#the-gateways)
   - [On a phone or a tablet](#on-a-phone-or-a-tablet)
   - [Its settings](#its-settings)
 - [Phones, tablets and themes](#phones-tablets-and-themes)
@@ -916,7 +917,7 @@ turn on **Show all components in the sidebar panel** in the settings of the feat
 ([Enabling](#enabling)). **RAMSES RF UI** in the sidebar then shows this page. Turn
 it off, and it is the page of [The panel](#the-panel) again.
 
-<a href="ramses-rf-ui/extras-overview.png"><img src="ramses-rf-ui/extras-overview.png" width="900" alt="The overview: tabs for Overview, Heating, Ventilation, Gateways and Debugger, and a box for each component. The box of the heating has every zone with its temperature. The box of the debugger has a red edge"/></a>
+<a href="ramses-rf-ui/extras-overview.png"><img src="ramses-rf-ui/extras-overview.png" width="900" alt="The overview: a bar with the gateways, tabs for Overview, Heating, Ventilation and Debugger under it, and a box for each component. The box of the heating has every zone with its temperature. The box of the debugger has a red edge"/></a>
 
 ### The overview
 
@@ -927,7 +928,7 @@ open its component. A box with a problem has a red edge.
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Heating**     | On a computer every zone with its temperature, by controller, with an orange flame when it is heating, and the hot water. On a phone or a tablet how many zones are heating, and the hot water. Then the new devices to accept (blue), and the faked sensors that are not detected (red). |
 | **Ventilation** | One fan: its speed, the indoor temperature, CO₂ and humidity, as far as it reports them. Several: how many, and the highest CO₂ and humidity with the name of that fan.                                                                                                                   |
-| **Gateways**    | On a computer each gateway by its name, and whether it is connected. On a phone or a tablet how many there are, and whether they are connected. Red when one is not connected or its status sensor has a problem.                                                                         |
+| **Gateways**    | On a phone or a tablet how many there are, whether they are connected, and new ones to accept (blue). Red when one is not connected or its status sensor has a problem. On a computer they are in [a bar](#the-gateways) instead.                                                         |
 | **Debugger**    | The errors (red) and warnings (orange) in the log, and how many messages were counted.                                                                                                                                                                                                    |
 
 A component is only there when you have it: heating and ventilation with devices, the
@@ -936,13 +937,13 @@ debugger when its feature is on. The gateways are always there.
 ### The components
 
 On a computer each component is also a tab. A tab has the same counts as the boxes:
-new devices, faked sensors that are not detected, gateways that are not connected, and
-the errors of the debugger (or its warnings, when there are no errors).
+new devices, faked sensors that are not detected, and the errors of the debugger (or
+its warnings, when there are no errors).
 
 - **Heating** has the tabs **Overview** (Home on the other page), **Device
   management** and **Health**. In a house without heating the last two are with the
   ventilation.
-- **Ventilation** and **Gateways** are the tabs of the other page.
+- **Ventilation** is the tab of the other page.
 - **Debugger** has the three cards of the Ramses Debugger: **Log**, **Traffic** and
   **Packet log**. Only the open one works, so the other two ask Home Assistant for
   nothing.
@@ -955,15 +956,43 @@ The errors and warnings are those of RAMSES RF and Ramses Extras in the log of H
 Assistant (**Settings → System → Logs**). One that came back many times counts once,
 as it does there. Clear the log there, and they are gone here too.
 
+### The gateways
+
+On a computer the gateways are in a bar above the tabs. It is on every page, also in
+the settings and the debugger, and it stays in view when you scroll. Each gateway has
+its line, with the same as on the [Gateways](#gateways) tab of the other page: its name
+and id, how it is connected, the port, the packets and the status, which beats like a
+heart when the gateway receives a packet.
+
+<a href="ramses-rf-ui/extras-gateways.png"><img src="ramses-rf-ui/extras-gateways.png" width="900" alt="The bar with two gateways, opened with Actions: the owner, Disable and Remove under each gateway, and three buttons for the whole system"/></a>
+
+All that is done with a gateway is done there:
+
+- A **new** gateway shows by itself, with **Accept**, **Discard** and a box for its
+  [owner](#owners). Accept it first: the controllers and devices come after it.
+- ✎ to [name it](#name-a-controller-gateway-or-device), and a click on its line to open
+  it in Home Assistant.
+- **Actions** opens the rest: the owner, **Disable** and **Remove** of each gateway, the
+  gateways that were discarded, and **Discover known devices**, **Force update** and
+  **Sync topology** for the whole system. Press it again to close it.
+
+**Device management** does not list the gateways here, and does not count them. The
+[accept order](#the-accept-order) is the same: until a gateway is accepted a controller
+cannot be, and it says where to accept the gateway.
+
+On a phone or a tablet a bar would take too much of the screen. The gateways have a box
+on the overview there, and a page with all of this. What is said in this guide of the
+gateway (HGI) in Device management is done on that page, or in the bar.
+
 ### On a phone or a tablet
 
 There are no tabs for the components, also with the screen on its side: the boxes
 are the way in, and ← at the top the way back. A laptop with a touch screen has the
 tabs.
 
-| The overview                                                                                                                                   | A component                                                                                                                                                                   | The settings                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| <a href="ramses-rf-ui/extras-phone.png"><img src="ramses-rf-ui/extras-phone.png" width="240" alt="The boxes under each other on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-heating.png"><img src="ramses-rf-ui/extras-phone-heating.png" width="240" alt="The Heating component on a phone, with an arrow back"/></a> | <a href="ramses-rf-ui/extras-phone-settings.png"><img src="ramses-rf-ui/extras-phone-settings.png" width="240" alt="The settings on a phone"/></a> |
+| The overview                                                                                                                                   | A component                                                                                                                                                                   | The gateways                                                                                                                                                                                | The settings                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <a href="ramses-rf-ui/extras-phone.png"><img src="ramses-rf-ui/extras-phone.png" width="240" alt="The boxes under each other on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-heating.png"><img src="ramses-rf-ui/extras-phone-heating.png" width="240" alt="The Heating component on a phone, with an arrow back"/></a> | <a href="ramses-rf-ui/extras-phone-gateways.png"><img src="ramses-rf-ui/extras-phone-gateways.png" width="240" alt="The page of the gateways on a phone, with all that can be done with them"/></a> | <a href="ramses-rf-ui/extras-phone-settings.png"><img src="ramses-rf-ui/extras-phone-settings.png" width="240" alt="The settings on a phone"/></a> |
 
 ### Its settings
 
@@ -1157,7 +1186,8 @@ dashboard.
   hidden (you are on another tab, the browser is minimised, or the app is in the
   background), on another page of Home Assistant, and while the settings are
   open (apart from the minute after a save, when their list shows the new
-  values). It does **at once** when you come back. The dashboard card does the same.
+  values; with all components in one place on a computer it goes on, because the
+  gateways are in view there). It does **at once** when you come back. The dashboard card does the same.
 - The view is only drawn again when something on it changes, and not while you
   click, drag a device, have a mode list or a dialog open, or type an owner.
 - While `ramses_cc` starts or reloads, or Home Assistant restarts, the last

@@ -225,6 +225,7 @@ const open = async ({ hash = '', element = 'ramses-extras-panel' } = {}) => {
   document.body.append(root);
   root.getElementById = (id) => root.querySelector(`#${id}`);
   panel.shadowRoot = root;
+  panel.style = root.style;
   panel.isConnected = true;
   window.history.pushState(null, '', `/ramses-rf${hash}`);
   hass = makeHass();
@@ -861,7 +862,8 @@ describe('The gear in the debugger', () => {
   test('from any other page it opens them all', async () => {
     await open({ hash: '#log' });
     await click(gear());
-    await click(tab('gateways'));
+    await click(tab('overview'));
+    await click(tab('home'));
     await click(gear());
     expect(labels()).toContain(DEBUGGER);
     expect(labels()).toContain('cc config');
@@ -915,6 +917,8 @@ describe('The gear in the debugger', () => {
   });
 
   test('the counts are loaded again after a save, and when it is closed', async () => {
+    // On a big screen the gateways next to it are kept up to date anyway.
+    small = true;
     await open({ hash: '#debugger-settings' });
     const before = loads();
     await wait(60000);
