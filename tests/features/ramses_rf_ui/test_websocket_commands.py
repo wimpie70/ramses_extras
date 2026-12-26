@@ -1508,6 +1508,41 @@ def test_every_command_is_registered() -> None:
     assert names == set(RAMSES_RF_UI_WEBSOCKET_COMMANDS.values())
 
 
+@pytest.mark.parametrize(
+    ("features", "expected"),
+    [
+        # Off, or never turned on: the panel shows nothing of it.
+        ({"ramses_debugger": False}, None),
+        ({}, None),
+        (
+            {"ramses_debugger": True},
+            {"errors": None, "warnings": None, "messages": None},
+        ),
+    ],
+)
+def test_systems_tree_has_the_debugger_when_it_is_on(
+    features: dict[str, bool], expected: dict[str, None] | None
+) -> None:
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": features}
+    conn = _FakeConnection()
+    ws_systems_tree(hass, conn, {"id": 1})
+    ((_, tree),) = conn.results
+    assert tree["debugger"] == expected
+
+
+def test_systems_tree_has_the_debugger_without_its_counts() -> None:
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": {"ramses_debugger": True}}
+    # Not what Home Assistant has there now.
+    hass.data["system_log"] = object()
+    conn = _FakeConnection()
+    ws_systems_tree(hass, conn, {"id": 1})
+    ((_, tree),) = conn.results
+    assert tree["debugger"] == {}
+    assert len(tree["systems"]) == 1
+
+
 def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     # Arrange: a FAN in schema with hvac_fan_card enabled, an area sensor,
     # an extras entity in hass.states, and an active arbiter demand

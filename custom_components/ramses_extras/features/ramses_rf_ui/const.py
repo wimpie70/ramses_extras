@@ -45,15 +45,24 @@ CC_DOMAINS: Final = ("ramses_cc",)
 # Feature options (in the Ramses Extras config entry options).
 OPT_SIDEBAR: Final = "ramses_rf_ui_sidebar"
 OPT_CARD: Final = "ramses_rf_ui_card"
+OPT_EXTRAS: Final = "ramses_rf_ui_extras"
 
 # Sidebar panel
 PANEL_URL_PATH: Final = "ramses-rf"
-PANEL_TITLE: Final = "RAMSES RF UI"
+PANEL_TITLE: Final = "Heat and ventilation UI"
 PANEL_ICON: Final = "ramses:logo"
 PANEL_ELEMENT: Final = "ramses-rf-ui-panel"
 
+# Sidebar panel with all components in one place, next to the one above
+# until it takes over from it.
+EXTRAS_URL_PATH: Final = "ramses-extras"
+EXTRAS_TITLE: Final = "Ramses Extras"
+EXTRAS_ICON: Final = "mdi:view-dashboard-outline"
+EXTRAS_ELEMENT: Final = "ramses-extras-panel"
+
 # Frontend files (no build step), in this feature's frontend/ folder.
 PANEL_FILE: Final = "ramses-rf-ui-panel.js"
+EXTRAS_FILE: Final = "ramses-extras-panel.js"
 # The RAMSES RF icon set (``ramses:logo``), for the sidebar and the
 # dashboard.
 ICONS_FILE: Final = "ramses-rf-ui-icons.js"

@@ -62,8 +62,9 @@
         "title": "RAMSES RF UI",
         "description": "{info}",
         "data": {
-          "ramses_rf_ui_sidebar": "Toon het zijbalkpaneel",
-          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan"
+          "ramses_rf_ui_sidebar": "Toon Heat and ventilation UI in de zijbalk",
+          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan",
+          "ramses_rf_ui_extras": "Toon Ramses Extras in de zijbalk: alle onderdelen op één plek (eerste versie)"
         }
       },
       "advanced_settings": {

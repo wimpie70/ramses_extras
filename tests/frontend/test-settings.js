@@ -290,7 +290,7 @@ describe('The gear', () => {
       return el.textContent.replace(/\s+/g, ' ');
     };
     expect(text({ editable: true })).toContain('Configure one in → System schema');
-    expect(text({})).toContain('Configure one in RAMSES RF UI → → System schema');
+    expect(text({})).toContain('Configure one in Heat and ventilation UI → → System schema');
   });
 
   test('the tabs have their numbers when the settings are opened first', async () => {

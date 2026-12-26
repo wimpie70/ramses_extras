@@ -1,4 +1,4 @@
-"""Options of the RAMSES RF UI feature: sidebar panel, dashboard card."""
+"""Options of the RAMSES RF UI feature: sidebar panels, dashboard card."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ from typing import Any
 import probatio
 
 from ...const import AVAILABLE_FEATURES
-from .const import FEATURE_ID, OPT_CARD, OPT_SIDEBAR
+from .const import FEATURE_ID, OPT_CARD, OPT_EXTRAS, OPT_SIDEBAR
+
+# The switches, and what they are until the user says so.
+_SWITCHES = {OPT_SIDEBAR: True, OPT_CARD: True, OPT_EXTRAS: False}
 
 
 async def async_step_ramses_rf_ui_config(
@@ -16,10 +19,10 @@ async def async_step_ramses_rf_ui_config(
     flow: Any,
     user_input: dict[str, Any] | None,
 ) -> Any:
-    """Show and save the two switches of the RAMSES RF UI feature.
+    """Show and save the switches of the RAMSES RF UI feature.
 
-    The switches are the sidebar panel and the dashboard card; both are
-    on by default.  Saving returns to the main menu.
+    The sidebar panel and the dashboard card are on by default, the
+    panel of all components is off.  Saving returns to the main menu.
 
     :param flow: The Ramses Extras options flow.
     :type flow: RamsesExtrasOptionsFlowHandler
@@ -35,21 +38,16 @@ async def async_step_ramses_rf_ui_config(
     entry = flow._config_entry  # noqa: SLF001
     if user_input is not None:
         new_options = dict(entry.options)
-        new_options[OPT_SIDEBAR] = bool(user_input.get(OPT_SIDEBAR, True))
-        new_options[OPT_CARD] = bool(user_input.get(OPT_CARD, True))
+        for option, default in _SWITCHES.items():
+            new_options[option] = bool(user_input.get(option, default))
         flow.hass.config_entries.async_update_entry(entry, options=new_options)
         return await flow.async_step_main_menu()
 
     options = entry.options
     data_schema = probatio.Schema(
         {
-            probatio.Optional(
-                OPT_SIDEBAR, default=bool(options.get(OPT_SIDEBAR, True))
-            ): bool,
-            probatio.Optional(
-                OPT_CARD,
-                default=bool(options.get(OPT_CARD, True)),
-            ): bool,
+            probatio.Optional(option, default=bool(options.get(option, default))): bool
+            for option, default in _SWITCHES.items()
         }
     )
     name = AVAILABLE_FEATURES.get(FEATURE_ID, {}).get("name", FEATURE_ID)

@@ -1166,9 +1166,22 @@ const writeCachedTree = (tree) => {
   }
 };
 
-const TABS = ["home", "ventilation", "gateways", "devices", "health", "settings"];
+// The overview and the debugger (log, traffic, packet-log) are only in the
+// panel of all components, ramses-extras-panel.js.
+const TABS = [
+  "overview",
+  "log",
+  "traffic",
+  "packet-log",
+  "home",
+  "ventilation",
+  "gateways",
+  "devices",
+  "health",
+  "settings",
+];
 // The tabs that draw the systems tree (the others draw the device list).
-const TREE_TABS = ["home", "ventilation", "gateways"];
+const TREE_TABS = ["overview", "home", "ventilation", "gateways"];
 // Key of the tab in the history state of an entry, and in its `#hash`.
 const TAB_STATE = "ramsesRfUiTab";
 // Set in the entry of a section of the settings, on a phone.
@@ -1202,7 +1215,7 @@ function writeDismissed(key, ids) {
   }
 }
 
-class RamsesRfUiPanel extends HTMLElement {
+export class RamsesRfUiPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -1213,7 +1226,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._tree = readCachedTree();
     this._treeError = null;
     this._queued = false;
-    this._drawer = new Drawer(STYLE);
+    this._drawer = new Drawer(this._css);
     this._drawnTab = null;
     this._lights = new PacketLights(this.shadowRoot);
     this._turn = new RefreshTurn();
@@ -1296,6 +1309,20 @@ class RamsesRfUiPanel extends HTMLElement {
     };
   }
 
+  /** The styles of the panel. */
+  get _css() {
+    return STYLE;
+  }
+
+  get _title() {
+    return "RAMSES RF";
+  }
+
+  /** The name of the tab with the controllers. */
+  get _homeName() {
+    return "Home";
+  }
+
   /**
    * Open a tab and give it its own browser history entry, so Back
    * returns to the tab before instead of leaving the panel.
@@ -1369,6 +1396,11 @@ class RamsesRfUiPanel extends HTMLElement {
     ];
   }
 
+  /** The tabs in the tab bar: here all that are shown. */
+  _barTabs() {
+    return this._visibleTabs();
+  }
+
   /** Back or Forward between two tab entries of this panel. */
   _popTab(event) {
     const tab = event.state?.[TAB_STATE] ?? tabFromHash();
@@ -1419,20 +1451,28 @@ class RamsesRfUiPanel extends HTMLElement {
    */
   _refresh() {
     if (document.hidden || this._gone) return;
-    if (this._tab === "settings") {
-      // An open settings form is never redrawn: only the tabs above it.
-      const old = this.shadowRoot.querySelector("nav");
-      const drawn = document.createElement("div");
-      drawn.innerHTML = this._renderTabs();
-      this._bindTabs(drawn);
-      const tabs = drawn.firstChild;
-      const left = old.scrollLeft;
-      old.replaceWith(tabs);
-      tabs.scrollLeft = left;
-      return;
-    }
-    if (this._inUse()) this._queueRefresh();
+    if (this._keepsPage()) this._refreshTabs();
+    else if (this._inUse()) this._queueRefresh();
     else this._render(true);
+  }
+
+  /** Whether the open page is never redrawn: a form of the settings. */
+  _keepsPage() {
+    return this._tab === "settings";
+  }
+
+  /** Redraw only the tabs above the page. */
+  _refreshTabs() {
+    const drawn = document.createElement("div");
+    drawn.innerHTML = this._renderTabs();
+    this._bindTabs(drawn);
+    // The tabs come first on the page: a page can have a nav of its own.
+    const old = this.shadowRoot.querySelectorAll("nav");
+    [...drawn.children].forEach((tabs, i) => {
+      const left = old[i].scrollLeft;
+      old[i].replaceWith(tabs);
+      tabs.scrollLeft = left;
+    });
   }
 
   /**
@@ -2868,16 +2908,21 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * The badge on Device management: how many new devices wait for Accept,
-   * or nothing. Not one whose owner was corrected here: ramses_cc accepts
-   * that one by itself (see _ownerFixedIds).
+   * How many new devices wait for Accept. Not one whose owner was
+   * corrected here: ramses_cc accepts that one by itself (see
+   * _ownerFixedIds).
    */
-  _acceptBadge() {
-    const n = (this._data?.devices ?? []).filter(
+  _toAccept() {
+    return (this._data?.devices ?? []).filter(
       (d) =>
         d.status === "new" &&
         !(d.in_schema && this._ownerFixed.has(d.device_id)),
     ).length;
+  }
+
+  /** The badge on Device management: the new devices, or nothing. */
+  _acceptBadge() {
+    const n = this._toAccept();
     if (!n) return "";
     const text = `${n} new device${n === 1 ? "" : "s"} to accept`;
     return ` <span class="to-accept" role="img" title="${text}" aria-label="${text}"><svg
@@ -3245,6 +3290,42 @@ class RamsesRfUiPanel extends HTMLElement {
   }
 
 
+  /**
+   * The count in the corner of the Gateways tab: the gateways that are
+   * not connected. Nothing for none.
+   */
+  _gatewayBadge() {
+    const n = (this._tree?.gateways ?? []).filter(
+      (g) => g.pool && !g.pool.connected,
+    ).length;
+    if (!n) return "";
+    const text = `${n} gateway${n === 1 ? "" : "s"} not connected`;
+    return `<span class="missing-count" role="img" title="${text}" aria-label="${text}">${n}</span>`;
+  }
+
+  /** The start of the header: the menu button and the title. */
+  _renderTitle() {
+    return `${
+      this._narrow
+        ? '<button class="icon" id="menu" title="Menu">☰</button>'
+        : ""
+    }
+        <h1>${this._title}</h1>`;
+  }
+
+  /** The page of the settings: its content is put in the slot. */
+  _settingsPage() {
+    return '<div id="settings-slot"></div>';
+  }
+
+  /**
+   * A page that only a panel based on this one has, or null. It gets what
+   * there is to tell above a page.
+   */
+  _ownPage() {
+    return null;
+  }
+
   /** The tabs with their counts, and the search box of a list. */
   _renderTabs() {
     const tab = this._tab;
@@ -3254,28 +3335,18 @@ class RamsesRfUiPanel extends HTMLElement {
     ).length;
     const missing = missingCount(this._missingFaked().length);
     const listTab = tab === "devices" || tab === "health";
-    // The count in the corner of the Gateways tab: the gateways that are
-    // not connected. Nothing for none.
     const gateways = this._tree?.gateways ?? [];
-    const gwDown = gateways.filter((g) => g.pool && !g.pool.connected).length;
-    const gwBadge = gwDown
-      ? `<span class="missing-count" role="img" title="${gwDown} gateway${
-          gwDown === 1 ? "" : "s"
-        } not connected" aria-label="${gwDown} gateway${
-          gwDown === 1 ? "" : "s"
-        } not connected">${gwDown}</span>`
-      : "";
-    const visibleTabs = this._visibleTabs();
+    const barTabs = this._barTabs();
     const tabBtn = (id, inner) =>
-      visibleTabs.includes(id)
+      barTabs.includes(id)
         ? `<button class="tab ${
             tab === id ? "on" : ""
           }" data-tab="${id}">${inner}</button>`
         : "";
     return `<nav>
-    ${tabBtn("home", `Home${missing}`)}
+    ${tabBtn("home", `${this._homeName}${missing}`)}
     ${tabBtn("ventilation", "Ventilation")}
-    ${tabBtn("gateways", `Gateways <span>${gateways.length}</span>${gwBadge}`)}
+    ${tabBtn("gateways", `Gateways <span>${gateways.length}</span>${this._gatewayBadge()}`)}
     ${tabBtn(
       "devices",
       `Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}`,
@@ -3301,8 +3372,13 @@ class RamsesRfUiPanel extends HTMLElement {
     if (!this.shadowRoot) return;
     // A tab the tree no longer has anything for is left for the first
     // one that is shown. The settings are no tab: the gear opens them.
+    // Not before there is a tree: a link can be to the ventilation.
     const visibleTabs = this._visibleTabs();
-    if (this._tab !== "settings" && !visibleTabs.includes(this._tab))
+    if (
+      (this._tree || this._tab === "overview") &&
+      this._tab !== "settings" &&
+      !visibleTabs.includes(this._tab)
+    )
       this._tab = visibleTabs[0];
     // A fan that is no longer in the tree cannot stay zoomed in.
     if (this._zoomFan && this._tree && !this._zoomedFan()) this._dropZoom();
@@ -3312,7 +3388,7 @@ class RamsesRfUiPanel extends HTMLElement {
     const home = this._tab === "home";
     const vent = this._tab === "ventilation";
     const gws = this._tab === "gateways";
-    const treeTab = home || vent || gws;
+    const treeTab = TREE_TABS.includes(this._tab);
     const filters =
       this._tab === "devices"
         ? `<div class="filters">${STATUSES.map(
@@ -3328,6 +3404,7 @@ class RamsesRfUiPanel extends HTMLElement {
       .map((text) => `<div class="error">${esc(text)}</div>`)
       .join("");
     const waiting = this._wait.waiting ? RELOAD_NOTE : "";
+    const own = this._ownPage(waiting + errors);
 
     // Keep focus and caret in the search box across re-renders.
     const active = this.shadowRoot.activeElement;
@@ -3335,8 +3412,7 @@ class RamsesRfUiPanel extends HTMLElement {
 
     const html = `
       <header>
-        ${this._narrow ? '<button class="icon" id="menu" title="Menu">☰</button>' : ""}
-        <h1>RAMSES RF</h1>
+        ${this._renderTitle()}
         <span class="spacer"></span>
         <button class="icon" id="refresh" title="Refresh now" aria-label="Refresh now"><svg
           viewBox="0 0 24 24" aria-hidden="true"><path d="${REFRESH_PATH}"/></svg></button>
@@ -3356,8 +3432,10 @@ class RamsesRfUiPanel extends HTMLElement {
       ${this._renderTabs()}
       <main>
         ${
-          settings
-            ? '<div id="settings-slot"></div>'
+          settings || own !== null
+            ? settings
+              ? this._settingsPage()
+              : own
             : home
               ? waiting +
                 this._foreignNotice() +

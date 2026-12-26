@@ -1,5 +1,7 @@
 """Tests for the RAMSES RF UI options step and feature setup."""
 
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.ramses_extras.features import ramses_rf_ui
@@ -8,6 +10,7 @@ from custom_components.ramses_extras.features.ramses_rf_ui.config_flow import (
 )
 from custom_components.ramses_extras.features.ramses_rf_ui.const import (
     OPT_CARD,
+    OPT_EXTRAS,
     OPT_SIDEBAR,
 )
 from custom_components.ramses_extras.features.ramses_rf_ui.layout import (
@@ -31,10 +34,14 @@ async def test_step_shows_switches_with_current_values() -> None:
     # Act
     result = await async_step_ramses_rf_ui_config(flow, None)
 
-    # Assert: the form, with the saved value and the default (on)
+    # Assert: the form, with the saved value and the defaults
     form = result["form"]
     assert form["step_id"] == "feature_ramses_rf_ui"
-    assert form["data_schema"]({}) == {OPT_SIDEBAR: False, OPT_CARD: True}
+    assert form["data_schema"]({}) == {
+        OPT_SIDEBAR: False,
+        OPT_CARD: True,
+        OPT_EXTRAS: False,
+    }
     flow._refresh_config_entry.assert_called_once_with(flow.hass)
 
 
@@ -44,15 +51,34 @@ async def test_step_saves_switches_and_returns_to_menu() -> None:
 
     # Act
     result = await async_step_ramses_rf_ui_config(
-        flow, {OPT_SIDEBAR: False, OPT_CARD: True}
+        flow, {OPT_SIDEBAR: False, OPT_CARD: True, OPT_EXTRAS: True}
     )
 
     # Assert: other options kept
     assert result == {"menu": True}
     flow.hass.config_entries.async_update_entry.assert_called_once_with(
         flow._config_entry,
-        options={"other": 1, OPT_SIDEBAR: False, OPT_CARD: True},
+        options={
+            "other": 1,
+            OPT_SIDEBAR: False,
+            OPT_CARD: True,
+            OPT_EXTRAS: True,
+        },
     )
+
+
+def test_every_switch_has_its_text() -> None:
+    # Arrange
+    root = Path(ramses_rf_ui.__file__).parents[2] / "translations"
+
+    for language in ("en", "nl"):
+        text = (root / f"{language}.json").read_text(encoding="utf-8")
+
+        # Act
+        step = json.loads(text)["options"]["step"]["feature_ramses_rf_ui"]
+
+        # Assert
+        assert set(step["data"]) == {OPT_SIDEBAR, OPT_CARD, OPT_EXTRAS}
 
 
 async def test_step_without_refresh_helper() -> None:

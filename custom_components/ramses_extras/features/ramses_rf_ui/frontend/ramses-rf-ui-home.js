@@ -308,7 +308,7 @@ export class ReloadWait {
 // ---- Home: controller -> zones -> devices, with live values ---------
 
 /** The state objects of a node's entities, by entity id. */
-const statesOf = (hass, ids) =>
+export const statesOf = (hass, ids) =>
   (ids ?? []).map((id) => hass.states[id]).filter(Boolean);
 
 const domainOf = (s) => s.entity_id.split(".")[0];
@@ -327,10 +327,10 @@ const isNone = (v) =>
   v === "unknown";
 /** A state or attribute as text, "--" when it has no value. */
 const shown = (v) => (isNone(v) ? NONE : words(v));
-const fmtTemp = (v) => (isNone(v) ? NONE : `${v.toFixed(1)}°`);
+export const fmtTemp = (v) => (isNone(v) ? NONE : `${v.toFixed(1)}°`);
 
 /** Pick the readings a box shows from a node's entity states. */
-const readings = (states) => {
+export const readings = (states) => {
   const out = {
     climate: null,
     waterHeater: null,
@@ -595,7 +595,7 @@ const haNames = (hass) => {
  * The HA name of a device: by its RAMSES id, else through the HA device
  * its entities belong to.
  */
-const haNameOf = (hass, dev) => {
+export const haNameOf = (hass, dev) => {
   const byId = haNames(hass).get(dev.id);
   if (byId) return byId;
   for (const eid of dev.entities ?? []) {
@@ -996,7 +996,7 @@ const dhwBox = (hass, dhw, edit = false, missing = false) => {
     </div>`;
 };
 
-const heatingCount = (hass, sys) =>
+export const heatingCount = (hass, sys) =>
   sys.zones.filter((z) => {
     return isHeating(readings(statesOf(hass, z.entities)));
   }).length;
@@ -1045,7 +1045,7 @@ const systemPicker = (hass, systems, selected, missingIn = []) => {
 };
 
 /** HA's own (translated) name of a climate state or attribute value. */
-const label = (hass, stateObj, attr, value) => {
+export const label = (hass, stateObj, attr, value) => {
   try {
     const out = attr
       ? hass.formatEntityAttributeValue?.(stateObj, attr, value)
@@ -1404,7 +1404,7 @@ const fanStateWith = (hass, fan, text) => {
  * devices. A ClimaRad/Orcon fan can have no CO2 of its own while its
  * bound CO2 sensor reports it fine.
  */
-const fanAirState = (hass, fan, suffix) => {
+export const fanAirState = (hass, fan, suffix) => {
   const own = fanState(hass, fan, suffix);
   if (own && !isNone(own.state)) return own;
   for (const dev of [...(fan.sensors ?? []), ...(fan.remotes ?? [])]) {
@@ -1434,7 +1434,7 @@ const FAN_AIR_ROWS = [
   ["CO2", "_co2_level", "ppm"],
 ];
 
-const airValue = (state, kind) => {
+export const airValue = (state, kind) => {
   const v = state && !isNone(state.state) ? num(state.state) : null;
   if (v === null) return null;
   if (kind === "temp") return fmtTemp(v);
@@ -1763,7 +1763,7 @@ const controlChip = (hass, fan) => {
 };
 
 /** The first fan state that tells its speed or mode, if any. */
-const fanSpeedState = (hass, fan) => {
+export const fanSpeedState = (hass, fan) => {
   for (const suffix of ["_fan_mode", "_fan_rate"]) {
     const s = fanState(hass, fan, suffix);
     if (s && !isNone(s.state)) return s;
@@ -2780,7 +2780,7 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   return parts.length
     ? `<div class="home">${parts.join("")}</div>${dialog}`
     : `<p class="empty">No heating system found yet. Configure one in
-        ${opts.editable ? "" : "RAMSES RF UI → "}${gear()} → System schema, or wait for the controller to be seen.</p>`;
+        ${opts.editable ? "" : "Heat and ventilation UI → "}${gear()} → System schema, or wait for the controller to be seen.</p>`;
 };
 
 /** Styles of the home view, also for use outside the panel. */
