@@ -724,6 +724,24 @@ accept a device, check that it is bound to the right controller** (the
 _Bound to_ column). If it is not, you would have to correct it by hand in the
 schema; it is better to wait until the scan has worked it out.
 
+#### A controller that is not yours
+
+A neighbour's controller shows as new, and so does each of its valves and
+thermostats. Nothing uses them as long as you do not accept them. **Not mine** on
+the new controller discards it and all the new devices heard with it at once:
+
+<a href="ramses-rf-ui/devices-not-mine.png"><img src="ramses-rf-ui/devices-not-mine.png" width="900" alt="A new controller with the buttons Accept, Discard and Not mine, and three new devices bound to it"/></a>
+
+- It first shows the list. Check that none of them is yours: the scan can
+  have a device under the wrong controller.
+- It leaves out the devices you accepted, the ones in the schema and your faked
+  sensors.
+- The button is only there when new devices were heard with the controller.
+  Without them, **Discard** does the same.
+- A valve can be heard hours later. A note above the list then names the new
+  devices of a controller you discarded, or that has another owner in the
+  schema, with the same button.
+
 ### The accept order
 
 Devices are accepted in order, so the schema is built right:

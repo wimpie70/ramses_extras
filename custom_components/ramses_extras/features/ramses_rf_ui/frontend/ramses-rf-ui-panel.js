@@ -386,6 +386,21 @@ const boundTo = (d) => {
   return { id: d.bound_to, zone: d.zone_index, seen: true };
 };
 
+/**
+ * The new devices the scan heard with a controller. Not those that can be
+ * ours: one that is in the schema, or a faked sensor of before.
+ */
+const newDevicesOf = (devices, ctlId) =>
+  devices.filter(
+    (d) =>
+      d.status === "new" &&
+      !d.in_schema &&
+      !d.faked &&
+      !d.was_faked &&
+      !d.device_id.startsWith("18:") &&
+      boundTo(d).id === ctlId,
+  );
+
 const placeText = (id, zone) =>
   [id, zone && `zone ${zone}`].filter(Boolean).join(" · ");
 
@@ -2676,6 +2691,55 @@ class RamsesRfUiPanel extends HTMLElement {
     }
   }
 
+  /**
+   * Discard the new devices heard with a controller that is not ours,
+   * and the controller when it is new too. It goes last: when one of them
+   * fails, its button is still there.
+   */
+  async _notMine(ctlId) {
+    if (this._ownerSaving) await this._ownerSaving;
+    const devices = this._data?.devices ?? [];
+    const found = newDevicesOf(devices, ctlId);
+    const ctl = devices.find((d) => d.device_id === ctlId);
+    const isNew = ctl?.status === "new";
+    if (!found.length) return;
+    const list = found
+      .map((d) =>
+        [d.device_id, d.likely_type, this._nameOf(d.device_id) || d.name]
+          .filter(Boolean)
+          .join("  "),
+      )
+      .join("\n");
+    if (
+      !confirm(
+        `Discard ${isNew ? `controller ${ctlId} and ` : ""}the ` +
+          `${plural(found.length, "new device")} heard with ` +
+          `${isNew ? "it" : `controller ${ctlId}`}?\n\n${list}\n\n` +
+          `Check that none of them is yours. Devices you accepted do not ` +
+          `change.`,
+      )
+    )
+      return;
+    const ids = [...found.map((d) => d.device_id), ...(isNew ? [ctlId] : [])];
+    for (const id of ids) this._busy.add(id);
+    this._error = null;
+    this._render();
+    let at;
+    try {
+      for (at of ids) {
+        await this._hass.callService(DOMAIN, ACTIONS.discard.service, {
+          device_id: at,
+        });
+        this._owners.delete(at);
+      }
+    } catch (err) {
+      this._error = `Not mine ${at}: ${errorText(err)}`;
+    } finally {
+      for (const id of ids) this._busy.delete(id);
+      await this._load();
+    }
+  }
+
   /** Put an owner name on a device in the schema (`_owner`). */
   async _saveOwner(deviceId, owner, setRoot = false) {
     try {
@@ -3022,6 +3086,35 @@ class RamsesRfUiPanel extends HTMLElement {
     }
   }
 
+  /**
+   * New devices of a controller that is not ours: a valve can be heard
+   * hours after its controller was discarded. For each such controller a
+   * note, with a button to discard them too.
+   */
+  _strangersNote() {
+    const devices = this._data?.devices ?? [];
+    const root = this._data?.root_owner;
+    return devices
+      .filter(isController)
+      .map((ctl) => {
+        const foreign =
+          ctl.in_schema && ctl.schema_owner && ctl.schema_owner !== root;
+        if (!foreign && ctl.status !== "discarded") return "";
+        const ids = newDevicesOf(devices, ctl.device_id).map((d) =>
+          esc(d.device_id),
+        );
+        if (!ids.length) return "";
+        const id = esc(ctl.device_id);
+        return `<div class="note heads-up strangers"><div><strong>Not
+          yours?</strong> ${plural(ids.length, "new device")} heard with
+          controller <span class="mono">${id}</span>, which ${
+            foreign ? "is another owner's" : "you discarded"
+          }: <span class="mono">${ids.join(", ")}</span>.</div>
+          <button class="act" data-not-mine="${id}">Not mine</button></div>`;
+      })
+      .join("");
+  }
+
   /** The heads-up itself, or nothing when no device needs it. */
   _ownerFixedNote() {
     const ids = this._ownerFixedIds();
@@ -3117,6 +3210,14 @@ class RamsesRfUiPanel extends HTMLElement {
           }>${ACTIONS[a].label}</button>`;
         })
         .join("");
+    // Of a controller that is a neighbour's: its devices are too.
+    const its = isController(d)
+      ? newDevicesOf(this._data?.devices ?? [], d.device_id).length
+      : 0;
+    const notMine = its
+      ? `<button class="act discard" data-not-mine="${esc(d.device_id)}"
+          title="Discard it, and the ${plural(its, "new device")} heard with it">Not mine</button>`
+      : "";
     // What a faked sensor sends, as on Home. One to restore may not be
     // on Home (yet): the controller did not report it.
     const dev = {
@@ -3133,7 +3234,7 @@ class RamsesRfUiPanel extends HTMLElement {
     const decide =
       isNew || restore
         ? `<span class="decide">${restore}${
-            isNew ? (busy ? "…" : buttons) : ""
+            isNew ? (busy ? "…" : buttons + notMine) : ""
           }</span>${
             isNew && block ? `<div class="muted">${esc(block)}</div>` : ""
           }`
@@ -3402,6 +3503,8 @@ class RamsesRfUiPanel extends HTMLElement {
                       },
                     })
                   : `${waiting}${this._foreignNotice()}${this._lostFakedNote()}${this._ownerFixedNote()}${
+                      this._tab === "devices" ? this._strangersNote() : ""
+                    }${
                       this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
                     }
         ${errors}
@@ -3574,6 +3677,11 @@ class RamsesRfUiPanel extends HTMLElement {
         b.addEventListener("click", () =>
           this._act(b.dataset.action, b.dataset.id),
         ),
+      );
+    root
+      .querySelectorAll("[data-not-mine]")
+      .forEach((b) =>
+        b.addEventListener("click", () => this._notMine(b.dataset.notMine)),
       );
     root.querySelectorAll("[data-owner]").forEach((i) =>
       ["input", "change"].forEach((ev) =>

@@ -361,7 +361,10 @@ behind a gear:
 - **Device management**: the devices found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
-  **Accept** and **Discard** of a new device are next to its status. A device of
+  **Accept** and **Discard** of a new device are next to its status. **Not mine**
+  on a new controller, a neighbour's, discards it together with the new devices
+  heard with it, after showing which. When more of them are heard later, a note
+  offers to discard those too. A device of
   the schema's own owner that `ramses_cc` has no record of shows as accepted;
   it has no **Disable**, as `ramses_cc` cannot disable it.
   A blue bell on the tab gives the number of new devices to accept.
