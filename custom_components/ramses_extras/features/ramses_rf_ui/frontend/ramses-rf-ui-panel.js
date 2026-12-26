@@ -1230,8 +1230,13 @@ class RamsesRfUiPanel extends HTMLElement {
     this._zoomCard = null;
     this._zoomLoading = null;
     this._zoomFailed = false;
+    // The live fan card elements of the inline fan-cards view, by fan id.
+    this._fanCardEls = {};
     // Also show what ramses_rf has learned and the schema lacks.
     this._learned = localStorage.getItem(`${DOMAIN}.learned`) === "1";
+    // The Ventilation tab can show the full fan cards instead of the
+    // summary blocks; the choice survives like the other view options.
+    this._fanCardsMode = localStorage.getItem(`${DOMAIN}.fanCards`) === "1";
     // Zones per row on a phone-width view: 2 unless set to 1.
     this._phoneColumns =
       localStorage.getItem(`${DOMAIN}.phone_columns`) === "1" ? 1 : 2;
@@ -1384,6 +1389,7 @@ class RamsesRfUiPanel extends HTMLElement {
     this._settings.hass = hass;
     // The zoomed fan card reads the new states at once.
     if (this._zoomCard) this._zoomCard.hass = hass;
+    for (const el of Object.values(this._fanCardEls ?? {})) el.hass = hass;
     if (first) {
       // Draw the tree tab now from the saved tree, then fetch the fresh one.
       if (TREE_TABS.includes(this._tab) && this._tree) this._render();
@@ -1705,6 +1711,50 @@ class RamsesRfUiPanel extends HTMLElement {
     this._zoomCard?.remove();
     this._zoomCard = null;
     this._zoomFailed = false;
+  }
+
+  /**
+   * Put the live fan card elements in the slots of the inline fan-cards
+   * view. As with the zoomed card an element is kept between draws and
+   * moved, not replaced; an element of a fan that leaves the tree is
+   * let go.
+   */
+  _mountInlineFanCards() {
+    const slots = this.shadowRoot?.querySelectorAll("[data-fan-slot]") ?? [];
+    const loaded = customElements.get("hvac-fan-card");
+    for (const slot of slots) {
+      const fanId = slot.dataset.fanSlot;
+      if (!loaded) {
+        // While the import is in flight the slot keeps its loading note.
+        continue;
+      }
+      let el = (this._fanCardEls ??= {})[fanId];
+      if (!el) {
+        el = document.createElement("hvac-fan-card");
+        el.setConfig({ device_id: fanId });
+        this._fanCardEls[fanId] = el;
+      }
+      el.hass = this._hass;
+      if (el.parentNode !== slot) {
+        slot.textContent = "";
+        slot.append(el);
+      }
+    }
+  }
+
+  /**
+   * Let the card of a fan that is no longer in the tree go. Apart from
+   * the mounting, also when the tab is left or the tree loses its fans:
+   * the elements of the fans that stay are kept warm.
+   */
+  _pruneFanCards() {
+    const fanIds = new Set((this._tree?.ventilation ?? []).map((f) => f.id));
+    for (const id of Object.keys(this._fanCardEls ?? {})) {
+      if (!fanIds.has(id)) {
+        this._fanCardEls[id].remove();
+        delete this._fanCardEls[id];
+      }
+    }
   }
 
   /**
@@ -3186,6 +3236,7 @@ class RamsesRfUiPanel extends HTMLElement {
         {
           editable: Boolean(this._hass?.user?.is_admin),
           zoomEnabled: Boolean(this._tree?.hvac_fan_card_enabled),
+          cardMode: this._fanCardsMode,
           phoneColumns: this._phoneColumns,
           renameZone: this._renameZone,
         },
@@ -3386,6 +3437,14 @@ class RamsesRfUiPanel extends HTMLElement {
 
     // The zoomed fan card is moved into the drawn slot, not replaced.
     if (this._zoomFan) this._mountZoomCard();
+    if (this._tab === "ventilation") this._mountInlineFanCards();
+    this._pruneFanCards();
+    if (
+      this._tab === "ventilation" &&
+      this._fanCardsMode &&
+      !customElements.get("hvac-fan-card")
+    )
+      this._loadFanCardModule().then(() => this._mountInlineFanCards());
 
     if (caret !== null) {
       const input = this.shadowRoot.getElementById("search");
@@ -3465,6 +3524,18 @@ class RamsesRfUiPanel extends HTMLElement {
         this._fan = b.dataset.fan;
         localStorage.setItem(`${DOMAIN}.fan`, this._fan);
         this._render();
+      }),
+    );
+    root.querySelectorAll("[data-fan-view]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const cards = b.dataset.fanView === "cards";
+        if (cards === this._fanCardsMode) return;
+        this._fanCardsMode = cards;
+        localStorage.setItem(`${DOMAIN}.fanCards`, cards ? "1" : "0");
+        this._render();
+        // The slots show their loading note until the module is in.
+        if (cards)
+          this._loadFanCardModule().then(() => this._mountInlineFanCards());
       }),
     );
     root.querySelectorAll("[data-zoom-fan]").forEach((b) =>

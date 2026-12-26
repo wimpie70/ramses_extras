@@ -1585,10 +1585,15 @@ const fanCard = (hass, fan, opts = {}) => {
               ? ` <span class="chip" title="The fan scheme in the schema">${esc(fan.scheme)}</span>`
               : ""
           }</div>
-          ${name.includes(fan.id) ? "" : `<div class="muted mono">${esc(fan.id)}</div>`}
+          ${
+            controlChip(hass, fan) || !name.includes(fan.id)
+              ? `<div class="muted mono fan-ctrl-line">${
+                  name.includes(fan.id) ? "" : `${esc(fan.id)} `
+                }${controlChip(hass, fan)}</div>`
+              : ""
+          }
         </div>
         <div class="stats">
-          ${controlChip(hass, fan)}
           ${
             speed
               ? `<div class="stat" data-more-info="${esc(speed.entity_id)}"><span>${esc(
@@ -1652,8 +1657,33 @@ export const renderVentilation = (
   const pick =
     many && fans.some((f) => f.id === selected) ? selected : "all";
   const shown = pick === "all" ? fans : fans.filter((f) => f.id === pick);
-  const parts = shown.map((f) => fanCard(hass, f, opts));
+  // The full fan cards inline instead of the summary blocks: no areas
+  // block and no rename in this view; the toggle brings them back. Only
+  // when the hvac_fan_card feature is on, as for the zoom.
+  const cards = Boolean(opts.cardMode && opts.zoomEnabled);
+  const toggle = opts.zoomEnabled
+    ? `<div class="filters fan-view-toggle">${["summary", "cards"]
+        .map(
+          (v) =>
+            `<button class="filter ${(v === "cards") === cards ? "on" : ""}"
+              data-fan-view="${v}">${
+                v === "cards" ? "Fan cards" : "Summary"
+              }</button>`,
+        )
+        .join("")}</div>`
+    : "";
+  const parts = cards
+    ? [
+        `<div class="fan-cards-row">${shown
+          .map(
+            (f) =>
+              `<div class="fan-card-slot" data-fan-slot="${esc(f.id)}"><p class="empty">Loading fan card…</p></div>`,
+          )
+          .join("")}</div>`,
+      ]
+    : shown.map((f) => fanCard(hass, f, opts));
   if (many) parts.unshift(fanPicker(hass, fans, pick));
+  if (toggle) parts.unshift(toggle);
   const dialog = opts.renameZone ? renameZoneDialog(tree, opts.renameZone) : "";
   return `<div class="home">${parts.join("")}</div>${dialog}`;
 };
@@ -2855,6 +2885,9 @@ export const HOME_STYLE = `
   .zoom-title small, .zoom-head small { font-size: 12px; color: var(--secondary-text-color); }
   .fan-zoom-inline { display: flex; flex-direction: column; gap: 12px; }
   .fan-zoom-slot { min-height: 100px; }
+  .fan-cards-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+  .fan-card-slot { flex: 0 1 620px; min-width: min(620px, 100%); }
+  .fan-view-toggle { margin-bottom: 4px; }
   .air-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 4px 0; }
   .air-row {
     display: flex; justify-content: space-between; align-items: baseline;
