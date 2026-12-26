@@ -706,10 +706,12 @@ devices and are not listed.
 | Status         | Buttons                                                                                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | new            | **Accept**: add it to the schema. **Discard**: ignore it (after a confirmation).                                                                         |
+| discarded      | **Accept**: use it after all.                                                                                                                            |
 | accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation).           |
 
 **Accept** and **Discard** are next to the status, the other buttons at the end of
-the row. A device that was a [faked sensor](#restore-a-faked-sensor) also has
+the row. Discarded one by mistake? Choose the **Discarded** filter and press
+**Accept**. A device that was a [faked sensor](#restore-a-faked-sensor) also has
 **Restore faked** next to its status, or only **Forget** when it is **lost**.
 
 These call the `ramses_cc` services, as its _Review discovered devices_ does. An
@@ -741,6 +743,8 @@ the new controller discards it and all the new devices heard with it at once:
 - A valve can be heard hours later. A note above the list then names the new
   devices of a controller you discarded, or that has another owner in the
   schema, with the same button.
+- To take it back, press **Accept** on each device under the **Discarded** filter,
+  the controller first.
 
 ### The accept order
 

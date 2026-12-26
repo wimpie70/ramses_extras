@@ -1,7 +1,7 @@
 /**
  * Tests for where the buttons of a device are in Device management of the
- * RAMSES RF UI panel: what a new device waits for (Accept, Discard) is
- * with its status, the other buttons are at the end of the row.
+ * RAMSES RF UI panel: what a new or discarded device waits for (Accept,
+ * Discard) is with its status, the other buttons are at the end of the row.
  */
 
 import { describe, expect, test } from '@jest/globals';
@@ -43,7 +43,7 @@ describe('The buttons of a device', () => {
     ['accepted', true, ['disable', 'remove']],
     ['accepted', false, ['enable', 'remove']],
     ['lost', true, ['disable', 'remove']],
-    ['discarded', false, []],
+    ['removed', false, []],
   ])('those of a device that is %s (enabled: %s) are at the end', (state, enabled, expected) => {
     const { status, last } = cellsOf({ status: state, enabled, in_schema: true });
 
@@ -51,11 +51,23 @@ describe('The buttons of a device', () => {
     expect(actions(last)).toEqual(expected);
   });
 
+  test('a discarded device can be accepted after all', () => {
+    const { status, last } = cellsOf({ status: 'discarded', enabled: false });
+
+    expect(status.querySelector('.chip').textContent).toBe('discarded');
+    expect(actions(status)).toEqual(['accept']);
+    expect(status.querySelector('[data-action="accept"]').disabled).toBe(false);
+    expect(last.textContent.trim()).toBe('');
+  });
+
   test('what has to be accepted first is said next to Accept', () => {
     const { status, last } = cellsOf({ status: 'new' }, { accepted: { hgi: true } });
 
     expect(status.querySelector('[data-action="accept"]').disabled).toBe(true);
     expect(status.querySelector('[data-action="discard"]').disabled).toBe(false);
+    const again = cellsOf({ status: 'discarded' }, { accepted: { hgi: true } }).status;
+    expect(again.querySelector('[data-action="accept"]').disabled).toBe(true);
+    expect(again.querySelector('.muted').textContent).toBe('Accept a controller first.');
     expect(status.querySelector('.muted').textContent).toBe('Accept a controller first.');
     expect(last.textContent.trim()).toBe('');
   });
@@ -64,6 +76,10 @@ describe('The buttons of a device', () => {
     const isNew = cellsOf({ status: 'new' }, { busy: true });
     expect(isNew.status.querySelector('.decide').textContent).toBe('…');
     expect(isNew.last.textContent.trim()).toBe('');
+
+    const discarded = cellsOf({ status: 'discarded' }, { busy: true });
+    expect(discarded.status.querySelector('.decide').textContent).toBe('…');
+    expect(discarded.last.textContent.trim()).toBe('');
 
     const accepted = cellsOf({ status: 'accepted', in_schema: true }, { busy: true });
     expect(accepted.status.querySelector('.decide')).toBeNull();

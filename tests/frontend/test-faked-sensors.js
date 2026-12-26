@@ -749,7 +749,7 @@ describe('Device management', () => {
     ['devices', 'new', ['Restore faked', 'Accept', 'Discard']],
     ['devices', 'accepted', ['Restore faked']],
     ['devices', 'removed', ['Restore faked']],
-    ['devices', 'discarded', ['Restore faked']],
+    ['devices', 'discarded', ['Restore faked', 'Accept']],
     ['health', 'accepted', ['Restore faked']],
   ])('restores one that was faked, in the %s tab, when %s', async (tab, status, buttons) => {
     tree = { ...makeTree(), faked_restorable: [{ ...was, id: WATER }, was] };

@@ -1,7 +1,7 @@
 /**
  * Tests for "Not mine" in Device management: it discards a controller of
  * somebody else together with the new devices heard with it, and later
- * the ones heard after that.
+ * the ones heard after that. And for Accept, which takes a discard back.
  */
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
@@ -184,6 +184,48 @@ describe('Not mine on a new controller', () => {
       await new Promise((done) => setTimeout(done));
     }
     expect(panel._busy.size).toBe(0);
+  });
+});
+
+describe('Accept on a discarded device', () => {
+  const accept = async (panel, id) => {
+    const services = [];
+    panel._hass.callService = jest.fn(async (_domain, service, data) => {
+      services.push([service, data]);
+      Object.assign(
+        panel.devices.find((d) => d.device_id === data.device_id),
+        { status: 'accepted', in_schema: true, schema_owner: 'me' }
+      );
+    });
+    await press($(panel, `[data-action="accept"][data-id="${id}"]`));
+    return services;
+  };
+
+  test('takes back what Not mine discarded, one at a time', async () => {
+    const panel = await panelWith(neighbours());
+    await press(inRow(panel));
+    window.confirm.mockClear();
+    expect(await accept(panel, THEIRS)).toEqual([
+      ['accept_discovered_device', { device_id: THEIRS, owner: 'me' }],
+    ]);
+    expect(asked()).toEqual([]);
+    const status = (id) => panel.devices.find((d) => d.device_id === id).status;
+    expect([status(THEIRS), status('04:000020')]).toEqual(['accepted', 'discarded']);
+    expect(await accept(panel, '04:000020')).toHaveLength(1);
+    expect(status('04:000020')).toBe('accepted');
+  });
+
+  test('makes it ours, not of the other owner it has in the schema', async () => {
+    const devices = neighbours('discarded');
+    Object.assign(devices[3], { in_schema: true, schema_owner: 'not-me' });
+    const services = await accept(await panelWith(devices), THEIRS);
+    expect(services).toEqual([['accept_discovered_device', { device_id: THEIRS, owner: 'me' }]]);
+  });
+
+  test('is the only button: not Discard, nor Not mine', async () => {
+    const panel = await panelWith(neighbours('discarded'));
+    const cell = $(panel, `[data-action="accept"][data-id="${THEIRS}"]`).closest('td');
+    expect([...cell.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Accept']);
   });
 });
 

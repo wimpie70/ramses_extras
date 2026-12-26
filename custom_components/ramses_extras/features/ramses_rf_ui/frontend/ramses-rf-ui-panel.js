@@ -333,6 +333,9 @@ const WEAK_ACTIONS = {
   },
 };
 
+/** Can be accepted: not in use, a discarded one if you change your mind. */
+const canAccept = (d) => d.status === "new" || d.status === "discarded";
+
 /** Which actions make sense for a device in its current state. */
 const actionsFor = (d) => {
   // A zone id (<controller>_<index>) is not a device: no actions.
@@ -341,6 +344,8 @@ const actionsFor = (d) => {
   switch (d.status) {
     case "new":
       return ["accept", "discard"];
+    case "discarded":
+      return ["accept"];
     case "accepted":
     case "lost":
       // ramses_cc can only disable a device it keeps a record of.
@@ -432,14 +437,14 @@ const boundCell = (d) => {
 };
 
 /**
- * Why a new device cannot be accepted yet, or null. ramses_cc does not
+ * Why a device cannot be accepted yet, or null. ramses_cc does not
  * check the order, so the panel does: the gateway (HGI), then a
  * controller, then the heating devices.
  * @param {object} d A scan entry.
  * @param {object|null} accepted `{hgi, controller}` from the scan result.
  */
 const acceptBlock = (d, accepted) => {
-  if (!accepted || d.status !== "new") return null;
+  if (!accepted || !canAccept(d)) return null;
   const id = String(d.device_id);
   if (id.startsWith("18:")) return null;
   if (isController(d))
@@ -2643,13 +2648,13 @@ class RamsesRfUiPanel extends HTMLElement {
     if (this._ownerSaving) await this._ownerSaving;
     if (def.confirm && !confirm(def.confirm.replace("%s", deviceId))) return;
     // The owner typed, else the one the schema already has, else the
-    // default.
+    // default. Not another owner's of a discarded device: it is ours now.
     const known = (this._data?.devices ?? []).find(
       (d) => d.device_id === deviceId,
     );
     const owner = (
       this._owners.get(deviceId) ||
-      known?.schema_owner ||
+      (known?.status !== "discarded" && known?.schema_owner) ||
       this._data?.owner ||
       ""
     ).trim();
@@ -3211,9 +3216,10 @@ class RamsesRfUiPanel extends HTMLElement {
         })
         .join("");
     // Of a controller that is a neighbour's: its devices are too.
-    const its = isController(d)
-      ? newDevicesOf(this._data?.devices ?? [], d.device_id).length
-      : 0;
+    const its =
+      d.status === "new" && isController(d)
+        ? newDevicesOf(this._data?.devices ?? [], d.device_id).length
+        : 0;
     const notMine = its
       ? `<button class="act discard" data-not-mine="${esc(d.device_id)}"
           title="Discard it, and the ${plural(its, "new device")} heard with it">Not mine</button>`
@@ -3228,15 +3234,15 @@ class RamsesRfUiPanel extends HTMLElement {
       faked: d.faked,
     };
     const restore = d.restorable ? restoreButton(dev, "act") : "";
-    // What a new device waits for is next to its status, the rest is at
-    // the end of the row.
-    const isNew = d.status === "new";
+    // What a device waits for is next to its status, the rest is at the
+    // end of the row.
+    const waits = canAccept(d);
     const decide =
-      isNew || restore
+      waits || restore
         ? `<span class="decide">${restore}${
-            isNew ? (busy ? "…" : buttons + notMine) : ""
+            waits ? (busy ? "…" : buttons + notMine) : ""
           }</span>${
-            isNew && block ? `<div class="muted">${esc(block)}</div>` : ""
+            waits && block ? `<div class="muted">${esc(block)}</div>` : ""
           }`
         : "";
     const weakButtons =
@@ -3291,7 +3297,7 @@ class RamsesRfUiPanel extends HTMLElement {
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
         <td class="actions">${
-          busy ? (isNew ? "" : "…") : weakButtons + (isNew ? "" : buttons)
+          busy ? (waits ? "" : "…") : weakButtons + (waits ? "" : buttons)
         }</td>
       </tr>${note ? `<tr><td class="row-note" colspan="8">${note}</td></tr>` : ""}`;
   }
