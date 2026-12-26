@@ -7,8 +7,9 @@ health and change the `ramses_cc` settings, all in one place.
 
 It comes as:
 
-- a **sidebar panel**, _RAMSES RF UI_, with three tabs: Home, Device
-  management and Health, and the settings behind a gear;
+- a **sidebar panel**, _RAMSES RF UI_, with tabs for Home, Ventilation, Gateways,
+  Device management and Health, and the settings behind a gear. It can also show
+  [all components in one place](#all-components-in-one-place);
 - a **dashboard card**, `custom:ramses-rf-ui-home-card`, the Home view on
   any dashboard;
 - a **dashboard**, _RAMSES RF UI_, built for you with a view per controller.
@@ -53,6 +54,11 @@ It comes as:
   - [Owners](#owners)
 - [Health](#health)
 - [Settings](#settings)
+- [All components in one place](#all-components-in-one-place)
+  - [The overview](#the-overview)
+  - [The components](#the-components)
+  - [On a phone or a tablet](#on-a-phone-or-a-tablet)
+  - [Its settings](#its-settings)
 - [Phones, tablets and themes](#phones-tablets-and-themes)
 - [The dashboard card](#the-dashboard-card)
   - [Adding the card](#adding-the-card)
@@ -74,8 +80,9 @@ It comes as:
 1. **Settings → Devices & services → Ramses Extras → Configure →
    Enable/Disable Features**, tick **RAMSES RF UI** (off by default).
 2. Its own settings page, **Feature: RAMSES RF UI**, turns the sidebar panel
-   and the dashboard card on or off (both on by default). Changes apply
-   without a restart.
+   and the dashboard card on or off (both on by default), and picks whether the
+   panel shows [all components](#all-components-in-one-place) (off by default).
+   Changes apply without a restart.
 
 What it needs:
 
@@ -98,7 +105,9 @@ Open **RAMSES RF UI** in the sidebar.
 | ⟳                         | Reloads everything now. It turns at each refresh, also when that is by itself.    |
 | **30 s**                  | How often the panel [refreshes by itself](#refresh-caching-and-browser-history).  |
 | ⚙                         | The [settings](#settings): the `ramses_cc` options, inside the panel.             |
-| **Home**                  | Controllers, zones, devices, gateways. Also where the system is edited.           |
+| **Home**                  | Controllers, zones, devices. Also where the system is edited.                     |
+| **Ventilation**           | Only when there is a fan: its speed, air and areas.                               |
+| **Gateways** _N_          | The [gateways](#gateways); a red number counts the ones not connected.            |
 | **Device management** _N_ | The devices the passive scan found; _N_ is how many.                              |
 | **Health** _N_            | Devices with a problem; _N_ is how many.                                          |
 | Search box                | On Device management and Health: filters on name, id, type, controller and owner. |
@@ -111,7 +120,7 @@ A red number in the corner of **Home** and **Device management** means that so
 many faked sensors are not detected, and that their controller needs a
 [power cycle](#power-cycle-the-controller).
 
-<a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="640" alt="The tabs of the panel: Device management with 24 devices and a blue bell with the number 2"/></a>
+<a href="ramses-rf-ui/accept-badge.png"><img src="ramses-rf-ui/accept-badge.png" width="860" alt="The tabs of the panel: Gateways with a red number 1, and Device management with 24 devices and a blue bell with the number 2"/></a>
 
 ---
 
@@ -208,7 +217,7 @@ temperature → setpoint, its mode, and its sensor and relay.
 Heating devices that are in no zone: newly accepted ones, and ones taken out
 of a zone (`orphans_heat`).
 
-<a href="ramses-rf-ui/home-other-gateways.png"><img src="ramses-rf-ui/home-other-gateways.png" width="900"/></a>
+<a href="ramses-rf-ui/home-other.png"><img src="ramses-rf-ui/home-other.png" width="900"/></a>
 
 - **seen in zone** _NN_: the zone the passive scan saw the device talk to;
   **Add to zone** will suggest it.
@@ -222,6 +231,11 @@ of a zone (`orphans_heat`).
   out of its zone.
 
 ### Gateways
+
+In the panel they have their own tab, **Gateways**; the dashboard card has them
+under the zones.
+
+<a href="ramses-rf-ui/gateways.png"><img src="ramses-rf-ui/gateways.png" width="900" alt="The Gateways tab with three gateways, one of them not connected"/></a>
 
 Every gateway (HGI) with:
 
@@ -877,6 +891,9 @@ you came from.
   schema, Advanced features or Packet log. The section then says **Not saved yet**,
   and **Reset** drops your changes. **Save** stores the section (**Settings
   saved.**) and shows it again with the stored values.
+- When you leave a section with something that is not saved, it asks what to do:
+  **Save**, **Discard** or **Keep editing**, with a list of what you changed. When you
+  close the browser tab, the browser asks.
 - **Clear cache** has a red **Clear** button, grey until you pick what to clear.
 - When the page was hidden for more than about 5 minutes, the section is loaded
   again, with a note: anything you had not saved is gone.
@@ -886,12 +903,90 @@ you came from.
 On a phone the list comes first, and a section opens on top of it: ← or the
 browser's Back button returns to the list. The help of a field is behind its ⓘ.
 
-What you had not saved is still there when you open the same section again, also
-after you closed the settings.
-
 | The list                                                                                                         | A section                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | <a href="ramses-rf-ui/settings-phone-list.png"><img src="ramses-rf-ui/settings-phone-list.png" width="240"/></a> | <a href="ramses-rf-ui/settings-phone-section.png"><img src="ramses-rf-ui/settings-phone-section.png" width="240"/></a> |
+
+---
+
+## All components in one place
+
+A first version of one page for everything of Ramses Extras. It is off by default:
+turn on **Show all components in the sidebar panel** in the settings of the feature
+([Enabling](#enabling)). **RAMSES RF UI** in the sidebar then shows this page. Turn
+it off, and it is the page of [The panel](#the-panel) again.
+
+<a href="ramses-rf-ui/extras-overview.png"><img src="ramses-rf-ui/extras-overview.png" width="900" alt="The overview: tabs for Overview, Heating, Ventilation, Gateways and Debugger, and a box for each component. The box of the debugger has a red edge"/></a>
+
+### The overview
+
+The page opens on the **Overview**, with a box for each component. Click a box to
+open its component. A box with a problem has a red edge.
+
+| Box             | What it says                                                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Heating**     | How many zones are heating, the hot water, the new devices to accept (blue), and the faked sensors that are not detected (red).                                         |
+| **Ventilation** | One fan: its speed, the indoor temperature, CO₂ and humidity, as far as it reports them. Several: how many, and the highest CO₂ and humidity with the name of that fan. |
+| **Gateways**    | How many there are, and whether they are connected. Red when one is not connected or its status sensor has a problem.                                                   |
+| **Debugger**    | The errors (red) and warnings (orange) in the log, and how many messages were counted.                                                                                  |
+
+A component is only there when you have it: heating and ventilation with devices, the
+debugger when its feature is on. The gateways are always there.
+
+### The components
+
+On a computer each component is also a tab. A tab has the same counts as the boxes:
+new devices, faked sensors that are not detected, gateways that are not connected, and
+the errors of the debugger (or its warnings, when there are no errors).
+
+- **Heating** has the tabs **Overview** (Home on the other page), **Device
+  management** and **Health**. In a house without heating the last two are with the
+  ventilation.
+- **Ventilation** and **Gateways** are the tabs of the other page.
+- **Debugger** has the three cards of the Ramses Debugger: **Log**, **Traffic** and
+  **Packet log**. Only the open one works, so the other two ask Home Assistant for
+  nothing.
+
+<a href="ramses-rf-ui/extras-heating.png"><img src="ramses-rf-ui/extras-heating.png" width="900" alt="The Heating component, with the tabs Overview, Device management and Health under it"/></a>
+
+<a href="ramses-rf-ui/extras-debugger.png"><img src="ramses-rf-ui/extras-debugger.png" width="900" alt="The Debugger component, with the tabs Log, Traffic and Packet log"/></a>
+
+The errors and warnings are those of RAMSES RF and Ramses Extras in the log of Home
+Assistant (**Settings → System → Logs**). One that came back many times counts once,
+as it does there. Clear the log there, and they are gone here too.
+
+### On a phone or a tablet
+
+There are no tabs for the components, also with the screen on its side: the boxes
+are the way in, and ← at the top the way back. A laptop with a touch screen has the
+tabs.
+
+| The overview                                                                                                                                   | A component                                                                                                                                                                   | The settings                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <a href="ramses-rf-ui/extras-phone.png"><img src="ramses-rf-ui/extras-phone.png" width="240" alt="The boxes under each other on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-heating.png"><img src="ramses-rf-ui/extras-phone-heating.png" width="240" alt="The Heating component on a phone, with an arrow back"/></a> | <a href="ramses-rf-ui/extras-phone-settings.png"><img src="ramses-rf-ui/extras-phone-settings.png" width="240" alt="The settings on a phone"/></a> |
+
+### Its settings
+
+⚙ has the [settings](#settings) of the other page, and more:
+
+<a href="ramses-rf-ui/extras-settings.png"><img src="ramses-rf-ui/extras-settings.png" width="900" alt="The settings with the group Ramses Extras, and the list of features with a checkbox for each"/></a>
+
+- **Open on the page I used last**: off, the page opens on the overview; on, it opens
+  where you were the last time (the settings do not count). This is kept in the
+  browser, so your phone and your computer can differ.
+- **Ramses Extras**: the same options as **Settings → Devices & services → Ramses
+  Extras → Configure**. _Enable/Disable Features_ has a checkbox for each feature,
+  _Advanced Settings_ has the options of Ramses Extras itself, and a feature that is
+  on and has options has its own section.
+- Opened from the overview, the group **Ramses Extras** comes first; from a component,
+  the groups of RAMSES RF. In the debugger ⚙ opens only the settings of the debugger.
+
+When you turn features on or off, the question before you leave lists which ones.
+
+The heating is named **Heating Control** in this list. In Home Assistant's own dialog
+it is **RAMSES RF UI**. For now the whole page belongs to this feature: turn it off,
+and the page is gone from the sidebar too. That is temporary, until the transition to
+the general UI is complete. To get it back, see [Questions](#questions).
 
 ---
 
@@ -1068,11 +1163,13 @@ dashboard.
   back. An error shows when `ramses_cc` takes more than a minute.
 - Home draws at once from the last known system (kept in the browser), then
   refreshes.
-- Each tab has its own browser history entry (`#home`, `#devices`,
-  `#health`, `#settings`): the browser's Back button goes to the tab you were
-  on, and a link or reload opens that tab.
+- Each tab has its own browser history entry (`#home`, `#ventilation`,
+  `#gateways`, `#devices`, `#health`, `#settings`, and `#overview` with all
+  components in one place): the browser's Back button goes to the tab you were on,
+  and a link or reload opens that tab.
 - Kept per browser: the selected controller, **Show learned**, **Zones per
-  row**, and how often the panel refreshes by itself.
+  row**, how often the panel refreshes by itself, and with all components in one place
+  the page used last and whether to open on it.
 
 ---
 
@@ -1099,6 +1196,10 @@ learned** on it shows as **learned**.
 
 **Why can't I edit on the dashboard card?**
 Editing changes the system schema, so it is only in the panel.
+
+**RAMSES RF UI is gone from the sidebar.**
+The feature, or its sidebar panel, was turned off. Turn it on again in **Settings →
+Devices & services → Ramses Extras → Configure**, see [Enabling](#enabling).
 
 **Which name wins: the schema name or the Home Assistant name?**
 The schema `_name` when there is one, else the Home Assistant name. A tag icon
