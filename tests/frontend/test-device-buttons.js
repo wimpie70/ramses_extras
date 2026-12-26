@@ -9,6 +9,7 @@ import { describe, expect, test } from '@jest/globals';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
 
 const TRV = '04:120170';
+const HEARD = '2026-01-10T12:00:00';
 
 /** The status cell and the last cell of the row of a TRV. */
 const cellsOf = (
@@ -28,7 +29,13 @@ const cellsOf = (
   panel._data = { accepted, controllers, main_controller, owners: ['me'], devices: [] };
   if (busy) panel._busy.add(TRV);
   const body = document.createElement('tbody');
-  body.innerHTML = panel._renderRow({ device_id: TRV, likely_type: 'TRV', enabled: true, ...row });
+  body.innerHTML = panel._renderRow({
+    device_id: TRV,
+    likely_type: 'TRV',
+    enabled: true,
+    last_seen: HEARD,
+    ...row,
+  });
   const { cells } = body.querySelector('tr');
   return { status: cells[2], last: cells[cells.length - 1] };
 };
@@ -64,6 +71,59 @@ describe('The buttons of a device', () => {
     expect(actions(status)).toEqual(['accept']);
     expect(status.querySelector('[data-action="accept"]').disabled).toBe(false);
     expect(last.textContent.trim()).toBe('');
+  });
+
+  describe('a discarded device that was never heard', () => {
+    const never = { status: 'discarded', enabled: false, last_seen: null };
+    const hint = (cell) =>
+      cell.querySelector('div.muted')?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+
+    test('has no Accept, but says how to take it off the list', () => {
+      const { status, last } = cellsOf(never);
+
+      expect(status.querySelector('.chip').textContent).toBe('discarded');
+      expect(status.querySelectorAll('button')).toHaveLength(0);
+      expect(hint(status)).toBe(
+        'Never heard: it can be accepted once it is. ' +
+          'To take it off the list: → Clear cache → Clear discovery state.'
+      );
+      expect(status.querySelector('div.muted svg.gear')).not.toBeNull();
+      expect(last.textContent.trim()).toBe('');
+    });
+
+    test('has Accept, and no hint, as soon as it is heard', () => {
+      const { status } = cellsOf({ ...never, last_seen: HEARD });
+
+      expect(actions(status)).toEqual(['accept']);
+      expect(hint(status)).toBeNull();
+    });
+
+    test('also when nothing else is accepted yet: it does not wait for a controller', () => {
+      const { status } = cellsOf(never, { accepted: { hgi: true }, controllers: [] });
+
+      expect(hint(status)).toContain('Never heard');
+      expect(status.textContent).not.toContain('Accept a controller first.');
+    });
+
+    test('a gateway keeps Accept: ramses_cc does not count what its own one sends', () => {
+      const { status } = cellsOf({ ...never, device_id: '18:000001', likely_type: 'HGI' });
+
+      expect(actions(status)).toEqual(['accept']);
+      expect(hint(status)).toBeNull();
+    });
+
+    test.each([
+      ['new', ['accept', 'discard'], []],
+      ['accepted', [], ['disable', 'remove']],
+      ['lost', [], ['disable', 'remove']],
+      ['removed', [], []],
+    ])('one that is %s keeps its buttons, heard or not', (state, waiting, atEnd) => {
+      const { status, last } = cellsOf({ status: state, last_seen: null });
+
+      expect(actions(status)).toEqual(waiting);
+      expect(actions(last)).toEqual(atEnd);
+      expect(hint(status)).toBeNull();
+    });
   });
 
   test('what has to be accepted first is said next to Accept', () => {

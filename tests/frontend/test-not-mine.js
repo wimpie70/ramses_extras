@@ -20,6 +20,7 @@ const device = (device_id, status, bound_to, more = {}) => ({
   in_schema: status === 'accepted',
   schema_owner: status === 'accepted' ? 'me' : null,
   likely_type: device_id.startsWith('01:') ? 'CTL' : 'TRV',
+  last_seen: '2026-01-10T12:00:00',
   ...more,
 });
 

@@ -333,8 +333,19 @@ const WEAK_ACTIONS = {
   },
 };
 
+/**
+ * A discarded device that never sent anything, such as what is left of a
+ * faked sensor: Accept would add it as a real one. Not a gateway: ramses_cc
+ * does not count what its own gateway sends.
+ */
+const neverHeard = (d) =>
+  d.status === "discarded" &&
+  !d.last_seen &&
+  !String(d.device_id).startsWith("18:");
+
 /** Can be accepted: not in use, a discarded one if you change your mind. */
-const canAccept = (d) => d.status === "new" || d.status === "discarded";
+const canAccept = (d) =>
+  d.status === "new" || (d.status === "discarded" && !neverHeard(d));
 
 /** Which actions make sense for a device in its current state. */
 const actionsFor = (d) => {
@@ -345,7 +356,7 @@ const actionsFor = (d) => {
     case "new":
       return ["accept", "discard"];
     case "discarded":
-      return ["accept"];
+      return canAccept(d) ? ["accept"] : [];
     case "accepted":
     case "lost":
       // ramses_cc can only disable a device it keeps a record of.
@@ -3350,7 +3361,11 @@ class RamsesRfUiPanel extends HTMLElement {
           }</span>${
             waits && block ? `<div class="muted">${esc(block)}</div>` : ""
           }`
-        : "";
+        : neverHeard(d)
+          ? `<div class="muted">Never heard: it can be accepted once it is. To
+              take it off the list: ${gear()} → Clear cache → Clear discovery
+              state.</div>`
+          : "";
     const weakButtons =
       this._tab === "health" && weakSignal(d)
         ? Object.entries(WEAK_ACTIONS)

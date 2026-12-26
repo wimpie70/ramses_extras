@@ -366,7 +366,9 @@ behind a gear:
   heard with it, after showing which. When more of them are heard later, a note
   offers to discard those too. The button is off until all of them are done.
   A discarded device can still be accepted, with **Accept** under the
-  **Discarded** filter. A heating device can only be accepted when the controller
+  **Discarded** filter. One that was never heard, such as what is left of a faked
+  sensor, has no **Accept** until it is: it would be added as a real one. The row
+  says how to take it off the list instead. A heating device can only be accepted when the controller
   it was heard with is in the schema; `ramses_cc` would put it under the main
   controller otherwise. After a restart, one of another controller than the main
   one also waits until it is heard with that controller again. A device of the
