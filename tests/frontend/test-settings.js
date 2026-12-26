@@ -455,6 +455,32 @@ describe('The form', () => {
     delete FIELDS.config;
   });
 
+  test('has checkboxes where several can be picked', async () => {
+    const options = (n) => Array.from({ length: n }, (_, i) => `${i}`);
+    const several = (n, more) => ({ select: { multiple: true, options: options(n), ...more } });
+    const kinds = {
+      few: [several(5), 'list'],
+      many: [several(6), 'list'],
+      chips: [several(12, { mode: 'dropdown' }), 'list'],
+      // One you can type yourself needs the chips.
+      own: [several(6, { custom_value: true }), undefined],
+      // Only one to pick: as it is.
+      one: [{ select: { options: options(6) } }, undefined],
+      dropdown: [{ select: { mode: 'dropdown', options: options(6) } }, 'dropdown'],
+    };
+    FIELDS.config = Object.entries(kinds).map(([name, [selector]]) => [name, '', selector]);
+    await openPanel();
+    await pick('config');
+    for (const [name, [{ select }, mode]] of Object.entries(kinds)) {
+      const [shown] = form(name).schema;
+      expect([name, shown.selector.select.mode]).toEqual([name, mode]);
+      // Nothing else of it is changed.
+      expect(shown.selector.select).toEqual({ ...select, ...(mode && { mode }) });
+      expect(shown.name).toBe(name);
+    }
+    delete FIELDS.config;
+  });
+
   test('can only be saved with a change', async () => {
     await start();
     expect([note(), save().disabled, reset().hidden]).toEqual(['', true, true]);

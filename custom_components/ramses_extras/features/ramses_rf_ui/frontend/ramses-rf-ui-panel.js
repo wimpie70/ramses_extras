@@ -502,6 +502,17 @@ const fitsBeside = ({ selector, type }) => {
 };
 
 /**
+ * Several to pick from are checkboxes: Home Assistant shows 6 or more as chips
+ * with an Add button, without those that are off. Only in the chips can you
+ * type one that is not in the list.
+ */
+const asCheckboxes = (field) => {
+  const select = field.selector?.select;
+  if (!select?.multiple || select.custom_value) return field;
+  return { ...field, selector: { select: { ...select, mode: "list" } } };
+};
+
+/**
  * The options flow of one or more integrations, run inside the panel.
  *
  * Layout: the sections of the options menu on the left, in groups; the
@@ -1213,7 +1224,7 @@ export class SettingsView {
         field.name in this._data ? { [field.name]: this._data[field.name] } : {};
     };
     show();
-    form.schema = [field];
+    form.schema = [asCheckboxes(field)];
     form.addEventListener("value-changed", (e) => {
       this._data = { ...this._data, ...e.detail.value };
       show();

@@ -490,7 +490,8 @@ describe('A section of Ramses Extras', () => {
     await open();
     await click(gear());
     expect(heading()).toBe(FEATURES);
-    expect(form('features')).toBeDefined();
+    const { select } = form('features').schema[0].selector;
+    expect(select).toEqual({ options: FEATURE_OPTIONS, multiple: true, mode: 'list' });
     expect($('.settings .description')).toBeNull();
     expect($$('.settings .field-name')).toHaveLength(0);
     // For who cannot see the page, the group still has its name.
