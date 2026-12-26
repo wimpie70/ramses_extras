@@ -1,14 +1,21 @@
 """Tests for the sidebar panel and dashboard card manager."""
 
-from typing import Self
+from types import SimpleNamespace
+from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.ramses_extras.features.ramses_rf_ui import panel
 from custom_components.ramses_extras.features.ramses_rf_ui.const import (
     CARDS_FILE,
+    EXTRAS_ELEMENT,
+    EXTRAS_FILE,
     ICONS_FILE,
     OPT_CARD,
+    OPT_EXTRAS,
     OPT_SIDEBAR,
+    PANEL_ELEMENT,
+    PANEL_FILE,
+    PANEL_TITLE,
     PANEL_URL_PATH,
     STATIC_URL,
 )
@@ -45,6 +52,11 @@ def _extras_entry(**options: bool) -> MagicMock:
     entry.domain = "ramses_extras"
     entry.options = options
     return entry
+
+
+def _shown(element: str) -> SimpleNamespace:
+    """Return a panel as Home Assistant has it in its list."""
+    return SimpleNamespace(config={"_panel_custom": {"name": element}})
 
 
 class _Frontend:
@@ -276,7 +288,7 @@ async def test_stop_removes_the_panel_without_a_reload() -> None:
 async def test_sync_adopts_the_panel_that_survived_a_reload() -> None:
     # Arrange: the panel still registered from before the reload
     hass = _hass([_cc_entry()])
-    hass.data["frontend_panels"] = {PANEL_URL_PATH: object()}
+    hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
     hass.data["ramses_extras_reload_pending"] = True
     web = RamsesRfUi(hass, _extras_entry())
     with _Frontend() as fe:
@@ -287,3 +299,113 @@ async def test_sync_adopts_the_panel_that_survived_a_reload() -> None:
         assert not fe.fe.async_remove_panel.called
         assert not fe.pc.async_register_panel.called
         assert web._panel_domain == "ramses_cc"
+
+
+async def test_the_sidebar_panel_shows_what_the_switch_says() -> None:
+    # Arrange: the list of panels of Home Assistant itself
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry()
+    web = RamsesRfUi(hass, extras)
+
+    def sidebar() -> tuple[Any, ...]:
+        """Return all there is in the sidebar, as the browser gets it."""
+        ((path, shown),) = hass.data[panel.frontend.DATA_PANELS].items()
+        custom = shown.config["_panel_custom"]
+        return path, shown.sidebar_title, custom["name"], custom["module_url"]
+
+    def expected(element: str, file: str) -> tuple[Any, ...]:
+        """Return one place and one name, whatever it shows."""
+        url = f"{STATIC_URL}/{file}?v=abc123&cc=ramses_cc"
+        return PANEL_URL_PATH, PANEL_TITLE, element, url
+
+    with (
+        patch.object(panel.frontend, "add_extra_js_url"),
+        patch.object(panel, "async_dispatcher_connect"),
+    ):
+        # Act / Assert: as after an update, then on, and off again
+        await web.async_start()
+        assert sidebar() == expected(PANEL_ELEMENT, PANEL_FILE)
+
+        extras.options = {OPT_EXTRAS: True}
+        await web.async_sync()
+        assert sidebar() == expected(EXTRAS_ELEMENT, EXTRAS_FILE)
+        (shown,) = hass.data[panel.frontend.DATA_PANELS].values()
+        assert shown.require_admin is True
+
+        extras.options = {OPT_EXTRAS: False}
+        await web.async_sync()
+        assert sidebar() == expected(PANEL_ELEMENT, PANEL_FILE)
+
+
+async def test_no_panel_without_the_sidebar_switch() -> None:
+    # Arrange
+    hass = _hass([_cc_entry()])
+    web = RamsesRfUi(hass, _extras_entry(**{OPT_EXTRAS: True, OPT_SIDEBAR: False}))
+
+    # Act
+    with _Frontend() as fe:
+        await web.async_start()
+
+        # Assert
+        fe.pc.async_register_panel.assert_not_awaited()
+
+
+async def test_the_same_panel_is_left_alone() -> None:
+    # Arrange: someone can be looking at it
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry(**{OPT_EXTRAS: True})
+    web = RamsesRfUi(hass, extras)
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(EXTRAS_ELEMENT)}
+
+        # Act: another option changed, then a reload of the entry
+        extras.options = {OPT_EXTRAS: True, OPT_CARD: False}
+        await web.async_sync()
+        hass.data["ramses_extras_reload_pending"] = True
+        web.async_stop()
+        await RamsesRfUi(hass, extras).async_start()
+
+        # Assert
+        fe.fe.async_remove_panel.assert_not_called()
+        assert fe.pc.async_register_panel.await_count == 1
+
+
+async def test_a_switch_changed_with_a_reload_counts() -> None:
+    # Arrange: a panel that stayed over a reload, as an import of all
+    # options makes one
+    for options, registered in (
+        ({OPT_EXTRAS: True}, [EXTRAS_ELEMENT]),
+        ({OPT_SIDEBAR: False}, []),
+    ):
+        hass = _hass([_cc_entry()])
+        hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
+        hass.data["ramses_extras_reload_pending"] = True
+
+        # Act
+        with _Frontend() as fe:
+            await RamsesRfUi(hass, _extras_entry(**options)).async_start()
+
+            # Assert
+            fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
+            calls = fe.pc.async_register_panel.await_args_list
+        assert [c.kwargs["webcomponent_name"] for c in calls] == registered
+
+
+async def test_the_feature_turned_off_removes_the_panel() -> None:
+    # Arrange: turning a feature off reloads the entry, without it
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry()
+    extras.data = {"enabled_features": {"ramses_rf_ui": True}}
+    web = RamsesRfUi(hass, extras)
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
+        hass.data["ramses_extras_reload_pending"] = True
+        extras.data = {"enabled_features": {"ramses_rf_ui": False}}
+
+        # Act
+        web.async_stop()
+
+        # Assert: nothing would remove it later
+        fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)

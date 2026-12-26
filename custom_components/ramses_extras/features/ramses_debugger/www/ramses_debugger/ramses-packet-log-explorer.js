@@ -122,6 +122,8 @@ class RamsesPacketLogExplorerCard extends RamsesBaseCard {
 
   _onConnected() {
     void this._refreshFiles();
+    // Shown again, with "auto" still picked.
+    this._startPolling();
   }
 
   _onDisconnected() {
@@ -130,7 +132,7 @@ class RamsesPacketLogExplorerCard extends RamsesBaseCard {
 
   _startPolling() {
     this._stopPolling();
-    if (this._loadMode !== 'auto') {
+    if (this._loadMode !== 'auto' || !this.isConnected) {
       return;
     }
 

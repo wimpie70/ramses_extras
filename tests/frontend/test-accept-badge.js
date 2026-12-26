@@ -58,8 +58,8 @@ const colours = (el) => {
   const css = root.querySelector('style').textContent.replace(/\/\*.*?\*\//gs, '');
   const found = {};
   for (const [, selector, rules] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
-    // Not for an element here: @media, a step of an animation, :host.
-    if (/@|%|:host/.test(selector) || !el.matches(selector.trim())) continue;
+    // Not for an element here: @media, a step of an animation, :host, ::backdrop.
+    if (/@|%|:host|::backdrop/.test(selector) || !el.matches(selector.trim())) continue;
     for (const [, name, value] of rules.matchAll(/(?:^|[\s;])(background|color):\s*([^;]+)/g))
       found[name] = value.trim();
   }

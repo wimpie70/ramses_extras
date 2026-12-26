@@ -78,14 +78,17 @@ export class Drawer {
     this._style ??= this._addStyle(root);
     root.innerHTML = this._style + html;
     this._html = html;
-    for (const el of root.children) {
-      // What the user picked or typed is not in `html`: draw the next time.
-      for (const type of ["input", "change"])
-        el.addEventListener(type, () => (this._html = null), true);
-      el.addEventListener("pointerdown", () => (this._pressedAt = Date.now()), true);
-      el.addEventListener("click", () => (this._pressedAt = 0), true);
-    }
+    for (const el of root.children) this.watch(el);
     return true;
+  }
+
+  /** Know what the user does in it: also for a part that is drawn alone. */
+  watch(el) {
+    // What the user picked or typed is not in `html`: draw the next time.
+    for (const type of ["input", "change"])
+      el.addEventListener(type, () => (this._html = null), true);
+    el.addEventListener("pointerdown", () => (this._pressedAt = Date.now()), true);
+    el.addEventListener("click", () => (this._pressedAt = 0), true);
   }
 }
 
@@ -308,7 +311,7 @@ export class ReloadWait {
 // ---- Home: controller -> zones -> devices, with live values ---------
 
 /** The state objects of a node's entities, by entity id. */
-const statesOf = (hass, ids) =>
+export const statesOf = (hass, ids) =>
   (ids ?? []).map((id) => hass.states[id]).filter(Boolean);
 
 const domainOf = (s) => s.entity_id.split(".")[0];
@@ -327,10 +330,10 @@ const isNone = (v) =>
   v === "unknown";
 /** A state or attribute as text, "--" when it has no value. */
 const shown = (v) => (isNone(v) ? NONE : words(v));
-const fmtTemp = (v) => (isNone(v) ? NONE : `${v.toFixed(1)}°`);
+export const fmtTemp = (v) => (isNone(v) ? NONE : `${v.toFixed(1)}°`);
 
 /** Pick the readings a box shows from a node's entity states. */
-const readings = (states) => {
+export const readings = (states) => {
   const out = {
     climate: null,
     waterHeater: null,
@@ -461,7 +464,7 @@ export const gear = () =>
   `<svg class="gear" viewBox="0 0 24 24" role="img" aria-label="Settings"><path d="${COG_PATH}"/></svg>`;
 
 /** Whether a zone is heating: as the integration reports it. */
-const isHeating = (r) =>
+export const isHeating = (r) =>
   !isNone(r.climate?.state) && r.climate?.attributes?.hvac_action === "heating";
 
 // mdi:battery
@@ -595,7 +598,7 @@ const haNames = (hass) => {
  * The HA name of a device: by its RAMSES id, else through the HA device
  * its entities belong to.
  */
-const haNameOf = (hass, dev) => {
+export const haNameOf = (hass, dev) => {
   const byId = haNames(hass).get(dev.id);
   if (byId) return byId;
   for (const eid of dev.entities ?? []) {
@@ -996,7 +999,7 @@ const dhwBox = (hass, dhw, edit = false, missing = false) => {
     </div>`;
 };
 
-const heatingCount = (hass, sys) =>
+export const heatingCount = (hass, sys) =>
   sys.zones.filter((z) => {
     return isHeating(readings(statesOf(hass, z.entities)));
   }).length;
@@ -1045,7 +1048,7 @@ const systemPicker = (hass, systems, selected, missingIn = []) => {
 };
 
 /** HA's own (translated) name of a climate state or attribute value. */
-const label = (hass, stateObj, attr, value) => {
+export const label = (hass, stateObj, attr, value) => {
   try {
     const out = attr
       ? hass.formatEntityAttributeValue?.(stateObj, attr, value)
@@ -1260,8 +1263,11 @@ const linkChip = (pool, reloading) => {
 /**
  * A gateway (HGI): how it is connected and its status, as ramses_cc
  * reports it. Its port or address only shows where it can be edited.
+ *
+ * @param {object} [opts] {edit, reloading, scan: the status that the device
+ *   scan has for it}
  */
-const gatewayRow = (hass, gw, edit = false, reloading = false) => {
+export const gatewayRow = (hass, gw, { edit, reloading, scan } = {}) => {
   const states = statesOf(hass, gw.entities);
   // The "Gateway status" sensor is a problem sensor: on means a problem.
   const status = states.find((s) => domainOf(s) === "binary_sensor");
@@ -1277,9 +1283,12 @@ const gatewayRow = (hass, gw, edit = false, reloading = false) => {
   if (!isNone(p?.pkts_received)) bits.push(`${esc(p.pkts_received)} packets`);
   const last = lastPacket(p?.last_pkt_time);
   if (last) bits.push(`last ${esc(last)}`);
+  // In the schema and used, or not (yet).
+  const outside = ["new", "discarded", "removed"].includes(scan);
   return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}">
       <span class="dtype">${esc(gw.type || "HGI")}</span>
       ${nameAndId(hass, gw)}
+      ${outside ? `<span class="chip ${scan}">${scan}</span>` : ""}
       ${
         isNone(gw.transport)
           ? ""
@@ -1292,11 +1301,15 @@ const gatewayRow = (hass, gw, edit = false, reloading = false) => {
       <span class="spacer"></span>
       <span class="gw-tail">
         <span class="vals">${bits.join(" · ")}</span>
-        <span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status" ${
-          statusText === "OK" ? `data-packets="${esc(gw.id)}"` : ""
-        }>${statusText}</span>
         ${
-          edit
+          outside && !status
+            ? ""
+            : `<span class="badge ${statusText === "problem" ? "bad" : ""}" title="Gateway status" ${
+                statusText === "OK" ? `data-packets="${esc(gw.id)}"` : ""
+              }>${statusText}</span>`
+        }
+        ${
+          edit && !outside
             ? `<button class="icon-btn" data-rename-device="${esc(gw.id)}" title="Set the name of this gateway in the schema (_name)">✎</button>`
             : ""
         }
@@ -1333,12 +1346,12 @@ export const GATEWAY_ACTIONS = [
 ];
 
 /**
- * The buttons of the Gateways card, and how the last one went.
+ * The buttons that act on the whole system, and how the last one went.
  *
  * @param {object} a {services (the ones ramses_cc has), busy (the one
  *   running, or null), note, error}
  */
-const gatewayActions = (a) => {
+export const gatewayActions = (a) => {
   const buttons = GATEWAY_ACTIONS.filter((x) => a?.services.includes(x.service))
     .map(
       (x) => `<button class="assign-btn" data-gateway-action="${x.service}"
@@ -1362,7 +1375,9 @@ const gatewaySection = (hass, gateways, opts = {}) => `<section class="system">
     <div class="system-head"><div class="system-name">Gateways</div></div>
     ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
     <ul class="devs system-devs">${gateways
-      .map((g) => gatewayRow(hass, g, Boolean(opts.editable), opts.reloading))
+      .map((g) =>
+        gatewayRow(hass, g, { edit: opts.editable, reloading: opts.reloading }),
+      )
       .join("")}</ul>
   </section>`;
 
@@ -1404,7 +1419,7 @@ const fanStateWith = (hass, fan, text) => {
  * devices. A ClimaRad/Orcon fan can have no CO2 of its own while its
  * bound CO2 sensor reports it fine.
  */
-const fanAirState = (hass, fan, suffix) => {
+export const fanAirState = (hass, fan, suffix) => {
   const own = fanState(hass, fan, suffix);
   if (own && !isNone(own.state)) return own;
   for (const dev of [...(fan.sensors ?? []), ...(fan.remotes ?? [])]) {
@@ -1434,7 +1449,7 @@ const FAN_AIR_ROWS = [
   ["CO2", "_co2_level", "ppm"],
 ];
 
-const airValue = (state, kind) => {
+export const airValue = (state, kind) => {
   const v = state && !isNone(state.state) ? num(state.state) : null;
   if (v === null) return null;
   if (kind === "temp") return fmtTemp(v);
@@ -1763,7 +1778,7 @@ const controlChip = (hass, fan) => {
 };
 
 /** The first fan state that tells its speed or mode, if any. */
-const fanSpeedState = (hass, fan) => {
+export const fanSpeedState = (hass, fan) => {
   for (const suffix of ["_fan_mode", "_fan_rate"]) {
     const s = fanState(hass, fan, suffix);
     if (s && !isNone(s.state)) return s;
@@ -1905,8 +1920,7 @@ export const renderVentilation = (
     : shown.map((f) => fanCard(hass, f, opts));
   if (many) parts.unshift(fanPicker(hass, fans, pick));
   if (toggle) parts.unshift(toggle);
-  const dialog = opts.renameZone ? renameZoneDialog(tree, opts.renameZone) : "";
-  return `<div class="home">${parts.join("")}</div>${dialog}`;
+  return `<div class="home">${parts.join("")}</div>`;
 };
 
 /**
@@ -2772,11 +2786,9 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
     ? assignDialog(hass, tree, opts.assign)
     : opts.addZone
       ? addZoneDialog(hass, tree, opts.addZone)
-      : opts.renameZone
-        ? renameZoneDialog(tree, opts.renameZone)
-        : opts.faked
-          ? fakedDialog(hass, tree, opts.faked)
-          : "";
+      : opts.faked
+        ? fakedDialog(hass, tree, opts.faked)
+        : "";
   return parts.length
     ? `<div class="home">${parts.join("")}</div>${dialog}`
     : `<p class="empty">No heating system found yet. Configure one in

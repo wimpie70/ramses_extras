@@ -183,6 +183,10 @@ class RamsesTrafficAnalyserCard extends RamsesBaseCard {
   }
 
   _onConnected() {
+    // The base card waits for the backend first: this one can be gone.
+    if (!this.isConnected) {
+      return;
+    }
     void this._loadDeviceNameMap();
     void this._loadDeviceSlugMap();
     this._startUpdates();
@@ -340,7 +344,7 @@ class RamsesTrafficAnalyserCard extends RamsesBaseCard {
       throttle_ms: safeThrottleMs,
     };
 
-    this._wsUnsubPromise = this._hass.connection
+    const subscribed = this._hass.connection
       .subscribeMessage((msg) => {
         const eventPayload = msg?.event || msg;
 
@@ -354,9 +358,17 @@ class RamsesTrafficAnalyserCard extends RamsesBaseCard {
         }
       }, payload)
       .then((unsub) => {
+        // Stopped before the answer was here: nothing else would end it.
+        if (this._wsUnsubPromise !== subscribed) {
+          unsub();
+          return;
+        }
         this._wsUnsub = unsub;
       })
       .catch((error) => {
+        if (this._wsUnsubPromise !== subscribed) {
+          return;
+        }
         this._lastError = error;
 
         // If the command is unknown, the debugger feature is disabled.
@@ -385,6 +397,7 @@ class RamsesTrafficAnalyserCard extends RamsesBaseCard {
 
         this.render();
       });
+    this._wsUnsubPromise = subscribed;
   }
 
   async _loadDeviceNameMap() {
