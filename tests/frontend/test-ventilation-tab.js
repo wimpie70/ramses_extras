@@ -130,7 +130,9 @@ describe('renderVentilation', () => {
   });
 
   test('the view toggle only when the fan card feature is on', () => {
-    expect(render([fan()], { zoomEnabled: true }).querySelector('[data-fan-view="cards"]')).not.toBeNull();
+    expect(
+      render([fan()], { zoomEnabled: true }).querySelector('[data-fan-view="cards"]')
+    ).not.toBeNull();
     expect(render([fan()], { zoomEnabled: false }).querySelector('[data-fan-view]')).toBeNull();
   });
 
@@ -504,9 +506,9 @@ describe('panel fan-cards view', () => {
       return el;
     });
     origGet = customElements.get.bind(customElements);
-    jest.spyOn(customElements, 'get').mockImplementation((name) =>
-      name === 'hvac-fan-card' ? class {} : origGet(name)
-    );
+    jest
+      .spyOn(customElements, 'get')
+      .mockImplementation((name) => (name === 'hvac-fan-card' ? class {} : origGet(name)));
   });
   afterEach(() => {
     jest.restoreAllMocks();
