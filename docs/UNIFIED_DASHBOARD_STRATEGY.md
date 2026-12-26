@@ -262,7 +262,7 @@ still open.
 | 1a | [x] Review and merge PR 417 (the big one — the gating review of the whole stack) | W | — | — | #417 (M) |
 | 1b | [x] Merge PR 419, then 420 | W | 1a | #418 | #419 (M), #420 (M) |
 | 1c | [x] Merge PR 421 (visibility-aware refresh) | W+T | — (independent) | — | #421 (M) |
-| 1d | [ ] Ventilation/device fixes of issue 416 land — W builds directly on T's `91d4329d` foundation | W | 1a, 1b | #416, #425 | #429 (draft) |
+| 1d | [x] Ventilation/device fixes of issue 416 land — W builds directly on T's `91d4329d` foundation | W | 1a, 1b | #416, #425 | #429 (M) |
 | 1f | [ ] Real-world validation of faking on real controllers before building further on it | W + early adopters | 1a, 1b | — | — |
 | 1g | [ ] upstream: ramses_cc PR 1514 (suppress_reload — affects rf_ui schema editing), PR 1512, ramses_rf PR 1436 | E | — (Egbert's queue, not ours) | — | ramses-rf/ramses_cc#1514 (M), ramses-rf/ramses_cc#1512 (M), ramses-rf/ramses_rf#1436 (M) |
 
@@ -270,7 +270,7 @@ still open.
 
 | step | task | owner | depends on | issue | PR |
 |---|---|---|---|---|---|
-| 2a | [ ] Ventilation + Gateways tabs — split `Home` into `Heat`, `Ventilation` (block overview + responsive `<hvac-fan-card>` zoom when card enabled), and bus-wide `Gateways` | W | 1d | #416, #425 | #429 (draft) — merged with 426's settings-gear; adds inline fan-cards view toggle. Open: compose with T's overview-page vision |
+| 2a | [x] Ventilation + Gateways tabs — split `Home` into `Heat`, `Ventilation` (block overview + responsive `<hvac-fan-card>` zoom when card enabled), and bus-wide `Gateways` | W | 1d | #416, #425 | #429 (M) — merged with 426's settings-gear; adds inline fan-cards view toggle. Open: compose with T's overview-page vision |
 | 2b | [ ] Push-over-poll refresh model — backend invalidation / entity subscriptions (visibility-aware polling lands in 421) | open | 1c | — | — |
 | 2c | [ ] Admin levels — decide what non-admin users see; panel is admin-only end-to-end today | open (design first) | — | — | — |
 | 2d | [ ] Config-space constructs in topology view — areas, virtual sensors, DIY valves next to schema devices | open | — | — | — |
