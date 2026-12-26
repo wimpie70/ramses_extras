@@ -9,7 +9,6 @@ import { describe, expect, test } from '@jest/globals';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
 
 const TRV = '04:120170';
-const HEARD = '2026-01-10T12:00:00';
 
 /** The status cell and the last cell of the row of a TRV. */
 const cellsOf = (
@@ -33,7 +32,7 @@ const cellsOf = (
     device_id: TRV,
     likely_type: 'TRV',
     enabled: true,
-    last_seen: HEARD,
+    source_count: 12,
     ...row,
   });
   const { cells } = body.querySelector('tr');
@@ -73,8 +72,8 @@ describe('The buttons of a device', () => {
     expect(last.textContent.trim()).toBe('');
   });
 
-  describe('a discarded device that was never heard', () => {
-    const never = { status: 'discarded', enabled: false, last_seen: null };
+  describe('a discarded device that never sent anything', () => {
+    const never = { status: 'discarded', enabled: false, last_seen: '', source_count: 0 };
     const hint = (cell) =>
       cell.querySelector('div.muted')?.textContent.replace(/\s+/g, ' ').trim() ?? null;
 
@@ -84,15 +83,27 @@ describe('The buttons of a device', () => {
       expect(status.querySelector('.chip').textContent).toBe('discarded');
       expect(status.querySelectorAll('button')).toHaveLength(0);
       expect(hint(status)).toBe(
-        'Never heard: it can be accepted once it is. ' +
+        'It never sent anything: it can be accepted once it does. ' +
           'To take it off the list: → Clear cache → Clear discovery state.'
       );
       expect(status.querySelector('div.muted svg.gear')).not.toBeNull();
       expect(last.textContent.trim()).toBe('');
     });
 
-    test('has Accept, and no hint, as soon as it is heard', () => {
-      const { status } = cellsOf({ ...never, last_seen: HEARD });
+    test('also when it has a last seen time: a controller answered the faked sensor', () => {
+      // As ramses_cc gives it after a faked sensor was bound, and discarded.
+      const bound = { last_seen: '2026-01-10T12:00:00', destination_count: 1, confidence: 'low' };
+      const { status } = cellsOf({ ...never, ...bound });
+
+      expect(status.querySelectorAll('button')).toHaveLength(0);
+      expect(hint(status)).toContain('It never sent anything');
+    });
+
+    test.each([
+      ['as soon as it sends something', 1],
+      ['when ramses_cc does not say how much it sent', undefined],
+    ])('has Accept, and no hint, %s', (_when, source_count) => {
+      const { status } = cellsOf({ ...never, source_count });
 
       expect(actions(status)).toEqual(['accept']);
       expect(hint(status)).toBeNull();
@@ -101,7 +112,7 @@ describe('The buttons of a device', () => {
     test('also when nothing else is accepted yet: it does not wait for a controller', () => {
       const { status } = cellsOf(never, { accepted: { hgi: true }, controllers: [] });
 
-      expect(hint(status)).toContain('Never heard');
+      expect(hint(status)).toContain('It never sent anything');
       expect(status.textContent).not.toContain('Accept a controller first.');
     });
 
@@ -117,8 +128,8 @@ describe('The buttons of a device', () => {
       ['accepted', [], ['disable', 'remove']],
       ['lost', [], ['disable', 'remove']],
       ['removed', [], []],
-    ])('one that is %s keeps its buttons, heard or not', (state, waiting, atEnd) => {
-      const { status, last } = cellsOf({ status: state, last_seen: null });
+    ])('one that is %s keeps its buttons, also when it sent nothing', (state, waiting, atEnd) => {
+      const { status, last } = cellsOf({ status: state, last_seen: '', source_count: 0 });
 
       expect(actions(status)).toEqual(waiting);
       expect(actions(last)).toEqual(atEnd);

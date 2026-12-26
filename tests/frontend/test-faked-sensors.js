@@ -749,15 +749,15 @@ describe('Device management', () => {
     ['devices', 'new', ['Restore faked', 'Accept', 'Discard']],
     ['devices', 'accepted', ['Restore faked']],
     ['devices', 'removed', ['Restore faked']],
-    // Accept would add it as a real sensor: only once it is heard as one.
+    // Accept would add it as a real sensor: only once it sends as one.
     ['devices', 'discarded', ['Restore faked']],
-    ['devices', 'discarded', ['Restore faked', 'Accept'], '2026-01-10T12:00:00'],
+    ['devices', 'discarded', ['Restore faked', 'Accept'], 1],
     ['health', 'accepted', ['Restore faked']],
   ])('restores one that was faked, in the %s tab, when %s: %j', async (...row) => {
-    const [tab, status, buttons, last_seen = null] = row;
+    const [tab, status, buttons, source_count = 0] = row;
     tree = { ...makeTree(), faked_restorable: [{ ...was, id: WATER }, was] };
     const orphaned = tab === 'health' ? 'no controller' : null;
-    found = [seen('34:000001', { status, orphaned }), wasSeen(status, { orphaned, last_seen })];
+    found = [seen('34:000001', { status, orphaned }), wasSeen(status, { orphaned, source_count })];
     await openTab(tab);
     // Next to its status, with the mark, and not for the other device.
     expect(restoreIn()).toHaveLength(1);
@@ -765,7 +765,7 @@ describe('Device management', () => {
     expect(cell.closest('tr').textContent).toContain(ROOM);
     expect(cell.querySelector('.chip.faked').classList.contains('idle')).toBe(true);
     expect([...cell.querySelectorAll('button')].map((b) => b.textContent)).toEqual(buttons);
-    expect(cell.textContent).not.toContain('Never heard');
+    expect(cell.textContent).not.toContain('It never sent anything');
     expect(root.querySelectorAll('.chip.faked')).toHaveLength(1);
 
     // The dialog opens there, for this sensor.

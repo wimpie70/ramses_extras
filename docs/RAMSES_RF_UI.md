@@ -706,7 +706,7 @@ devices and are not listed.
 | Status         | Buttons                                                                                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | new            | **Accept**: add it to the schema. **Discard**: ignore it (after a confirmation).                                                                         |
-| discarded      | **Accept**: use it after all. Not when it was [never heard](#a-discarded-device-that-was-never-heard).                                                   |
+| discarded      | **Accept**: use it after all. Not when it [never sent anything](#a-discarded-device-that-never-sent-anything).                                           |
 | accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation).           |
 
 **Accept** and **Discard** are next to the status, the other buttons at the end of
@@ -726,13 +726,14 @@ accept a device, check that it is bound to the right controller** (the
 _Bound to_ column). If it is not, you would have to correct it by hand in the
 schema; it is better to wait until the scan has worked it out.
 
-#### A discarded device that was never heard
+#### A discarded device that never sent anything
 
-It has no **Accept**, but the text _Never heard_ next to its status. Mostly it is
-what is left of a [faked sensor](#restore-a-faked-sensor) you removed: RAMSES RF
-does not know any more that it was faked, so **Accept** would add it as a real
-sensor that never sends anything. When it is heard after all, **Accept** shows. A
-gateway always has **Accept**.
+It has no **Accept**, but the text _It never sent anything_ next to its status.
+Mostly it is what is left of a [faked sensor](#restore-a-faked-sensor) you removed:
+RAMSES RF does not know any more that it was faked, so **Accept** would add it as a
+real sensor that never sends. Its **Last seen** can have a time: that is when the
+controller last sent something to it. When the device sends something after all,
+**Accept** shows. A gateway always has **Accept**.
 
 To take it off the list: ⚙ → **Clear cache** → **Clear discovery state (found
 devices list)**. This empties the whole list: every device that still sends comes
