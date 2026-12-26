@@ -412,8 +412,6 @@ _EXTRAS_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
 
 def _enabled_features(hass: HomeAssistant) -> Mapping[str, Any]:
     """Return which features of Ramses Extras are on."""
-    if not isinstance(getattr(hass, "data", None), Mapping):
-        return {}
     enabled = _safe(lambda: get_enabled_features_dict(hass))
     return enabled if isinstance(enabled, Mapping) else {}
 

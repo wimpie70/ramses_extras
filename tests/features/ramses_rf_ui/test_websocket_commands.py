@@ -1624,3 +1624,17 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     assert "number.relative_humidity_maximum_32_153289" in fan["entities"]
     assert "number.co2_threshold_32_153289" in fan["entities"]
     assert "select.temp_control_desired_speed_32_153289" in fan["entities"]
+
+
+def test_systems_tree_when_the_features_cannot_be_read() -> None:
+    hass = _hass(_coordinator())
+    # Not what Ramses Extras has there now.
+    hass.data["ramses_extras"] = object()
+    conn = _FakeConnection()
+    ws_systems_tree(hass, conn, {"id": 1})
+    # All of them count as off, and the rest is still there.
+    assert not conn.errors
+    ((_, tree),) = conn.results
+    assert tree["debugger"] is None
+    assert tree["hvac_fan_card_enabled"] is False
+    assert len(tree["systems"]) == 1
