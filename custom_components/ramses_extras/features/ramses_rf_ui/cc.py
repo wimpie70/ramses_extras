@@ -192,6 +192,12 @@ def scan_manager(coordinator: CcCoordinator) -> CcDiscoveryManager | None:
 def scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
     """Return every scan entry, devices and zone-id carriers alike.
 
+    ramses_cc versions before the child-id exclusion (ramses-rf/ramses_cc
+    PR 1527) surface the zone-id annotation carriers in ``get_devices()``;
+    newer ones move them to ``get_annotation_entries()``.  The two never
+    overlap — the accessor exists exactly when the exclusion applies — so
+    concatenating both covers every version.
+
     :param coordinator: The ramses_cc coordinator.
     :type coordinator: CcCoordinator
     :returns: The entries as ramses_cc serializes them.
@@ -201,4 +207,7 @@ def scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
     if manager is None:
         return []
     entries = [entry.to_dict() for entry in manager.get_devices()]
+    annotations = getattr(manager, "get_annotation_entries", None)
+    if callable(annotations):
+        entries.extend(entry.to_dict() for entry in annotations())
     return [entry for entry in entries if isinstance(entry, dict)]
