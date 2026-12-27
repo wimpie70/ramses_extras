@@ -1,17 +1,18 @@
 /**
- * Tests for the Gateways card of the RAMSES RF UI: how a gateway is
- * connected, and in the panel the buttons for the ramses_cc actions Home
- * Assistant has on every gateway.
+ * Tests for the gateways in the RAMSES RF UI: how a gateway is connected,
+ * on a card and in the bar of the panel, and in that bar the buttons for the
+ * ramses_cc actions Home Assistant has on every gateway.
  */
 
 import { describe, expect, jest, test } from '@jest/globals';
 
 import {
   GATEWAY_ACTIONS,
+  gatewayRow,
   PacketLights,
   renderHome,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
 
 const ALL = GATEWAY_ACTIONS.map((a) => a.service);
@@ -22,14 +23,26 @@ const tree = {
   other_devices: [],
 };
 
-const buttons = (opts) => {
+/** The buttons in the bar of the panel, when it is opened. */
+const buttons = ({ is_admin = true, services = ALL, busy = null } = {}) => {
+  const panel = new (customElements.get('ramses-extras-panel'))();
+  panel._hass = {
+    states: {},
+    devices: {},
+    entities: {},
+    user: { is_admin },
+    services: { ramses_cc: Object.fromEntries(services.map((name) => [name, {}])) },
+  };
+  panel._tree = tree;
+  panel._barOpen = true;
+  panel._gatewayAction = { busy, note: null, error: null };
   const box = document.createElement('div');
-  box.innerHTML = renderHome({ states: {}, devices: {}, entities: {} }, tree, null, 'all', opts);
+  box.innerHTML = panel._gatewayBar();
   return [...box.querySelectorAll('[data-gateway-action]')];
 };
 
 const panelWith = (callService) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   panel._render = jest.fn();
   panel._load = jest.fn();
@@ -218,7 +231,10 @@ describe('Gateways card connection', () => {
     };
     const box = document.createElement('div');
     const hass = { states: {}, devices: {}, entities: {} };
-    box.innerHTML = renderHome(hass, { ...tree, gateways: [gwy] }, null, 'all', { editable });
+    // In the bar of the panel, or on a card.
+    box.innerHTML = editable
+      ? gatewayRow(hass, gwy, { edit: true })
+      : renderHome(hass, { ...tree, gateways: [gwy] }, null, 'all', {});
     return box;
   };
 
@@ -250,32 +266,39 @@ describe('Gateways card connection', () => {
     expect(card._visibleTree().gateways).toEqual(shown ? tree.gateways : []);
   });
 
+  test('is connecting on the card while ramses_cc reloads', () => {
+    const hass = { states: {}, devices: {}, entities: {} };
+    const gwy = { ...gateway('18:000001'), pool: { connected: false } };
+    const box = document.createElement('div');
+    box.innerHTML = renderHome(hass, { ...tree, gateways: [gwy] }, null, 'all', {
+      reloading: true,
+    });
+
+    expect(box.querySelector('.chip.warn').textContent).toBe('connecting');
+    expect(box.textContent).not.toContain('not connected');
+  });
+
   test('has the address in the panel, not on a card or dashboard', () => {
     expect(row(true).textContent).toContain('broker');
     expect(row(false).innerHTML).not.toContain('broker');
   });
 });
 
-describe('Gateways card buttons', () => {
+describe('Gateways buttons', () => {
   test('are shown once, also with two gateways', () => {
-    const shown = buttons({ editable: true, gatewayActions: { services: ALL } });
+    const shown = buttons();
 
     expect(shown.map((b) => b.dataset.gatewayAction)).toEqual(ALL);
   });
 
   test('only those ramses_cc has, and none when not editable', () => {
-    const one = { services: ['force_update'] };
-
-    expect(buttons({ editable: true, gatewayActions: one })).toHaveLength(1);
-    expect(buttons({ editable: false, gatewayActions: { services: ALL } })).toEqual([]);
-    expect(buttons({ editable: true })).toEqual([]);
+    expect(buttons({ services: ['force_update'] })).toHaveLength(1);
+    expect(buttons({ is_admin: false })).toEqual([]);
+    expect(buttons({ services: [] })).toEqual([]);
   });
 
   test('are all disabled while one runs', () => {
-    const shown = buttons({
-      editable: true,
-      gatewayActions: { services: ALL, busy: 'sync_topology' },
-    });
+    const shown = buttons({ busy: 'sync_topology' });
 
     expect(shown.every((b) => b.disabled)).toBe(true);
     expect(shown[2].textContent).toBe('Working…');

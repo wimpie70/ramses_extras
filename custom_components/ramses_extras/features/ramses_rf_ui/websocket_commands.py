@@ -59,6 +59,11 @@ from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
+from ...const import (
+    ALWAYS_ON_FEATURES,
+    AVAILABLE_FEATURES,
+    FEATURE_ID_HEATING_CONTROL,
+)
 from ...const import DOMAIN as EXTRAS_DOMAIN
 from ...feature_utils import get_enabled_features_dict
 from ...framework.helpers.config.model import get_sensor_control_device_section
@@ -377,6 +382,17 @@ def ws_systems_tree(
             )
         layout.mark_tree(tree, schema)
     enabled = _enabled_features(hass)
+    tree["heating_enabled"] = bool(enabled.get(FEATURE_ID_HEATING_CONTROL))
+    tree["features"] = [
+        {
+            "id": feature_id,
+            "name": feature["name"],
+            "description": feature["description"],
+            "enabled": bool(enabled.get(feature_id)),
+        }
+        for feature_id, feature in AVAILABLE_FEATURES.items()
+        if feature_id not in ALWAYS_ON_FEATURES
+    ]
     _enrich_ventilation(hass, tree, enabled)
     # None when it is off: then nothing of it is shown. Without its counts
     # it still is.
@@ -1646,7 +1662,9 @@ def _feed_for(
 ) -> FakedSensorFeed | None:
     """Return the feed of the faked sensors, or send an error."""
     if (feed := get_feed(hass)) is None:
-        connection.send_error(msg["id"], ERR_NOT_LOADED, "The RAMSES RF UI is off")
+        connection.send_error(
+            msg["id"], ERR_NOT_LOADED, "Ramses Extras is still starting"
+        )
     return feed
 
 

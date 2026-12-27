@@ -65,6 +65,14 @@ class TestRamsesExtrasConfigFlow:
             result = await flow.async_step_user()
             assert result["type"] == "create_entry"
             assert result["title"] == "Ramses Extras"
+            # The page and the heating are there from the start
+            features = result["data"][CONF_ENABLED_FEATURES]
+            assert set(features) == set(AVAILABLE_FEATURES)
+            assert {name for name, on in features.items() if on} == {
+                "default",
+                "ramses_rf_ui",
+                "heating_control",
+            }
 
     def test_async_get_options_flow(self):
         """Test getting options flow handler."""
@@ -108,6 +116,58 @@ class TestRamsesExtrasOptionsFlowHandler:
             # Every fan has the default entities, there is nothing to pick
             assert "feature_default" not in result["menu_options"]
             assert "feature_sensor_control" in result["menu_options"]
+
+    @pytest.mark.asyncio
+    async def test_main_menu_has_the_heating_only_when_it_is_on(self, hass):
+        """Nothing is to be set of the page itself, which is always on."""
+        for on in (True, False):
+            entry = MagicMock()
+            entry.data = {
+                CONF_ENABLED_FEATURES: {
+                    "default": True,
+                    "ramses_rf_ui": True,
+                    "heating_control": on,
+                }
+            }
+            entry.options = {}
+            flow = RamsesExtrasOptionsFlowHandler(entry)
+            flow.hass = hass
+            with patch.object(flow, "_refresh_config_entry"):
+                result = await flow.async_step_main_menu()
+
+            menu = result["menu_options"]
+            assert ("feature_heating_control" in menu) is on
+            assert "feature_ramses_rf_ui" not in menu
+            info = result["description_placeholders"]["info"]
+            assert f"have {int(on)} features enabled" in info
+
+    @pytest.mark.asyncio
+    async def test_the_features_to_choose_from(self, hass):
+        """The heating can be turned off, the page cannot."""
+        always_on = {"default": True, "ramses_rf_ui": True}
+        entry = MagicMock()
+        entry.data = {CONF_ENABLED_FEATURES: {**always_on, "heating_control": True}}
+        entry.options = {}
+        flow = RamsesExtrasOptionsFlowHandler(entry)
+        flow.hass = hass
+        with patch.object(flow, "_refresh_config_entry"):
+            form = await flow.async_step_features()
+            ((key, chooser),) = form["data_schema"].schema.items()
+            offered = {option["value"] for option in chooser.config["options"]}
+            assert offered == set(AVAILABLE_FEATURES) - set(always_on)
+            assert key.default() == ["heating_control"]
+            text = form["description_placeholders"]["info"]
+            assert "**Heating Control**" in text
+            assert "RAMSES RF UI" not in text
+
+            # Everything off: what is always on stays
+            result = await flow.async_step_features({"features": []})
+        assert result["step_id"] == "confirm"
+        info = result["description_placeholders"]["info"]
+        assert "- Heating Control (heating_control): DISABLED" in info
+        assert "ramses_rf_ui" not in info
+        staged = flow._pending_data["enabled_features_new"]
+        assert {name for name, on in staged.items() if on} == set(always_on)
 
     @pytest.mark.asyncio
     async def test_features_step(self, hass):

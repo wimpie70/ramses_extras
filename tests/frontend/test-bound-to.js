@@ -7,12 +7,12 @@
 
 import { describe, expect, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const TRV = '04:120170';
 
 const panelWith = (row) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   panel._tab = 'devices';
   panel._hass = { states: {}, devices: {}, entities: {} };

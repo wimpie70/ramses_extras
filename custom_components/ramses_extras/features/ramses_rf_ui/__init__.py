@@ -1,12 +1,16 @@
 """RAMSES RF UI Feature.
 
-The RAMSES RF UI: a sidebar panel (Home, Device management,
-Health, Settings) and a dashboard card with a dashboard strategy, for
-the heating systems of ramses_cc.
+The RAMSES RF UI: a sidebar panel with all components (overview,
+heating, ventilation, gateways, debugger, settings) and a dashboard
+card with a dashboard strategy, for the heating and ventilation
+systems of ramses_cc.
 
-The feature is global: it creates no entities and needs no
-device-scoped configuration.  Its data comes from its own websocket
-commands, which read the ramses_cc coordinator (see ``const.py``).
+It is part of Ramses Extras itself: always on, with no switch.  The
+components in it are features that can be turned off.
+
+It creates no entities and needs no device-scoped configuration.  Its
+data comes from its own websocket commands, which read the ramses_cc
+coordinator (see ``const.py``).
 """
 
 import logging
@@ -55,6 +59,7 @@ async def create_ramses_rf_ui_feature(
 
     config_entry.async_on_unload(_remove_layout)
 
+    # Also with the Heating Control feature off: a zone needs its temperature.
     feed = FakedSensorFeed(hass)
     await feed.async_start()
     config_entry.async_on_unload(feed.async_stop)

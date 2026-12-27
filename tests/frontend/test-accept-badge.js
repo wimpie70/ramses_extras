@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const device = (device_id, status, extra = {}) => ({
   device_id,
@@ -21,7 +21,7 @@ let root;
 
 /** A panel on a tab, with the scan answering what is in `devices`. */
 const open = async (tab) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   panel = new Panel();
   // The suite setup mocks the shadow root: use a real element.
   root = document.createElement('div');
@@ -77,12 +77,14 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('Badge on Device management', () => {
-  test.each(['home', 'devices', 'health'])('counts the new devices, also on %s', async (tab) => {
-    // The controller cannot be accepted before the gateway: it waits too.
+describe('Badge on Devices', () => {
+  test.each(['home', 'devices'])('counts the new devices, also on %s', async (tab) => {
+    // The controller cannot be accepted before the gateway: it waits too. The
+    // gateway does that in the bar: it is not on this page.
     devices = [
       device('18:000001', 'new'),
       device('01:145038', 'new'),
+      device('30:000001', 'new'),
       device('04:000001', 'accepted'),
       device('04:000002', 'lost'),
       device('04:000003', 'discarded'),
@@ -94,12 +96,13 @@ describe('Badge on Device management', () => {
     expect(badge().title).toBe('2 new devices to accept');
     expect(badge().getAttribute('aria-label')).toBe(badge().title);
     expect(badge().querySelector('svg')).not.toBeNull();
-    // The number of all devices stays next to it.
-    expect(root.querySelector('[data-tab="devices"] span').textContent).toBe('6');
+    // The number of all devices stays next to it, also without the gateway.
+    const all = root.querySelector('[data-filter="all"] span');
+    expect(all?.textContent).toBe(tab === 'home' ? undefined : '6');
   });
 
   test('has the colours of the new status in the list', async () => {
-    devices = [device('18:000001', 'new'), device('04:000001', 'accepted')];
+    devices = [device('01:145038', 'new'), device('04:000001', 'accepted')];
     await open('devices');
 
     const status = root.querySelector('tbody .chip.new');
@@ -111,7 +114,7 @@ describe('Badge on Device management', () => {
     devices = [device('04:000001', 'accepted'), device('04:000003', 'discarded')];
     await open('devices');
 
-    expect(root.querySelector('[data-tab="devices"] span').textContent).toBe('2');
+    expect(root.querySelector('[data-filter="all"] span').textContent).toBe('2');
     expect(badge()).toBeNull();
   });
 

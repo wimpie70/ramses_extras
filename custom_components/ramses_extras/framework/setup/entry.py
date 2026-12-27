@@ -517,6 +517,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as err:  # migration must never break setup
         _LOGGER.warning("Indoor spike config migration failed: %s", err)
 
+    from ..helpers.config.migration import migrate_enabled_features
+
+    if (features := migrate_enabled_features(entry.data, entry.options)) is not None:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "enabled_features": features}
+        )
+
     initialize_entry_data(hass, entry)
 
     await setup_entity_registry_device_refresh(

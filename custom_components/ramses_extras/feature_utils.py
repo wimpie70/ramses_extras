@@ -6,7 +6,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_ENABLED_FEATURES, DOMAIN, FEATURE_ID_DEFAULT
+from .const import ALWAYS_ON_FEATURES, CONF_ENABLED_FEATURES, DOMAIN
 
 
 def _is_feature_importable(feature_name: str) -> bool:
@@ -79,8 +79,10 @@ def get_enabled_feature_names(
     else:
         enabled_feature_names = []
 
-    if include_default and FEATURE_ID_DEFAULT not in enabled_feature_names:
-        enabled_feature_names.append(FEATURE_ID_DEFAULT)
+    if include_default:
+        enabled_feature_names += [
+            name for name in ALWAYS_ON_FEATURES if name not in enabled_feature_names
+        ]
 
     return _filter_importable_features(enabled_feature_names)
 
@@ -113,7 +115,7 @@ def get_enabled_features_dict(
         enabled_features = {}
 
     if include_default:
-        enabled_features.setdefault(FEATURE_ID_DEFAULT, True)
+        enabled_features |= dict.fromkeys(ALWAYS_ON_FEATURES, True)
 
     return {
         name: enabled

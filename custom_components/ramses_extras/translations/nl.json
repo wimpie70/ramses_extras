@@ -50,20 +50,18 @@
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
           "feature_floorplan_helper": "Functie: Floorplan Helper",
-          "feature_ramses_rf_ui": "Functie: RAMSES RF UI"
+          "feature_heating_control": "Functie: Heating Control"
         }
       },
       "enable_features": {
         "title": "Functies In/Ausschakelen",
         "description": "{info}"
       },
-      "feature_ramses_rf_ui": {
-        "title": "RAMSES RF UI",
+      "feature_heating_control": {
+        "title": "Heating Control",
         "description": "{info}",
         "data": {
-          "ramses_rf_ui_sidebar": "Toon het zijbalkpaneel",
-          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan",
-          "ramses_rf_ui_extras": "Toon alle onderdelen in het zijbalkpaneel: overzicht, verwarming, ventilatie, gateways en debugger (eerste versie)"
+          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan"
         }
       },
       "advanced_settings": {

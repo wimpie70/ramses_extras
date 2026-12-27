@@ -9,7 +9,7 @@
 
 import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 globalThis.console = {
   log: jest.fn(),
@@ -22,7 +22,7 @@ const STATE = 'ramsesRfUiTab';
 
 /** A panel that is connected, with its drawing stubbed out. */
 const open = () => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   panel._render = jest.fn();
   panel.connectedCallback();
@@ -39,21 +39,21 @@ describe('panel tab history', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  test('marks the first entry and starts on Home', () => {
+  test('marks the first entry and starts on the overview', () => {
     const panel = open();
 
-    expect(panel._tab).toBe('home');
-    expect(window.history.state[STATE]).toBe('home');
+    expect(panel._tab).toBe('overview');
+    expect(window.history.state[STATE]).toBe('overview');
     panel.disconnectedCallback();
   });
 
   test('starts on the tab named in the URL hash', () => {
-    window.history.replaceState(null, '', '/#health');
+    window.history.replaceState(null, '', '/#devices');
 
     const panel = open();
 
-    expect(panel._tab).toBe('health');
-    expect(window.history.state[STATE]).toBe('health');
+    expect(panel._tab).toBe('devices');
+    expect(window.history.state[STATE]).toBe('devices');
     panel.disconnectedCallback();
   });
 
@@ -75,7 +75,7 @@ describe('panel tab history', () => {
     const panel = open();
     const before = window.history.length;
 
-    panel._setTab('home');
+    panel._setTab('overview');
 
     expect(window.history.length).toBe(before);
     panel.disconnectedCallback();
@@ -94,21 +94,21 @@ describe('panel tab history', () => {
 
   test('an entry that is not one of the tabs is left alone', () => {
     const panel = open();
-    panel._setTab('health');
+    panel._setTab('devices');
 
     popTo({ other: 1 }, 'elsewhere');
 
-    expect(panel._tab).toBe('health');
+    expect(panel._tab).toBe('devices');
     panel.disconnectedCallback();
   });
 
   test('stops listening once removed', () => {
     const panel = open();
-    panel._setTab('health');
+    panel._setTab('devices');
     panel.disconnectedCallback();
 
     popTo({ [STATE]: 'home' }, 'home');
 
-    expect(panel._tab).toBe('health');
+    expect(panel._tab).toBe('devices');
   });
 });

@@ -1,6 +1,5 @@
 """Tests for the sidebar panel and dashboard card manager."""
 
-import asyncio
 from types import SimpleNamespace
 from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -8,12 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from custom_components.ramses_extras.features.ramses_rf_ui import panel
 from custom_components.ramses_extras.features.ramses_rf_ui.const import (
     CARDS_FILE,
-    EXTRAS_ELEMENT,
-    EXTRAS_FILE,
     ICONS_FILE,
     OPT_CARD,
-    OPT_EXTRAS,
-    OPT_SIDEBAR,
     PANEL_ELEMENT,
     PANEL_FILE,
     PANEL_TITLE,
@@ -47,10 +42,11 @@ def _cc_entry() -> MagicMock:
     return entry
 
 
-def _extras_entry(**options: bool) -> MagicMock:
+def _extras_entry(*, heating: bool = True, **options: bool) -> MagicMock:
     """Return a Ramses Extras config entry mock with options."""
     entry = MagicMock()
     entry.domain = "ramses_extras"
+    entry.data = {"enabled_features": {"heating_control": heating}}
     entry.options = options
     return entry
 
@@ -109,16 +105,17 @@ def test_wanted_defaults_on_with_ramses_cc() -> None:
     web = RamsesRfUi(_hass([_cc_entry()]), _extras_entry())
 
     # Act / Assert
-    assert web.wanted() == ("ramses_cc", True, True)
+    assert web.wanted() == ("ramses_cc", True)
 
 
-def test_wanted_follows_switches() -> None:
+def test_wanted_has_the_card_of_the_heating_when_both_are_on() -> None:
     # Arrange
-    extras = _extras_entry(**{OPT_SIDEBAR: False, OPT_CARD: True})
-    web = RamsesRfUi(_hass([_cc_entry()]), extras)
+    for heating, card in ((True, False), (False, True), (False, False)):
+        extras = _extras_entry(heating=heating, **{OPT_CARD: card})
 
-    # Act / Assert
-    assert web.wanted() == ("ramses_cc", False, True)
+        # Act / Assert
+        web = RamsesRfUi(_hass([_cc_entry()]), extras)
+        assert web.wanted() == ("ramses_cc", False)
 
 
 def test_wanted_nothing_without_ramses_cc() -> None:
@@ -126,7 +123,7 @@ def test_wanted_nothing_without_ramses_cc() -> None:
     web = RamsesRfUi(_hass(), _extras_entry())
 
     # Act / Assert
-    assert web.wanted() == (None, False, False)
+    assert web.wanted() == (None, False)
 
 
 async def test_start_serves_files_and_shows_panel_and_card() -> None:
@@ -182,41 +179,46 @@ async def test_start_without_http_does_nothing() -> None:
     assert web.as_dict() == {"panel_domain": None, "js_urls": []}
 
 
-async def test_sync_switches_off_panel_and_card() -> None:
-    # Arrange: started with both on, then both switched off
+async def test_the_heating_off_takes_only_the_card_away() -> None:
+    # Arrange: started with the card, then the heating is turned off
     hass = _hass([_cc_entry()])
     extras = _extras_entry()
     web = RamsesRfUi(hass, extras)
     with _Frontend() as fe:
         await web.async_start()
         hass.data[fe.fe.DATA_PANELS] = {PANEL_URL_PATH: object()}
-        extras.options = {OPT_SIDEBAR: False, OPT_CARD: False}
+        extras.data = {"enabled_features": {"heating_control": False}}
+
+        # Act
+        await web.async_sync()
+
+        # Assert: the page stays, with its icon
+        fe.fe.async_remove_panel.assert_not_called()
+        fe.fe.remove_extra_js_url.assert_called_once_with(
+            hass, f"{STATIC_URL}/{CARDS_FILE}?v=abc123&cc=ramses_cc"
+        )
+    assert web.as_dict() == {
+        "panel_domain": "ramses_cc",
+        "js_urls": [f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc"],
+    }
+
+
+async def test_without_ramses_cc_there_is_nothing_to_show() -> None:
+    # Arrange: it was there, and then its entry was removed
+    cc_entries = [_cc_entry()]
+    hass = _hass(cc_entries)
+    web = RamsesRfUi(hass, _extras_entry())
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data[fe.fe.DATA_PANELS] = {PANEL_URL_PATH: object()}
+        cc_entries.clear()
 
         # Act
         await web.async_sync()
 
         # Assert
         fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
-        assert fe.fe.remove_extra_js_url.call_count == 2
     assert web.as_dict() == {"panel_domain": None, "js_urls": []}
-
-
-async def test_sync_card_only() -> None:
-    # Arrange
-    extras = _extras_entry(**{OPT_SIDEBAR: False})
-    web = RamsesRfUi(_hass([_cc_entry()]), extras)
-
-    # Act
-    with _Frontend() as fe:
-        await web.async_start()
-
-        # Assert
-        fe.pc.async_register_panel.assert_not_awaited()
-    # With the icon set: the dashboard has the RAMSES icon too.
-    assert web.as_dict()["js_urls"] == sorted(
-        f"{STATIC_URL}/{name}?v=abc123&cc=ramses_cc"
-        for name in (CARDS_FILE, ICONS_FILE)
-    )
 
 
 async def test_entry_change_resyncs_for_relevant_entries() -> None:
@@ -302,102 +304,58 @@ async def test_sync_adopts_the_panel_that_survived_a_reload() -> None:
         assert web._panel_domain == "ramses_cc"
 
 
-async def test_the_sidebar_panel_shows_what_the_switch_says() -> None:
-    # Arrange: the list of panels of Home Assistant itself
-    hass = _hass([_cc_entry()])
-    extras = _extras_entry()
-    web = RamsesRfUi(hass, extras)
+async def test_the_page_is_always_in_the_sidebar() -> None:
+    # Arrange: whatever is on, and with what the switches that are no more
+    # have left in the options and the features
+    off = {"ramses_rf_ui": False, "heating_control": False}
+    for data, options in (
+        ({}, {}),
+        ({"enabled_features": off}, {}),
+        ({"enabled_features": off}, {"ramses_rf_ui_sidebar": False}),
+        ({}, {"ramses_rf_ui_extras": False}),
+        ({}, {"ramses_rf_ui_extras": True}),
+    ):
+        # The list of panels of Home Assistant itself
+        hass = _hass([_cc_entry()])
+        extras = _extras_entry(**options)
+        extras.data = data
+        with (
+            patch.object(panel.frontend, "add_extra_js_url"),
+            patch.object(panel, "async_dispatcher_connect"),
+        ):
+            # Act
+            await RamsesRfUi(hass, extras).async_start()
 
-    def sidebar() -> tuple[Any, ...]:
-        """Return all there is in the sidebar, as the browser gets it."""
+        # Assert: all there is in the sidebar, as the browser gets it
         ((path, shown),) = hass.data[panel.frontend.DATA_PANELS].items()
         custom = shown.config["_panel_custom"]
-        return path, shown.sidebar_title, custom["name"], custom["module_url"]
-
-    def expected(element: str, file: str) -> tuple[Any, ...]:
-        """Return one place and one name, whatever it shows."""
-        url = f"{STATIC_URL}/{file}?v=abc123&cc=ramses_cc"
-        return PANEL_URL_PATH, PANEL_TITLE, element, url
-
-    with (
-        patch.object(panel.frontend, "add_extra_js_url"),
-        patch.object(panel, "async_dispatcher_connect"),
-    ):
-        # Act / Assert: as after an update, then on, and off again
-        await web.async_start()
-        assert sidebar() == expected(PANEL_ELEMENT, PANEL_FILE)
-
-        extras.options = {OPT_EXTRAS: True}
-        await web.async_sync()
-        assert sidebar() == expected(EXTRAS_ELEMENT, EXTRAS_FILE)
-        (shown,) = hass.data[panel.frontend.DATA_PANELS].values()
+        assert (path, shown.sidebar_title) == (PANEL_URL_PATH, PANEL_TITLE)
         assert shown.require_admin is True
-
-        extras.options = {OPT_EXTRAS: False}
-        await web.async_sync()
-        assert sidebar() == expected(PANEL_ELEMENT, PANEL_FILE)
-
-
-async def test_the_page_is_never_missing_when_the_switch_changes() -> None:
-    # Arrange: a browser that is on the page. It asks for the list of panels
-    # again on a change, and leaves for the default dashboard when the page is
-    # not in it
-    hass = _hass([_cc_entry()])
-    extras = _extras_entry()
-    web = RamsesRfUi(hass, extras)
-    seen: list[str | None] = []
-
-    async def browser() -> None:
-        """Look at the list whenever Home Assistant could answer."""
-        while True:
-            shown = hass.data[panel.frontend.DATA_PANELS].get(PANEL_URL_PATH)
-            seen.append(shown and shown.config["_panel_custom"]["name"])
-            await asyncio.sleep(0)
-
-    with (
-        patch.object(panel.frontend, "add_extra_js_url"),
-        patch.object(panel, "async_dispatcher_connect"),
-    ):
-        await web.async_start()
-        looking = asyncio.create_task(browser())
-        await asyncio.sleep(0)
-
-        # Act: on, and off again
-        for on in (True, False):
-            extras.options = {OPT_EXTRAS: on}
-            await web.async_sync()
-            await asyncio.sleep(0)
-        looking.cancel()
-
-    # Assert
-    assert None not in seen
-    assert list(dict.fromkeys(seen)) == [PANEL_ELEMENT, EXTRAS_ELEMENT]
+        assert custom["name"] == PANEL_ELEMENT
+        assert custom["module_url"] == (
+            f"{STATIC_URL}/{PANEL_FILE}?v=abc123&cc=ramses_cc"
+        )
 
 
-async def test_no_panel_without_the_sidebar_switch() -> None:
-    # Arrange
-    hass = _hass([_cc_entry()])
-    web = RamsesRfUi(hass, _extras_entry(**{OPT_EXTRAS: True, OPT_SIDEBAR: False}))
+def test_the_page_is_what_its_file_defines() -> None:
+    # Arrange: the browser makes the element by its name
+    text = (panel.FRONTEND_PATH / PANEL_FILE).read_text(encoding="utf-8")
 
-    # Act
-    with _Frontend() as fe:
-        await web.async_start()
-
-        # Assert
-        fe.pc.async_register_panel.assert_not_awaited()
+    # Act / Assert
+    assert f'customElements.define("{PANEL_ELEMENT}"' in text
 
 
 async def test_the_same_panel_is_left_alone() -> None:
     # Arrange: someone can be looking at it
     hass = _hass([_cc_entry()])
-    extras = _extras_entry(**{OPT_EXTRAS: True})
+    extras = _extras_entry()
     web = RamsesRfUi(hass, extras)
     with _Frontend() as fe:
         await web.async_start()
-        hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(EXTRAS_ELEMENT)}
+        hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
 
         # Act: another option changed, then a reload of the entry
-        extras.options = {OPT_EXTRAS: True, OPT_CARD: False}
+        extras.options = {OPT_CARD: False}
         await web.async_sync()
         hass.data["ramses_extras_reload_pending"] = True
         web.async_stop()
@@ -408,41 +366,54 @@ async def test_the_same_panel_is_left_alone() -> None:
         assert fe.pc.async_register_panel.await_count == 1
 
 
-async def test_a_switch_changed_with_a_reload_counts() -> None:
-    # Arrange: a panel that stayed over a reload, as an import of all
-    # options makes one
-    for options, registered in (
-        ({OPT_EXTRAS: True}, [EXTRAS_ELEMENT]),
-        ({OPT_SIDEBAR: False}, []),
+async def test_a_panel_that_is_there_already_is_replaced() -> None:
+    # Arrange: the list of panels of Home Assistant itself, which refuses
+    # a second one at the same place
+    hass = _hass([_cc_entry()])
+    with (
+        patch.object(panel.frontend, "add_extra_js_url"),
+        patch.object(panel, "async_dispatcher_connect"),
     ):
-        hass = _hass([_cc_entry()])
-        hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
-        hass.data["ramses_extras_reload_pending"] = True
+        await RamsesRfUi(hass, _extras_entry()).async_start()
 
-        # Act
-        with _Frontend() as fe:
-            await RamsesRfUi(hass, _extras_entry(**options)).async_start()
+        # Act: started again, not by a reload, and with newer files
+        hass.async_add_executor_job = AsyncMock(return_value="def456")
+        await RamsesRfUi(hass, _extras_entry()).async_start()
 
-            # Assert
-            fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
-            calls = fe.pc.async_register_panel.await_args_list
-        assert [c.kwargs["webcomponent_name"] for c in calls] == registered
+    # Assert
+    ((path, shown),) = hass.data[panel.frontend.DATA_PANELS].items()
+    assert path == PANEL_URL_PATH
+    assert "?v=def456&" in shown.config["_panel_custom"]["module_url"]
 
 
-async def test_the_feature_turned_off_removes_the_panel() -> None:
+async def test_a_reload_adds_a_panel_that_is_not_there() -> None:
+    # Arrange: ramses_cc was added just before the reload
+    hass = _hass([_cc_entry()])
+    hass.data["ramses_extras_reload_pending"] = True
+
+    # Act
+    with _Frontend() as fe:
+        await RamsesRfUi(hass, _extras_entry()).async_start()
+
+        # Assert
+        assert fe.pc.async_register_panel.await_count == 1
+
+
+async def test_the_page_stays_when_the_heating_is_turned_off() -> None:
     # Arrange: turning a feature off reloads the entry, without it
     hass = _hass([_cc_entry()])
     extras = _extras_entry()
-    extras.data = {"enabled_features": {"ramses_rf_ui": True}}
     web = RamsesRfUi(hass, extras)
     with _Frontend() as fe:
         await web.async_start()
         hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
         hass.data["ramses_extras_reload_pending"] = True
-        extras.data = {"enabled_features": {"ramses_rf_ui": False}}
+        extras.data = {"enabled_features": {"heating_control": False}}
 
         # Act
         web.async_stop()
+        await RamsesRfUi(hass, extras).async_start()
 
-        # Assert: nothing would remove it later
-        fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
+        # Assert: whoever is looking at it does not see it go
+        fe.fe.async_remove_panel.assert_not_called()
+        assert fe.pc.async_register_panel.await_count == 1

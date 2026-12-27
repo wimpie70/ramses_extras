@@ -4,9 +4,9 @@
 """Constants for the RAMSES RF UI feature.
 
 The feature adds the RAMSES RF web interface to Home Assistant: a
-sidebar panel (Home, Device management, Health, Settings) and a
-dashboard card with a dashboard strategy, all for the heating systems
-of ramses_cc.
+sidebar panel with all components (overview, heating, ventilation,
+gateways, debugger, settings) and a dashboard card with a dashboard
+strategy, for the heating and ventilation systems of ramses_cc.
 
 Its data comes from this feature's websocket commands (systems tree,
 discovered devices, weak-signal actions; see ``websocket_commands.py``),
@@ -27,8 +27,8 @@ FEATURE_ID: Final = "ramses_rf_ui"
 
 FEATURE_NAME: Final = "RAMSES RF UI"
 FEATURE_DESCRIPTION: Final = (
-    "Sidebar panel and dashboard card: heating systems, zones, devices, "
-    "device management, health and settings"
+    "The page with all components, in the sidebar, and the dashboard card: "
+    "heating, ventilation, devices, gateways and settings"
 )
 
 # Keys of the ramses_cc schema, shared by the modules of this feature.
@@ -42,23 +42,18 @@ SZ_MAIN_TCS: Final = "main_tcs"
 # The ramses_cc integration to talk to.
 CC_DOMAINS: Final = ("ramses_cc",)
 
-# Feature options (in the Ramses Extras config entry options).
-OPT_SIDEBAR: Final = "ramses_rf_ui_sidebar"
+# Option of the Heating Control feature (in the Ramses Extras config entry
+# options): the dashboard card.
 OPT_CARD: Final = "ramses_rf_ui_card"
-OPT_EXTRAS: Final = "ramses_rf_ui_extras"
 
 # Sidebar panel
 PANEL_URL_PATH: Final = "ramses-rf"
 PANEL_TITLE: Final = "RAMSES RF UI"
 PANEL_ICON: Final = "ramses:logo"
-PANEL_ELEMENT: Final = "ramses-rf-ui-panel"
-
-# What it shows instead when all components are wanted in one place.
-EXTRAS_ELEMENT: Final = "ramses-extras-panel"
+PANEL_ELEMENT: Final = "ramses-extras-panel"
 
 # Frontend files (no build step), in this feature's frontend/ folder.
-PANEL_FILE: Final = "ramses-rf-ui-panel.js"
-EXTRAS_FILE: Final = "ramses-extras-panel.js"
+PANEL_FILE: Final = "ramses-extras-panel.js"
 # The RAMSES RF icon set (``ramses:logo``), for the sidebar and the
 # dashboard.
 ICONS_FILE: Final = "ramses-rf-ui-icons.js"

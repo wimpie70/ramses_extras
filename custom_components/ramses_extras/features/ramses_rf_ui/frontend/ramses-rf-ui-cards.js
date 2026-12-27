@@ -260,7 +260,7 @@ const CARD_STYLE = `
     border-top: 1px solid var(--divider-color); border-radius: 0;
     padding-top: 16px;
   }
-  /* A whole view: as the Home tab of the panel, with its page padding and
+  /* A whole view: as the heating in the panel, with its page padding and
      no card around it. Home Assistant takes the round corners of all
      cards in such a view away, and keeps them to restore. */
   :host([page]) ha-card {

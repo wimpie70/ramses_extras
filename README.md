@@ -58,7 +58,8 @@ note: the following are tested with an Orcon WTW
 - **Temp Control** – temperature-based bypass management (free cooling & heating retention)
 - **FAN Configuration (Sensor Control)** – central sensor mapping for Humidity Control + CO2 Control + Temp Control + HVAC Fan Card
 - **Ramses Debugger** – advanced debugging tools for Ramses RF protocol analysis
-- **RAMSES RF UI** – sidebar panel and dashboard card for heating and ventilation systems (controllers, zones, fans, gateways, devices, device management, health, settings), and a first version of one page for all components
+- **RAMSES RF UI** – sidebar panel with all components (heating, ventilation, gateways, devices, debugger) and all settings in one place; always on
+- **Heating Control** – the heating in that panel (controllers, zones, hot water), with a dashboard card and a dashboard
 - **Default feature** - Common/reusable websockets, entities, etc to be used by other features
 
 ### **✅ HVAC Fan Card**
@@ -252,13 +253,27 @@ ha core rebuild
 
 **An app-like view of `ramses_cc`, in the sidebar and on any dashboard.**
 
-The panel, **RAMSES RF UI** in the sidebar, has these tabs, and the settings
-behind a gear (it can also show
-[all components in one place](#all-components-in-one-place)):
+The panel, **RAMSES RF UI** in the sidebar, has all components in one place, and
+the settings behind a gear. A component is only there when you have it: heating and
+ventilation with devices, the debugger with its feature on. The devices and the
+gateways are always there. On a big screen each one is a tab. On a phone or a tablet
+the boxes of the overview are the way in, with ← to go back.
 
-- **Home**: each controller with its zones and their devices, live from the
-  entity states. Per zone: the heating status as `ramses_cc` reports it,
-  temperature and setpoint, heat demand, override mode and end time, window
+- **Overview**: a box for each component. A box with a problem has a red edge. Tap
+  it to open the component.
+  - _Heating_: zones heating, hot water, and faked sensors that are not detected. On
+    a big screen also every zone with its temperature, by
+    controller, with an orange flame when it is heating.
+  - _Ventilation_: the speed and air of the fan. With several fans: how many, and
+    the worst CO₂ and humidity.
+  - _Devices_: how many controllers there are and how many devices the scan found,
+    the new ones to accept, and those with a problem.
+  - _Gateways_, on a phone or a tablet: how many, whether they are connected, their
+    health problems, and new ones to accept.
+  - _Debugger_: errors, warnings and messages.
+- **Heating**: each controller with its zones and their devices, live from the entity
+  states. Per zone: the heating status as `ramses_cc` reports it, temperature and
+  setpoint, heat demand, override mode and end time, window
   open. Per device: its name (the schema `_name` if set, else its Home Assistant
   name) before the id, temperature, demand and a
   battery icon (green normal, red low, grey not reported); a weak signal
@@ -267,7 +282,7 @@ behind a gear (it can also show
   a picker selects one. Missing values show as `--`. A click opens the device
   in Home Assistant.
 
-  Home also edits the zones:
+  It also edits the zones:
   - **Put a device in a zone**: drag a device from _Other devices_ onto its
     zone, or use **Add to zone**, which suggests the zone the passive device
     scan saw it in. You pick the device type (thermostat, radiator valve,
@@ -322,20 +337,23 @@ behind a gear (it can also show
     **Bind** binds it to the
     controller that is waiting for a sensor, and puts it in the zone that
     controller answered for. Its temperature is sent when it changes and at least every 15
-    minutes, and not while the Home Assistant sensor is unavailable. The
+    minutes, whatever features are on, and not while the Home Assistant
+    sensor is unavailable. The
     device has a **faked** mark: blue while it sends, orange while it does
-    not. After the system schema was cleared, **Restore faked** on the
+    not. Click it, in Heating or in Devices, to change or remove the sensor.
+    After the system schema was cleared, **Restore faked** on the
     device puts the sensor back in its zone, with the Home Assistant sensor
     it had: no need to bind it again. It is there as soon as the controller
     reports the sensor. When its zone is back in the schema for 5 minutes
     without it, the zone gets a red edge and a heads-up on the controller,
-    on Home and in Device management, asks you to power cycle the
+    in Heating and in Devices, asks you to power cycle the
     controller. A red number on these two tabs and on the controller's
-    button on Home counts these sensors. The heads-up goes away when the
+    button in Heating counts these sensors. The heads-up goes away when the
     sensor is detected, or with **I have power cycled my controller**, which
     is saved. One that is not reported for a month is **lost**: an alert
-    says so, and **Forget** gets rid of it. Binding, sending and removing are
-    the `ramses_cc` actions
+    says so, and **Forget** gets rid of it. The search finds it by the name it
+    had. An alert says where to find what it asks for, unless you are already
+    there. Binding, sending and removing are the `ramses_cc` actions
     `bind_device`, `put_room_temp`, `put_dhw_temp` and `remove_device`. The
     gateway must be an evofw3 type: a Honeywell HGI80 cannot do this.
     Faking works only for RF2 zones, not in a zone with an RF3 device.
@@ -359,7 +377,7 @@ behind a gear (it can also show
     the devices, so a zone added here does not exist on the controller,
     and a moved or removed device keeps its physical binding. `ramses_cc`
     may later place a device again from what it learns from the traffic.
-  - **Show learned**: Home shows the schema only. The **Show learned (not in
+  - **Show learned**: only the schema is shown. The **Show learned (not in
     schema)** switch also shows the zones and devices `ramses_rf` knows at
     runtime but the schema lacks, with a dashed **learned** badge. A zone you
     deleted from the schema comes back there, because the controller still
@@ -378,12 +396,20 @@ behind a gear (it can also show
     dashboard card, not the zone numbers or the schema.
 
 - **Ventilation**, when there is a fan: its speed, air and areas, and its fan
-  card when the HVAC Fan Card feature is on. In a house without heating it takes
-  the place of Home.
+  card when the HVAC Fan Card feature is on.
 - **Gateways**: the gateways (HGI) with their name, connection (USB, MQTT, ...),
-  the active one, and their status, which beats like a heart when a gateway
-  receives a packet. A red number on the tab counts the ones not connected.
-- **Device management**: the devices found by the `ramses_cc` passive device
+  the active one, whether they are connected, and their status, which beats like a
+  heart when a gateway receives a packet. On a big screen they are in a bar above
+  the tabs, on every page and always in view, also when you scroll. On a phone or a
+  tablet they have their own box and page. All that is done with a gateway is done
+  there: **Accept** or **Discard** a new one, ✎ to name it, and under **Actions** its
+  owner, **Disable** and **Remove**, and the gateway actions (Discover known devices,
+  Force update, Sync topology). A health problem, such as a weak signal, is under the
+  line of the gateway.
+- **Debugger**: the three cards of the Ramses Debugger: log, traffic and packet log.
+  Errors and warnings are those of RAMSES RF and Ramses Extras in the log of Home
+  Assistant.
+- **Devices**: the devices of all components, found by the `ramses_cc` passive device
   scan, with their Home Assistant names, status, RSSI and last seen; accept,
   discard, enable, disable and remove them (through the `ramses_cc` services).
   **Accept** and **Discard** of a new device are next to its status. **Not mine**
@@ -400,10 +426,15 @@ behind a gear (it can also show
   schema's own owner that `ramses_cc` has
   no record of shows as accepted; it has no **Disable**, as `ramses_cc` cannot
   disable it.
-  A blue bell on the tab gives the number of new devices to accept.
+  A blue bell on the tab gives the number of new devices to accept. The gateways
+  are not in this list. The accept order is the gateway first, then a controller,
+  then its devices.
+  The filter **Problems** has the devices with a health problem. A weak-signal warning
+  can be **suppressed** (no future warnings) or **dismissed** (warn again if the
+  signal degrades again), as in `ramses_cc` _Review device health_.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
-  the controller's name shows that on its Home row; in edit mode a **Use
+  the controller's name shows that in its box in Heating; in edit mode a **Use
   controller name** button puts the controller's name in the schema.
   New devices come first in the table; all are in order of type and name.
   **Bound to** shows the controller and zone the radio scan saw for a new device,
@@ -440,38 +471,39 @@ behind a gear (it can also show
   set the schema's own owner to the same name (the devices with the old own
   owner follow), or to keep it and go on anyway.
   If a gateway already has another owner than the schema's own, a note at the
-  top of the tab says that `ramses_cc` does not use it. **Use this gateway as
-  mine** gives only that gateway the schema's own owner. When it is a
+  top of Heating and of this tab says that `ramses_cc` does not use it. **Use this
+  gateway as mine** gives only that gateway the schema's own owner. When it is a
   neighbour's, **Dismiss** hides the note in this browser, until the gateway gets
   another owner. The note is red, and cannot be dismissed, only when there is no
   other gateway, because no device is detected then. **Use "…" for the whole
   schema** makes the gateway's owner the schema's own; it is only offered when
-  no device has the schema's own owner and other devices have the gateway's. A
-  gateway may be missing from the list, which only has devices the scan has
-  heard: the note then says so. There is no note for a gateway you took out of
-  the pool yourself.
+  no device has the schema's own owner and other devices have the gateway's.
+  There is no note for a gateway you took out of the pool yourself.
   While there are new devices to accept, a note at the top of the tab reminds
   you to check that a device is detected as bound to the right controller;
-  otherwise you change it by hand in the schema. Better to wait until the
-  schema is detected automatically.
-- **Health**: devices with problems. A weak-signal warning can be
-  **suppressed** (no future warnings) or **dismissed** (warn again if the
-  signal degrades again), as in `ramses_cc` _Review device health_.
+  otherwise you change it by hand in the settings, under System schema. Better to
+  wait until the schema is detected automatically.
 - **Settings** (the gear at the top right; press it again to close them and return
-  to the tab before): the `ramses_cc` options, as a list of
-  sections in three groups, with the open one next to it. The list says how each
+  to the tab before): the options of **Ramses Extras** (features on and off, the
+  advanced settings, and those of each feature) and of `ramses_cc`, as a list of
+  sections in groups, with the open one next to it. In the debugger the gear opens
+  only the settings of the debugger. The list says how each
   stands: how the gateway is connected, whether the device scan and the packet log
   are on, how many devices are new or have a problem. Each field has its help next
   to it, and **Save** is grey until something is changed. Leaving a section with
   changes that are not saved asks first: save, discard or keep editing. On a phone
   the list comes first; ← or the browser's Back button returns to it, and the help
   is behind an ⓘ.
+- **Open on**, in the settings, is what you see first: the overview, one of the
+  components you have, or the page you used last. It is the overview until you pick
+  something else, and when that component is no longer there. It is kept in the
+  browser, so each phone or computer has its own.
 
-Each tab has its own browser history entry (`#home`, `#ventilation`, `#gateways`,
-`#devices`, `#health`, `#settings`), so the browser Back button returns to the tab
-before instead of leaving the panel.
+Each tab has its own browser history entry (`#overview`, `#home` for the heating,
+`#ventilation`, `#devices`, `#settings`, ...), so the browser Back button returns to
+the tab before instead of leaving the panel.
 
-**Dashboard**: the Home view is also a card, `custom:ramses-rf-ui-home-card`
+**Dashboard**: the view of the heating is also a card, `custom:ramses-rf-ui-home-card`
 (options `controller`, `show_other_devices`, `title`, `phone_columns`), and
 a dashboard,
 _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
@@ -480,72 +512,40 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 The layout adapts to phones (portrait and landscape), tablets and large
 monitors, and follows the Home Assistant theme (light, dark). On a phone in
 portrait the zones are shown two per row; **Zones per row** at the top of
-the Home tab (shown only at phone width, kept per browser) switches to one
-per row, as does `phone_columns: 1` on the card.
+Heating (shown only at phone width, kept per browser) switches to one
+per row, as does `phone_columns: 1` on the card. The overview has **Cards per
+row** on every screen: 1, 2 or 3, or as many as fit (Auto).
 
 The panel refreshes by itself every 30 seconds, and at once with a click on ⟳,
 which turns at each refresh. The list next to it changes how often, from 5
 seconds to 10 minutes (kept per browser). A refresh leaves the tabs and the
 device list where they are scrolled to. Nothing refreshes where it is not seen,
-in a hidden browser tab (the dashboard card neither) or while the settings are
-open, apart from the minute after a save; it does at once when you are back.
+in a hidden browser tab (the dashboard card neither) or, on a phone or a tablet,
+while the settings are open, apart from the minute after a save; it does at once
+when you are back. On a big screen it goes on in the settings, because the gateways
+are in view there.
 
-**Enabling**: _Ramses Extras → Configure → Enable/Disable Features →
-RAMSES RF UI_ (off by default). Its settings, _Feature: RAMSES RF
-UI_, turn the sidebar panel and the dashboard card on or off (both on by
-default), and pick whether the panel shows all components (off by default);
-changes apply without a restart. A standard `ramses_cc` is all it
-needs; Device management uses its passive device scan (`ramses_cc` _Advanced
-features_).
+**Enabling**: nothing to do. The panel is part of Ramses Extras: it is in the sidebar
+once `ramses_cc` is set up, and has no switch. What is in it are features that can be
+turned on and off, with _Enable/Disable Features_ in the settings of the panel or in
+_Ramses Extras → Configure_. The heating is the feature **Heating Control**, on by
+default. With it off:
 
-#### All components in one place
+- the Heating tab, the dashboard card and the dashboard are gone;
+- everything else stays, and faked sensors go on sending their temperature.
 
-A first version, off by default. Turn on **Show all components in the sidebar
-panel** (see _Enabling_ above), and **RAMSES RF UI** in the sidebar shows this page
-instead. Turned off, it is the page above again.
+The overview has a faint example of each feature that is off: what it looks like, with
+made-up values, and a button to turn it on. A feature that asks something first, such as
+the Device Simulator, opens the settings instead. Once a feature is on or there is a fan,
+**Show examples** hides them all when unticked. The settings have the same tick, and it is
+kept in the browser.
 
-- It opens on an **Overview** with a box for each component. A box with a problem
-  has a red edge. Tap it to open the component.
-  - _Heating_: zones heating, hot water, new devices, and faked sensors that are
-    not detected. On a big screen also every zone with its temperature, by
-    controller, with an orange flame when it is heating.
-  - _Ventilation_: the speed and air of the fan. With several fans: how many, and
-    the worst CO₂ and humidity.
-  - _Gateways_, on a phone or a tablet: how many, whether they are connected, and
-    new ones to accept.
-  - _Debugger_: errors, warnings and messages.
-- A component is only there when you have it: heating and ventilation with devices,
-  the debugger with its feature on. The gateways are always there.
-- On a big screen each component is also a tab. On a phone or a tablet the boxes
-  are the way in, with ← to go back.
-- On a big screen the **gateways** are in a bar above the tabs, on every page and
-  always in view, also when you scroll. It has all that the Gateways tab has, with
-  the status that beats like a heart at each packet. On a phone or a tablet they
-  have their own box and page instead.
-- All that is done with a gateway is done there: **Accept** or **Discard** a new one,
-  ✎ to name it, and under **Actions** its owner, **Disable** and **Remove**, and the
-  gateway actions (Discover known devices, Force update, Sync topology). Device
-  management does not list the gateways here. The accept order stays: the gateway
-  first, then a controller, then its devices.
-- Heating and ventilation open as in the page above. Device management and Health
-  are under Heating, or under Ventilation in a house without heating.
-- **Debugger** has the three cards of the Ramses Debugger: log, traffic and packet
-  log. Errors and warnings are those of RAMSES RF and Ramses Extras in the log of
-  Home Assistant.
-- The gear also has the options of **Ramses Extras**: turn features on and off, the
-  advanced settings, and those of each feature. In the debugger it opens only the
-  settings of the debugger.
-- **Open on**, in the settings, is what you see first: the overview, one of the
-  components you have, or the page you used last. It is the overview until you pick
-  something else, and when that component is no longer there. It is kept in the
-  browser, so each phone or computer has its own.
-- It asks Home Assistant for the same as the page above does, and more only on the
-  pages of the debugger. On a big screen it also refreshes while the settings are
-  open, and the gateways beat on every page, because the bar is in view there.
+The settings of Heating Control turn just the card and the dashboard on or off (on by
+default). Changes apply without a restart. After an update from a version where the
+RAMSES RF UI was a feature that could be off, the panel and Heating Control are both on.
 
-The heating is named **Heating Control** in the features there. For now the whole page
-belongs to it, so turning it off removes the page too. That is temporary, until the
-transition to the general UI is complete.
+A standard `ramses_cc` is all it needs; Devices uses its passive device scan
+(`ramses_cc` _Advanced features_).
 
 ### **🏛️ Framework Foundation**
 

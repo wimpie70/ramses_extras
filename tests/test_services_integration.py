@@ -6,7 +6,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from custom_components.ramses_extras.const import DOMAIN
-from custom_components.ramses_extras.feature_utils import get_enabled_feature_names
+from custom_components.ramses_extras.feature_utils import (
+    get_enabled_feature_names,
+    get_enabled_features_dict,
+)
 from custom_components.ramses_extras.services_integration import (
     _import_services_module,
     async_register_feature_services,
@@ -50,10 +53,25 @@ def test_get_enabled_feature_names_falls_back_to_config_entry_options():
     assert "default" in enabled
 
 
-def test_get_enabled_feature_names_unknown_shape_returns_default_only():
+def test_get_enabled_feature_names_unknown_shape_returns_always_on_only():
     hass = _make_hass(enabled_features="invalid")
     enabled = get_enabled_feature_names(hass)
-    assert enabled == ["default"]
+    assert enabled == ["default", "ramses_rf_ui"]
+
+
+def test_what_is_always_on_cannot_be_turned_off():
+    # As an installation from before stored it, and one that never did
+    for stored in (
+        {"ramses_rf_ui": False, "default": False, "hello_world": False},
+        {"hello_world": False},
+    ):
+        hass = _make_hass(enabled_features=stored)
+        assert get_enabled_feature_names(hass) == ["default", "ramses_rf_ui"]
+        assert get_enabled_features_dict(hass) == {
+            "default": True,
+            "ramses_rf_ui": True,
+            "hello_world": False,
+        }
 
 
 def test_import_services_module_builds_expected_module_path():

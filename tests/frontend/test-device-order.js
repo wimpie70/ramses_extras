@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const CTL = '01:145038';
 const THM = '34:092243';
@@ -79,7 +79,7 @@ describe('Saving the order', () => {
   const shown = () => panel._tree.systems[0].zones[0].devices.map((d) => d.id);
 
   beforeEach(() => {
-    const Panel = customElements.get('ramses-rf-ui-panel');
+    const Panel = customElements.get('ramses-extras-panel');
     panel = new Panel();
     panel._hass = { ...hass, callWS: jest.fn().mockResolvedValue({}) };
     panel._tree = treeWith(valves());
@@ -110,7 +110,7 @@ describe('Saving the order', () => {
 describe('Dragging a device to another zone', () => {
   test('leaves the arrows out of the picture, then fades the row', () => {
     jest.useFakeTimers();
-    const Panel = customElements.get('ramses-rf-ui-panel');
+    const Panel = customElements.get('ramses-extras-panel');
     const panel = new Panel();
     const root = document.createElement('div');
     root.getElementById = (id) => root.querySelector(`#${id}`);

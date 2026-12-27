@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
 const CTL = '01:145038';
@@ -97,6 +97,8 @@ let answer;
 /** What RAMSES RF answers while it reloads. */
 let down;
 let phone;
+/** A tablet: cards instead of tabs, but as wide as a computer. */
+let tablet;
 
 const makeHass = () => {
   let step = 'init';
@@ -121,15 +123,18 @@ const makeHass = () => {
     user: { is_admin: true },
     localize: (key) => TEXTS[key.replace('component.ramses_cc.options.', '')] ?? '',
     callService: jest.fn(),
-    callWS: jest.fn(async ({ type }) => {
-      if (type === 'config_entries/get') return [{ entry_id: 'cc', state: 'loaded' }];
+    callWS: jest.fn(async ({ type, domain }) => {
+      if (type === 'config_entries/get') return [{ entry_id: domain, state: 'loaded' }];
       if (down) throw down;
       return type === `${WS}/systems/tree` ? tree : scan;
     }),
     callApi: jest.fn(async (method, _path, body) => {
       if (method === 'DELETE') return {};
-      if (body.handler)
-        return { type: 'menu', step_id: 'init', flow_id: 'flow', menu_options: sections };
+      if (body.handler) {
+        // Those of Ramses Extras have their own tests: test-extras-settings.js.
+        const menu_options = body.handler === 'ramses_cc' ? sections : [];
+        return { type: 'menu', step_id: 'init', flow_id: 'flow', menu_options };
+      }
       if (body.next_step_id) return stepOf(body.next_step_id);
       return answer?.(body, stepOf, step) ?? { type: 'create_entry', flow_id: 'flow' };
     }),
@@ -166,7 +171,7 @@ const loads = () => hass.callWS.mock.calls.filter(([m]) => m.type.endsWith('tree
 const shown = () => ($('.settings').classList.contains('in-section') ? 'section' : 'list');
 
 const openPanel = async (tab = 'settings') => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   panel = new Panel();
   // The suite setup mocks the shadow root: use a real element.
   root = document.createElement('div');
@@ -190,7 +195,13 @@ beforeEach(() => {
   answer = null;
   down = null;
   phone = false;
-  window.matchMedia = (query) => ({ matches: query.includes('max-width') && phone });
+  tablet = false;
+  window.matchMedia = (query) => ({
+    matches:
+      (query.includes('max-width') && phone) || (query.includes('pointer: coarse') && tablet),
+    addEventListener() {},
+    removeEventListener() {},
+  });
   // Home Assistant's form is there; the suite setup cannot make one.
   const real = customElements.get.bind(customElements);
   jest
@@ -212,12 +223,7 @@ describe('The gear', () => {
     const gear = $('header [data-tab="settings"]');
     expect(gear.getAttribute('aria-label')).toBe('Settings');
     expect(gear.getAttribute('aria-pressed')).toBe('false');
-    expect($$('nav .tab').map((el) => el.dataset.tab)).toEqual([
-      'home',
-      'gateways',
-      'devices',
-      'health',
-    ]);
+    expect($$('nav .tab').map((el) => el.dataset.tab)).toEqual(['overview', 'devices', 'home']);
     // Only the picture, no word.
     expect($('header').textContent).not.toContain('Settings');
 
@@ -234,22 +240,22 @@ describe('The gear', () => {
   test('pressed again closes them, back to the tab before', async () => {
     await openPanel('home');
     const gear = () => $('header [data-tab="settings"]');
-    for (const tab of ['devices', 'home', 'health']) {
-      await click($(`nav [data-tab="${tab}"]`));
+    for (const tab of ['devices', 'home']) {
+      await click($(`.parts [data-tab="${tab}"]`));
       await click(gear());
       expect(gear().title).toBe('Close the settings');
       await click(gear());
       expect($('.settings')).toBeNull();
-      expect($('nav .tab.on').dataset.tab).toBe(tab);
+      expect($('.parts .on').dataset.tab).toBe(tab);
       expect(window.location.hash).toBe(`#${tab}`);
       expect(gear().title).toBe('Settings');
     }
   });
 
-  test('closes them to Home when they were opened first', async () => {
+  test('closes them to the overview when they were opened first', async () => {
     await openPanel('settings');
     await click($('header [data-tab="settings"]'));
-    expect($('nav .tab.on').dataset.tab).toBe('home');
+    expect($('nav .tab.on').dataset.tab).toBe('overview');
   });
 
   test('has a background only on a header of its own color', async () => {
@@ -296,14 +302,16 @@ describe('The gear', () => {
   });
 
   test('the tabs have their numbers when the settings are opened first', async () => {
+    scan.devices.push({ device_id: '04:000003', status: 'new' });
     await openPanel();
-    expect($('[data-tab="devices"]').textContent).toContain('2');
-    // Scrolled sideways on a phone, they stay there.
+    const waiting = () => $('nav [data-tab="devices"] .to-accept').textContent.trim();
+    expect(waiting()).toBe('2');
+    // Scrolled sideways in a small window, they stay there.
     const nav = $('nav');
     nav.scrollLeft = 40;
     scan.devices.pop();
     await click($('#refresh'));
-    expect($('[data-tab="devices"]').textContent).toContain('1');
+    expect(waiting()).toBe('1');
     expect($('nav').scrollLeft).toBe(40);
 
     await click($('[data-tab="home"]'));
@@ -521,7 +529,7 @@ describe('The form', () => {
       step === 'choose_serial_port' ? stepOf('port_config', { last_step: true }) : null;
     await pick('choose_serial_port');
     fill('port', '/dev/ttyACM1');
-    await click($('[data-tab="devices"]'));
+    await click($('[data-tab="home"]'));
     await click(reply('Save'));
     expect(sent()).toEqual({ port: '/dev/ttyACM1' });
     expect(form('ack')).toBeDefined();
@@ -547,7 +555,7 @@ describe('The form', () => {
     item('clear_cache').click();
     await wait(50);
     expect($$('.field')).toHaveLength(0);
-    expect($('.card').textContent).toContain('Loading');
+    expect($('.settings .card').textContent).toContain('Loading');
     expect(item('clear_cache').classList.contains('on')).toBe(true);
     await wait(1000);
     expect($$('.field')).toHaveLength(1);
@@ -642,7 +650,7 @@ describe('On a phone', () => {
     await pick('packet_log');
     await click($('[data-tab="settings"]'));
     expect($('.settings')).toBeNull();
-    expect($('nav .tab.on').dataset.tab).toBe('devices');
+    expect($('.filters')).not.toBeNull();
 
     await click($('[data-tab="settings"]'));
     expect(shown()).toBe('list');
@@ -746,7 +754,9 @@ describe('After a save', () => {
     expect(says('choose_serial_port')).toBe('MQTT, not connected');
   });
 
+  // On a computer it goes on: the gateways stay in view above the settings.
   test('it is only asked for a minute', async () => {
+    tablet = true;
     await start();
     await click(save());
     await wait(60000);
@@ -757,6 +767,7 @@ describe('After a save', () => {
   });
 
   test('also after the cache was cleared, but not without either', async () => {
+    tablet = true;
     await start();
     await wait(60000);
     expect(loads()).toBe(0);
@@ -773,7 +784,7 @@ describe('After a save', () => {
     await pick('clear_cache');
     fill('clear_packets', true);
     answer = () => ({ type: 'abort', reason: 'cache_cleared' });
-    await click($('[data-tab="devices"]'));
+    await click($('[data-tab="home"]'));
     expect($('.settings')).not.toBeNull();
     await click(reply('Clear'));
     expect(answers().at(-1)).toMatchObject({ clear_packets: true });

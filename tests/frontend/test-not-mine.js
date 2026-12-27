@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const OURS = '01:000001';
 const THEIRS = '01:000002';
@@ -36,7 +36,7 @@ const neighbours = (status = 'new') => [
 
 /** A panel whose list follows what is discarded, as ramses_cc does. */
 const panelWith = async (devices, tab = 'devices') => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   const root = document.createElement('div');
   root.getElementById = (id) => root.querySelector(`#${id}`);
@@ -349,8 +349,8 @@ describe('The note about devices heard later', () => {
     expect(note(await panelWith(devices))).toBeNull();
   });
 
-  test('there is none without new devices, or outside Device management', async () => {
+  test('there is none without new devices, or outside Devices', async () => {
     expect(note(await panelWith(neighbours('discarded').slice(0, 4)))).toBeNull();
-    expect(note(await panelWith(neighbours('discarded'), 'health'))).toBeNull();
+    expect(note(await panelWith(neighbours('discarded'), 'home'))).toBeNull();
   });
 });

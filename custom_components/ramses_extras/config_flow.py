@@ -20,10 +20,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import selector
 
 from .const import (
+    ALWAYS_ON_FEATURES,
     AVAILABLE_FEATURES,
     CONF_ENABLED_FEATURES,
     CONF_NAME,
     DOMAIN,
+    FEATURE_ID_HEATING_CONTROL,
     GITHUB_WIKI_URL,
     INTEGRATION_DIR,
 )
@@ -184,13 +186,11 @@ class RamsesExtrasConfigFlow(ConfigFlow):
         # Just create the config entry directly
         enabled_features = {}
         for feature_key in AVAILABLE_FEATURES.keys():
-            # Default feature is always enabled, others start disabled
-            if feature_key == "default":
-                enabled_features[feature_key] = True
-            else:
-                enabled_features[feature_key] = (
-                    False  # Start with all optional features disabled
-                )
+            # What is always on, and the heating; the others start disabled
+            enabled_features[feature_key] = feature_key in (
+                *ALWAYS_ON_FEATURES,
+                FEATURE_ID_HEATING_CONTROL,
+            )
 
         return self.async_create_entry(
             title="Ramses Extras",
@@ -274,7 +274,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             "enabled_features", {}
         )
         for feature_id, feature_config in AVAILABLE_FEATURES.items():
-            if feature_id in ("ramses_debugger", "ramses_rf_ui"):
+            if feature_id in ("ramses_debugger", FEATURE_ID_HEATING_CONTROL):
                 if current_features.get(feature_id):
                     step_id = f"feature_{feature_id}"
                     menu_options.append(step_id)
@@ -303,8 +303,10 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         # Get current configuration summary
         enabled_count = sum(
             1
-            for enabled in current_features.values()
-            if enabled and not isinstance(enabled, str)
+            for feature_id, enabled in current_features.items()
+            if feature_id not in ALWAYS_ON_FEATURES
+            and enabled
+            and not isinstance(enabled, str)
         )
 
         info_text = "🎛️ **Ramses Extras Configuration**\n\n"
@@ -330,7 +332,9 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         current_features = dict(self._config_entry.data or {}).get(
             "enabled_features", {}
         )
-        enabled_features = {k: v for k, v in current_features.items() if k != "default"}
+        enabled_features = {
+            k: v for k, v in current_features.items() if k not in ALWAYS_ON_FEATURES
+        }
 
         # Get config flow helper
         helper = self._get_config_flow_helper()
@@ -339,11 +343,11 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             # User submitted feature selection - stage changes for confirmation
             selected_features = user_input.get("features", [])
 
-            # Build new enabled_features mapping including default
-            staged_enabled_features: dict[str, bool] = {"default": True}
+            # Build new enabled_features mapping, with those always on
+            staged_enabled_features = dict.fromkeys(ALWAYS_ON_FEATURES, True)
             for feature_id in AVAILABLE_FEATURES.keys():
-                if feature_id == "default":
-                    continue  # Skip default feature in selector
+                if feature_id in ALWAYS_ON_FEATURES:
+                    continue  # Not in the selector
                 staged_enabled_features[feature_id] = feature_id in selected_features
 
             if self._pending_data is None:
@@ -929,11 +933,11 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         self._selected_feature = "ramses_debugger"
         return await self.async_step_feature_config(user_input)
 
-    async def async_step_feature_ramses_rf_ui(
+    async def async_step_feature_heating_control(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle ramses_rf_ui feature configuration."""
-        self._selected_feature = "ramses_rf_ui"
+        """Handle heating_control feature configuration."""
+        self._selected_feature = FEATURE_ID_HEATING_CONTROL
         return await self.async_step_feature_config(user_input)
 
     def _merge_imported_yaml_options(

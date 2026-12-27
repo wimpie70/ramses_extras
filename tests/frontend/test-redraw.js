@@ -10,7 +10,7 @@ import {
   Drawer,
   assignDialog,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
 
 const CTL = '01:145038';
@@ -97,7 +97,7 @@ const withRoot = (el) => {
 };
 
 const openPanel = async (hass, tab = 'home') => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   const root = withRoot(panel);
   window.history.replaceState(null, '', `/#${tab}`);
@@ -143,6 +143,7 @@ afterEach(() => {
   for (const el of opened) el.disconnectedCallback();
   opened = [];
   document.body.replaceChildren();
+  delete window.matchMedia;
   jest.useRealTimers();
 });
 
@@ -393,12 +394,22 @@ const show = (visible) => {
   document.dispatchEvent(new window.Event('visibilitychange'));
 };
 const openTab = (tab) => (root) => root.querySelector(`[data-tab="${tab}"]`).click();
+/** A phone or a tablet. On a computer the gateways stay in view. */
+const openSmallPanel = (...args) => {
+  window.matchMedia = (query) => ({
+    matches: query.includes('pointer: coarse'),
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  return openPanel(...args);
+};
 
 // How nobody sees new data, and how it is seen again.
 describe.each([
   ['panel in a hidden browser tab', openPanel, 30, () => show(false), () => show(true)],
   ['card in a hidden browser tab', openCard, 60, () => show(false), () => show(true)],
-  ['panel with Settings open', openPanel, 30, openTab('settings'), openTab('home')],
+  // The gear opens the settings, and closes them.
+  ['small panel with Settings open', openSmallPanel, 30, openTab('settings'), openTab('settings')],
 ])('%s', (_name, make, every, pause, resume) => {
   let hass;
   let el;
@@ -572,7 +583,7 @@ describe('panel: loads after an edit', () => {
   const edit = async () => {
     globalThis.confirm = window.confirm = () => true;
     const hass = makeHass();
-    const { panel, root } = await open(openPanel, hass);
+    const { panel, root } = await open(openSmallPanel, hass);
     panel._deleteZone(`${CTL}|02`);
     await jest.advanceTimersByTimeAsync(100);
     hass.callWS.mockClear();
@@ -706,7 +717,7 @@ describe('panel: errors of an action stay', () => {
     expect(errors(root)).toEqual([]);
 
     await panel._act('enable', A);
-    panel._setTab('health');
+    panel._setTab('home');
     expect(errors(root)).toEqual([]);
   });
 });
@@ -863,7 +874,7 @@ describe('panel: a change that waits for RAMSES RF to reload', () => {
 
   test('is a weak-signal choice too', async () => {
     const weak = busyFor(1);
-    const { panel } = await open(openPanel, makeHass({ 'health/weak_signal': weak }), 'health');
+    const { panel } = await open(openPanel, makeHass({ 'health/weak_signal': weak }), 'devices');
     panel._weakSignal('dismiss', A);
     await jest.advanceTimersByTimeAsync(3000);
 
@@ -936,7 +947,7 @@ describe('panel: Settings', () => {
     const hass = makeHass();
     const callWS = hass.callWS;
     hass.callWS = jest.fn(async (msg) =>
-      msg.type === 'config_entries/get' ? [{ entry_id: 'cc', state: 'loaded' }] : callWS(msg)
+      msg.type === 'config_entries/get' ? [{ entry_id: msg.domain, state: 'loaded' }] : callWS(msg)
     );
     hass.localize = () => '';
     hass.callApi = jest.fn(async (method, path, body) => {
@@ -949,7 +960,8 @@ describe('panel: Settings', () => {
           type: 'menu',
           flow_id: `flow${flows}`,
           step_id: 'init',
-          menu_options: ['radio', 'schema'],
+          // Those of Ramses Extras have their own tests.
+          menu_options: body.handler === 'ramses_cc' ? ['radio', 'schema'] : [],
         };
       }
       if (!live.has(id)) throw new Error('Invalid flow specified');

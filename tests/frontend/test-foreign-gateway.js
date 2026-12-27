@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const GWY = '18:199999';
 const KEY = 'ramses_cc.foreign_gateway_dismissed';
@@ -31,7 +31,7 @@ const ALL_OTHER = { ...ALONE, adoptable_owners: ['neighbor'] };
 
 /** A panel that draws what the server answers, on a tab. */
 const panelWith = async (more, tab = 'devices', user = { is_admin: true }) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   const root = document.createElement('div');
   root.getElementById = (id) => root.querySelector(`#${id}`);
@@ -77,19 +77,16 @@ describe('the note about a gateway of another owner', () => {
     expect(note(await panelWith({ foreign_gateways: [] }))).toBeNull();
   });
 
-  test.each(['home', 'devices', 'health'])(
-    'on %s it is calm while there is another gateway',
-    async (tab) => {
-      const panel = await panelWith({}, tab);
-      expect(note(panel).classList.contains('error')).toBe(false);
-      expect(text(panel)).toContain(`Gateway ${GWY} is not used.`);
-      expect(text(panel)).toContain('Its owner is "neighbor"');
-      expect(text(panel)).toContain('own owner is "me"');
-      expect(text(panel)).toContain("If it is a neighbour's, there is nothing to do.");
-      expect(text(panel)).not.toContain('No devices are detected');
-      expect(buttons(panel)).toEqual([MINE, 'Dismiss']);
-    }
-  );
+  test.each(['home', 'devices'])('on %s it is calm while there is another gateway', async (tab) => {
+    const panel = await panelWith({}, tab);
+    expect(note(panel).classList.contains('error')).toBe(false);
+    expect(text(panel)).toContain(`Gateway ${GWY} is not used.`);
+    expect(text(panel)).toContain('Its owner is "neighbor"');
+    expect(text(panel)).toContain('own owner is "me"');
+    expect(text(panel)).toContain("If it is a neighbour's, there is nothing to do.");
+    expect(text(panel)).not.toContain('No devices are detected');
+    expect(buttons(panel)).toEqual([MINE, 'Dismiss']);
+  });
 
   test('it is red, and cannot be dismissed, without another gateway', async () => {
     localStorage.setItem(KEY, JSON.stringify([`${GWY} neighbor`]));
@@ -109,12 +106,14 @@ describe('the note about a gateway of another owner', () => {
     expect(text(other)).not.toContain('whole schema');
   });
 
-  test('it says why the gateway is not in the list, only when so', async () => {
-    const why = 'It is not in the list below';
-    expect(text(await panelWith())).toContain(why);
-    expect(text(await panelWith({}, 'home'))).not.toContain(why);
+  test('it says nothing of the list, where no gateway ever is', async () => {
     const row = { device_id: GWY, status: 'removed', in_schema: true };
-    expect(text(await panelWith({ devices: [row] }))).not.toContain(why);
+    for (const devices of [[], [row]]) {
+      const panel = await panelWith({ devices });
+      expect(text(panel)).toContain(`Gateway ${GWY} is not used`);
+      expect(text(panel)).not.toContain('the list');
+      expect(panel.shadowRoot.querySelector('table')?.textContent ?? '').not.toContain(GWY);
+    }
   });
 
   test('a user who is not an administrator gets no buttons', async () => {

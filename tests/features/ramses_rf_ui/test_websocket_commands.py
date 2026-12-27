@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from custom_components.ramses_extras.const import AVAILABLE_FEATURES
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     layout as layout_mod,
 )
@@ -1627,6 +1628,38 @@ def test_systems_tree_has_the_debugger_when_it_is_on(
     ws_systems_tree(hass, conn, {"id": 1})
     ((_, tree),) = conn.results
     assert tree["debugger"] == expected
+
+
+def test_systems_tree_says_whether_the_heating_is_on() -> None:
+    # The controllers are there either way: the page still names them.
+    for on in (True, False):
+        hass = _hass(_coordinator())
+        hass.data["ramses_extras"] = {"enabled_features": {"heating_control": on}}
+        conn = _FakeConnection()
+        ws_systems_tree(hass, conn, {"id": 1})
+        ((_, tree),) = conn.results
+        assert tree["heating_enabled"] is on
+        assert len(tree["systems"]) == 1
+
+
+def test_systems_tree_has_the_features_that_can_be_turned_on() -> None:
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": {"co2_control": True}}
+    conn = _FakeConnection()
+    ws_systems_tree(hass, conn, {"id": 1})
+    ((_, tree),) = conn.results
+    features = {feature["id"]: feature for feature in tree["features"]}
+    # What is always on is no choice.
+    assert set(features) == set(AVAILABLE_FEATURES) - {"default", "ramses_rf_ui"}
+    assert [id_ for id_, feature in features.items() if feature["enabled"]] == [
+        "co2_control"
+    ]
+    assert features["co2_control"] == {
+        "id": "co2_control",
+        "name": AVAILABLE_FEATURES["co2_control"]["name"],
+        "description": AVAILABLE_FEATURES["co2_control"]["description"],
+        "enabled": True,
+    }
 
 
 def test_systems_tree_has_the_debugger_without_its_counts() -> None:

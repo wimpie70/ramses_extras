@@ -1,5 +1,10 @@
+from copy import deepcopy
+
+import pytest
+
 from custom_components.ramses_extras.framework.helpers.config.migration import (
     get_migrated_feature_section,
+    migrate_enabled_features,
     migrate_feature_section,
     migrate_remote_binding_section,
     migrate_sensor_control_section,
@@ -17,6 +22,60 @@ from custom_components.ramses_extras.framework.helpers.config.validation import 
     FEATURE_SENSOR_CONTROL,
     FEATURE_ZONES,
 )
+
+ALWAYS = {"default": True, "ramses_rf_ui": True}
+
+
+@pytest.mark.parametrize(
+    ("data", "options", "expected"),
+    [
+        # From before: the page was a feature, off or on, and the heating is new.
+        (
+            {"default": True, "ramses_rf_ui": False, "hello_world": True},
+            {},
+            {**ALWAYS, "heating_control": True, "hello_world": True},
+        ),
+        ({"ramses_rf_ui": True}, {}, {**ALWAYS, "heating_control": True}),
+        # The user turned the heating off: that stays.
+        (
+            {"default": True, "heating_control": False},
+            {},
+            {**ALWAYS, "heating_control": False},
+        ),
+        # Nothing to change.
+        ({**ALWAYS, "heating_control": False}, {}, None),
+        ({**ALWAYS, "heating_control": True, "hello_world": False}, {}, None),
+        # Where else the features can be, and what they can look like.
+        (
+            {},
+            {"ramses_extras": {"enabled_features": {"hello_world": True}}},
+            {**ALWAYS, "heating_control": True, "hello_world": True},
+        ),
+        (
+            {},
+            {"enabled_features": {"hello_world": True}},
+            {**ALWAYS, "heating_control": True, "hello_world": True},
+        ),
+        (
+            ["hello_world"],
+            {},
+            {**ALWAYS, "heating_control": True, "hello_world": True},
+        ),
+        ("invalid", {}, {**ALWAYS, "heating_control": True}),
+        ({}, {}, {**ALWAYS, "heating_control": True}),
+    ],
+)
+def test_migrate_enabled_features(
+    data: object, options: dict[str, object], expected: dict[str, bool] | None
+) -> None:
+    stored = deepcopy(data)
+    result = migrate_enabled_features({"enabled_features": data}, options)
+
+    assert result == expected
+    assert data == stored
+    # Once is enough.
+    if result is not None:
+        assert migrate_enabled_features({"enabled_features": result}, options) is None
 
 
 def test_migrate_sensor_control_section_legacy_shape() -> None:

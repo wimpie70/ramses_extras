@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
-from ....const import AVAILABLE_FEATURES
+from ....const import (
+    ALWAYS_ON_FEATURES,
+    AVAILABLE_FEATURES,
+    FEATURE_ID_HEATING_CONTROL,
+)
 from .model import (
     CONFIG_DEBUG_LEVELS_KEY,
     CONFIG_DEVICE_FEATURE_MATRIX_KEY,
@@ -34,6 +39,40 @@ FEATURE_REMOTE_BINDING = "remote_binding"
 
 def _filter_enabled_features(raw: dict[str, Any]) -> dict[str, Any]:
     return {k: deepcopy(v) for k, v in raw.items() if k in AVAILABLE_FEATURES}
+
+
+def migrate_enabled_features(
+    data: Mapping[str, Any], options: Mapping[str, Any]
+) -> dict[str, bool] | None:
+    """Return the features as they are stored from now on, or None if they are.
+
+    The RAMSES RF UI used to be a feature that was off at first. Now it is
+    always on, and the heating in it is a feature of its own, which is on
+    until the user turns it off.
+
+    :param data: The data of the Ramses Extras config entry.
+    :type data: Mapping[str, Any]
+    :param options: Its options, that count when the data has no features.
+    :type options: Mapping[str, Any]
+    :returns: The features for the data of the entry, None when nothing changes.
+    :rtype: dict[str, bool] | None
+    """
+    stored = (
+        data.get(CONFIG_ENABLED_FEATURES_KEY)
+        or (options.get(CONFIG_ROOT_KEY) or {}).get(CONFIG_ENABLED_FEATURES_KEY)
+        or options.get(CONFIG_ENABLED_FEATURES_KEY)
+        or {}
+    )
+    if isinstance(stored, list):
+        stored = dict.fromkeys(stored, True)
+    elif not isinstance(stored, Mapping):
+        stored = {}
+    features = {
+        FEATURE_ID_HEATING_CONTROL: True,
+        **stored,
+        **dict.fromkeys(ALWAYS_ON_FEATURES, True),
+    }
+    return None if features == stored else features
 
 
 def migrate_to_canonical_config(raw_config: dict[str, Any]) -> dict[str, Any]:
