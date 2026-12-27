@@ -29,14 +29,31 @@ ALWAYS = {"default": True, "ramses_rf_ui": True}
 @pytest.mark.parametrize(
     ("data", "options", "expected"),
     [
-        # From before: the page was a feature, off or on, and the heating is new.
+        # From before: the page was a feature. The heating was in it, so it is
+        # only on for who had turned on the page.
         (
             {"default": True, "ramses_rf_ui": False, "hello_world": True},
             {},
-            {**ALWAYS, "heating_control": True, "hello_world": True},
+            {**ALWAYS, "heating_control": False, "hello_world": True},
+        ),
+        (
+            {"default": True, "hello_world": True},
+            {},
+            {**ALWAYS, "heating_control": False, "hello_world": True},
         ),
         ({"ramses_rf_ui": True}, {}, {**ALWAYS, "heating_control": True}),
-        # The user turned the heating off: that stays.
+        (["ramses_rf_ui"], {}, {**ALWAYS, "heating_control": True}),
+        (
+            {},
+            {"ramses_extras": {"enabled_features": {"ramses_rf_ui": True}}},
+            {**ALWAYS, "heating_control": True},
+        ),
+        # What the user chose stays.
+        (
+            {"ramses_rf_ui": False, "heating_control": True},
+            {},
+            {**ALWAYS, "heating_control": True},
+        ),
         (
             {"default": True, "heating_control": False},
             {},
@@ -49,20 +66,20 @@ ALWAYS = {"default": True, "ramses_rf_ui": True}
         (
             {},
             {"ramses_extras": {"enabled_features": {"hello_world": True}}},
-            {**ALWAYS, "heating_control": True, "hello_world": True},
+            {**ALWAYS, "heating_control": False, "hello_world": True},
         ),
         (
             {},
             {"enabled_features": {"hello_world": True}},
-            {**ALWAYS, "heating_control": True, "hello_world": True},
+            {**ALWAYS, "heating_control": False, "hello_world": True},
         ),
         (
             ["hello_world"],
             {},
-            {**ALWAYS, "heating_control": True, "hello_world": True},
+            {**ALWAYS, "heating_control": False, "hello_world": True},
         ),
-        ("invalid", {}, {**ALWAYS, "heating_control": True}),
-        ({}, {}, {**ALWAYS, "heating_control": True}),
+        ("invalid", {}, {**ALWAYS, "heating_control": False}),
+        ({}, {}, {**ALWAYS, "heating_control": False}),
     ],
 )
 def test_migrate_enabled_features(

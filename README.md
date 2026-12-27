@@ -526,13 +526,13 @@ when you are back. On a big screen it goes on in the settings, because the gatew
 are in view there.
 
 **Enabling**: nothing to do. The panel is part of Ramses Extras: it is in the sidebar
-once `ramses_cc` is set up, and has no switch. What is in it are features that can be
-turned on and off, with _Enable/Disable Features_ in the settings of the panel or in
-_Ramses Extras → Configure_. The heating is the feature **Heating Control**, on by
-default. With it off:
+once `ramses_cc` is set up, and has no switch. What is in it are features, all off at
+first: turn on what you have, on the overview, with _Enable/Disable Features_ in the
+settings of the panel, or in _Ramses Extras → Configure_. The heating is the feature
+**Heating Control**. While it is off:
 
-- the Heating tab, the dashboard card and the dashboard are gone;
-- everything else stays, and faked sensors go on sending their temperature.
+- the Heating tab, the dashboard card and the dashboard are not there;
+- everything else is, and faked sensors go on sending their temperature.
 
 The overview has a faint example of each feature that is off: what it looks like, with
 made-up values, and a button to turn it on. A feature that asks something first, such as
@@ -541,9 +541,10 @@ the Device Simulator, opens the settings instead. Once a feature is on or there 
 kept in the browser. The boxes of what is on have the same kind of picture faint behind
 them: only to look at, also with made-up values.
 
-The settings of Heating Control turn just the card and the dashboard on or off (on by
-default). Changes apply without a restart. After an update from a version where the
-RAMSES RF UI was a feature that could be off, the panel and Heating Control are both on.
+The settings of Heating Control turn just the card and the dashboard on or off (on as
+long as you do not change it). Changes apply without a restart. In older versions the
+RAMSES RF UI was a feature that could be off: who had it on has Heating Control on after
+the update, for the others it is off.
 
 A standard `ramses_cc` is all it needs; Devices uses its passive device scan
 (`ramses_cc` _Advanced features_).

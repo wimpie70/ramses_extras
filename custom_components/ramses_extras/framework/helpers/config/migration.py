@@ -8,6 +8,7 @@ from ....const import (
     ALWAYS_ON_FEATURES,
     AVAILABLE_FEATURES,
     FEATURE_ID_HEATING_CONTROL,
+    FEATURE_ID_RAMSES_RF_UI,
 )
 from .model import (
     CONFIG_DEBUG_LEVELS_KEY,
@@ -47,8 +48,8 @@ def migrate_enabled_features(
     """Return the features as they are stored from now on, or None if they are.
 
     The RAMSES RF UI used to be a feature that was off at first. Now it is
-    always on, and the heating in it is a feature of its own, which is on
-    until the user turns it off.
+    always on, and the heating in it is a feature of its own. Who had turned
+    on the RAMSES RF UI keeps the heating, for the others it is off.
 
     :param data: The data of the Ramses Extras config entry.
     :type data: Mapping[str, Any]
@@ -68,7 +69,7 @@ def migrate_enabled_features(
     elif not isinstance(stored, Mapping):
         stored = {}
     features = {
-        FEATURE_ID_HEATING_CONTROL: True,
+        FEATURE_ID_HEATING_CONTROL: bool(stored.get(FEATURE_ID_RAMSES_RF_UI)),
         **stored,
         **dict.fromkeys(ALWAYS_ON_FEATURES, True),
     }

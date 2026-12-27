@@ -32,6 +32,9 @@ from custom_components.ramses_extras.const import (
     CONF_ENABLED_FEATURES,
     DOMAIN,
 )
+from custom_components.ramses_extras.framework.helpers.config.migration import (
+    migrate_enabled_features,
+)
 
 
 class MockDevice:
@@ -65,14 +68,15 @@ class TestRamsesExtrasConfigFlow:
             result = await flow.async_step_user()
             assert result["type"] == "create_entry"
             assert result["title"] == "Ramses Extras"
-            # The page and the heating are there from the start
+            # The page is there from the start, with nothing turned on in it
             features = result["data"][CONF_ENABLED_FEATURES]
             assert set(features) == set(AVAILABLE_FEATURES)
             assert {name for name, on in features.items() if on} == {
                 "default",
                 "ramses_rf_ui",
-                "heating_control",
             }
+            # And it stays like that when it is set up
+            assert migrate_enabled_features(result["data"], {}) is None
 
     def test_async_get_options_flow(self):
         """Test getting options flow handler."""

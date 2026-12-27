@@ -1125,7 +1125,7 @@ async def test_async_setup_entry_runs_core_steps(hass):
         entry,
         data={
             "enabled_features": {
-                "heating_control": True,
+                "heating_control": False,
                 "default": True,
                 "ramses_rf_ui": True,
             }

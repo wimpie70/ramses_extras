@@ -77,23 +77,25 @@ It comes as:
 There is nothing to enable: the panel is part of Ramses Extras. It is in the sidebar
 once `ramses_cc` is set up, and has no switch.
 
-What is in the panel are features. You turn them on and off with **Enable/Disable
-Features**, in the [settings](#settings) of the panel or in **Settings → Devices &
-services → Ramses Extras → Configure**. Changes apply without a restart.
+What is in the panel are features, and they are all off at first: turn on what you
+have. The [overview](#features-that-are-off) has an example of each, with a button to
+turn it on. You can also turn them on and off with **Enable/Disable Features**, in the
+[settings](#settings) of the panel or in **Settings → Devices & services → Ramses
+Extras → Configure**. Changes apply without a restart.
 
-**Heating Control** is the heating, and is on by default. With it off:
+**Heating Control** is the heating. While it is off:
 
 - the tab **Heating**, the [dashboard card](#the-dashboard-card) and the
-  [dashboard](#the-dashboard) are gone;
-- everything else stays, and your [faked sensors](#faked-sensors) go on sending their
+  [dashboard](#the-dashboard) are not there;
+- everything else is, and your [faked sensors](#faked-sensors) go on sending their
   temperature.
 
-Its own settings page has one switch, for just the card and the dashboard (on by
-default).
+Its own settings page has one switch, for just the card and the dashboard (on as long
+as you do not change it).
 
 > [!NOTE]
-> In older versions the RAMSES RF UI was a feature that could be off. After the
-> update the panel and Heating Control are both on.
+> In older versions the RAMSES RF UI was a feature that could be off. If you had it
+> on, Heating Control is on after the update. If not, it is off.
 
 What it needs:
 
@@ -1322,8 +1324,8 @@ Assistant settings. You may have hidden it in your own sidebar: edit that in you
 Home Assistant profile.
 
 **The heating is gone from the panel, or the card from my dashboard.**
-The feature **Heating Control**, or its dashboard card, was turned off. Turn it on
-again in the settings of the panel, see [Enabling](#enabling).
+The feature **Heating Control**, or its dashboard card, is off. Turn it on in the
+settings of the panel, see [Enabling](#enabling).
 
 **Which name wins: the schema name or the Home Assistant name?**
 The schema `_name` when there is one, else the Home Assistant name. A tag icon

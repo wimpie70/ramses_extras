@@ -180,7 +180,7 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "description": "Heating and its dashboard card",
         "feature_module": "features.heating_control",
         "handler": None,
-        "default_enabled": True,
+        "default_enabled": False,
         "allowed_device_slugs": ["*"],
         "has_device_config": False,
     },

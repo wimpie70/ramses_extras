@@ -184,13 +184,11 @@ class RamsesExtrasConfigFlow(ConfigFlow):
 
         # No user input needed for single-instance integration
         # Just create the config entry directly
-        enabled_features = {}
-        for feature_key in AVAILABLE_FEATURES.keys():
-            # What is always on, and the heating; the others start disabled
-            enabled_features[feature_key] = feature_key in (
-                *ALWAYS_ON_FEATURES,
-                FEATURE_ID_HEATING_CONTROL,
-            )
+        # Only what is always on: the user picks the others
+        enabled_features = {
+            feature_key: feature_key in ALWAYS_ON_FEATURES
+            for feature_key in AVAILABLE_FEATURES
+        }
 
         return self.async_create_entry(
             title="Ramses Extras",
