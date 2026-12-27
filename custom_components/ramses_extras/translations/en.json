@@ -42,7 +42,6 @@
         "menu_options": {
           "features": "Enable/Disable Features",
           "advanced_settings": "Advanced Settings",
-          "feature_default": "Feature: Default",
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
           "feature_hello_world": "Feature: Hello World",

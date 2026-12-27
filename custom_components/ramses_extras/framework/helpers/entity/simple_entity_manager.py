@@ -275,10 +275,11 @@ class SimpleEntityManager:
         all_features = extras_registry.get_loaded_features()
 
         # If matrix is empty, use global enablement for all devices (unless
-        # the caller explicitly disabled the fallback for diff calculation).
+        # the caller explicitly disabled the fallback for diff calculation:
+        # then only the default entities, which no matrix decides about).
         if matrix_is_empty:
             if not use_global_fallback:
-                return []
+                all_features = ["default"]
             for feature_id in all_features:
                 # Check if feature is globally enabled
                 if feature_id == "default" or enabled_features.get(feature_id) is True:

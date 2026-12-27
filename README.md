@@ -145,7 +145,12 @@ Instead it drives the default feature's resolver-aware sensors:
 - `sensor.indoor_absolute_humidity_{device_id}`
 - `sensor.outdoor_absolute_humidity_{device_id}`
 
-These sensors are calculated as follows:
+Every fan has these two sensors and `sensor.fan_control_mode_{device_id}` by
+itself. They used to be created only for the fans picked under **Feature:
+Default** in the options; that entry is gone, so a fan that was never picked
+gets these three diagnostic sensors after the update.
+
+The absolute humidity sensors are calculated as follows:
 
 - If `abs_humidity_inputs` are configured for a device/side, the sensor derives
   absolute humidity either from:
