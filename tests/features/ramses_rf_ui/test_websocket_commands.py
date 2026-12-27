@@ -348,6 +348,44 @@ def test_discovery_devices_sorted() -> None:
     ]
 
 
+def test_discovery_devices_name_the_controllers_in_the_schema() -> None:
+    # Arrange: one in the schema, one that was only heard
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = [
+        _scan_entry("01:000009"),
+    ]
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 4})
+
+    # Assert: the panel can tell which controller has to be accepted first
+    (_, result) = conn.results[0]
+    assert result["controllers"] == ["01:145038"]
+
+
+def test_discovery_devices_name_the_main_controller() -> None:
+    # Arrange: none in the schema, one that runs
+    coordinator = _coordinator()
+    coordinator.client.tcs.id = "01:145038"
+    coordinator.discovery_manager.get_devices.return_value = []
+
+    def answer() -> Any:
+        """Return which one the panel is told."""
+        conn = _FakeConnection()
+        ws_discovery_devices(_hass(coordinator), conn, {"id": 4})
+        return conn.results[0][1]["main_controller"]
+
+    # Act / Assert: as ramses_cc takes it, for a device it is not sure of
+    assert answer() == "01:145038"
+    coordinator.entry.options["schema"]["main_tcs"] = "01:000009"
+    assert answer() == "01:000009"
+    # RAMSES RF is not running yet, and the schema has none.
+    del coordinator.entry.options["schema"]["main_tcs"]
+    coordinator.client = None
+    assert answer() is None
+
+
 def _note_entry(zone_id: str, note: str) -> MagicMock:
     entry = MagicMock()
     entry.to_dict.return_value = {
@@ -436,6 +474,66 @@ def test_discovery_devices_report_a_foreign_gateway() -> None:
     (_, result) = conn.results[0]
     (foreign,) = result["foreign_gateways"]
     assert foreign == {"id": "18:109940", "owner": "HomeG"}
+
+
+@pytest.mark.parametrize(
+    ("active", "pool", "owner", "other", "adoptable"),
+    [
+        ("18:149488", [], "me", True, []),
+        ("18:109940", [], "me", False, []),
+        # a second gateway, on USB, that the schema does not have yet
+        ("18:109940", ["18:109940", "18:149488"], "me", True, []),
+        ("18:109940", ["18:109940"], "HomeG", False, ["HomeG"]),
+        # ramses_cc is starting: nothing runs yet
+        (None, [], "HomeG", False, ["HomeG"]),
+    ],
+)
+def test_discovery_devices_tell_how_to_repair_a_foreign_gateway(
+    active: str | None,
+    pool: list[str],
+    owner: str,
+    other: bool,
+    adoptable: list[str],
+) -> None:
+    # Arrange: the gateway is "HomeG", the controller has `owner`
+    coordinator = _coordinator()
+    coordinator.active_hgi_id = active
+    coordinator.get_pool_child_status.return_value = [
+        {"hgi_id": gwy_id} for gwy_id in pool
+    ]
+    schema = coordinator.entry.options["schema"]
+    schema["_owner"] = "me"
+    schema["18:109940"] = {"_class": "HGI", "_owner": "HomeG"}
+    schema["01:145038"]["_owner"] = owner
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 34})
+
+    # Assert
+    (_, result) = conn.results[0]
+    assert result["other_gateway"] is other
+    assert result["adoptable_owners"] == adoptable
+
+
+def test_discovery_devices_without_a_gateway_pool() -> None:
+    # Arrange: a ramses_cc that cannot tell what is in the pool
+    coordinator = _coordinator()
+    del coordinator.get_pool_child_status
+    coordinator.active_hgi_id = "18:149488"
+    schema = coordinator.entry.options["schema"]
+    schema["18:109940"] = {"_class": "HGI", "_owner": "HomeG"}
+    coordinator.discovery_manager.get_devices.return_value = []
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 35})
+
+    # Assert: the foreign gateway is told, the active one is the other
+    (_, result) = conn.results[0]
+    assert [g["id"] for g in result["foreign_gateways"]] == ["18:109940"]
+    assert result["other_gateway"] is True
 
 
 def test_discovery_devices_without_a_schema_owner() -> None:
