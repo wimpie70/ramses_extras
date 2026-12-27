@@ -1,7 +1,7 @@
 # Part of the Ramses Extra integration
 # See https://github.com/wimpie70/ramses_extras for more information
 #
-"""Sidebar panel and dashboard card of the RAMSES RF UI feature.
+"""Sidebar panel, dashboard card and dashboard of the RAMSES RF UI feature.
 
 The frontend files are served as static files from ``frontend/``; they
 have no build step.  The panel is for administrators only.  It is not
@@ -9,8 +9,8 @@ linked to the ramses_cc integration card: its Configure button keeps
 opening the ramses_cc options.
 
 The panel is always there; only without a ramses_cc config entry there
-is nothing to show.  The card is of the heating: it is there while the
-Heating Control feature and its switch *Dashboard card* are on, and
+is nothing to show.  The card and the dashboard are of the heating: each is
+there while the Heating Control feature and its own switch are on, and
 changes as soon as one of them does (no restart).
 
 :platform: Home Assistant
@@ -35,13 +35,18 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from ...const import FEATURE_ID_HEATING_CONTROL, RELOAD_PENDING_KEY
+from ...const import (
+    FEATURE_ID_HEATING_CONTROL,
+    OPT_HEATING_CARD,
+    OPT_HEATING_DASHBOARD,
+    RELOAD_PENDING_KEY,
+)
 from ...feature_utils import get_enabled_features_dict
 from .const import (
-    CARDS_FILE,
+    CARD_FILE,
     CC_DOMAINS,
+    DASHBOARD_FILE,
     ICONS_FILE,
-    OPT_CARD,
     PANEL_ELEMENT,
     PANEL_FILE,
     PANEL_ICON,
@@ -107,23 +112,30 @@ class RamsesRfUi:
         self._panel_domain: str | None = None
         self._unsub: Callable[[], None] | None = None
 
-    def wanted(self) -> tuple[str | None, bool]:
-        """Return the ramses_cc domain, and whether the card is on.
+    def wanted(self) -> tuple[str | None, list[str]]:
+        """Return the ramses_cc domain, and the files of what is on.
 
-        :returns: ``(cc domain or None, card on)``.
-        :rtype: tuple[str | None, bool]
+        :returns: ``(cc domain or None, files for the dashboards)``.
+        :rtype: tuple[str | None, list[str]]
         """
         cc_entry = find_cc_entry(self.hass)
         if cc_entry is None:
-            return None, False
+            return None, []
         enabled = get_enabled_features_dict(
             self.hass, self.config_entry, prefer_hass_data=False
         )
-        return (
-            cc_entry.domain,
-            bool(enabled.get(FEATURE_ID_HEATING_CONTROL))
-            and bool(self.config_entry.options.get(OPT_CARD, True)),
-        )
+        # The icon of the sidebar, and of the dashboard.
+        files = [ICONS_FILE]
+        if enabled.get(FEATURE_ID_HEATING_CONTROL):
+            files += [
+                file
+                for option, file in (
+                    (OPT_HEATING_CARD, CARD_FILE),
+                    (OPT_HEATING_DASHBOARD, DASHBOARD_FILE),
+                )
+                if self.config_entry.options.get(option, True)
+            ]
+        return cc_entry.domain, files
 
     def _panel_there(self) -> bool:
         """Return whether Home Assistant has the panel now."""
@@ -168,18 +180,13 @@ class RamsesRfUi:
         return f"{STATIC_URL}/{name}?v={self._version}&cc={cc_domain}"
 
     async def async_sync(self) -> None:
-        """Show the panel, and the card when it is on.
+        """Show the panel, and the card and the dashboard that are on.
 
         :rtype: None
         """
-        cc_domain, card = self.wanted()
+        cc_domain, files = self.wanted()
 
-        js_urls: set[str] = set()
-        if cc_domain is not None:
-            # The icon of the sidebar, and of the card's dashboard.
-            js_urls.add(self._url(ICONS_FILE, cc_domain))
-            if card:
-                js_urls.add(self._url(CARDS_FILE, cc_domain))
+        js_urls = {self._url(file, cc_domain) for file in files if cc_domain}
         # Scripts loaded on every page (they apply on the next page
         # load).
         for url in self._js_urls - js_urls:
@@ -209,7 +216,7 @@ class RamsesRfUi:
                 require_admin=True,
             )
             self._panel_domain = cc_domain
-        _LOGGER.debug("RAMSES RF UI: ramses_cc=%s card=%s", cc_domain, card)
+        _LOGGER.debug("RAMSES RF UI: ramses_cc=%s files=%s", cc_domain, files)
 
     @callback
     def _remove_panel(self) -> None:

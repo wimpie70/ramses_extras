@@ -13,9 +13,9 @@
  * What opens in the heating or the ventilation, the device lists and the
  * settings are drawn by the class of ramses-rf-ui-panel.js.
  *
- * The page itself has no switch; the heating and the debugger do. The devices
- * are those of all components: they are always there, and with the heating off
- * their box also names the controllers.
+ * The page itself has no switch; the heating and the debugger do. The heating
+ * can also be on without its page here, for just its card or dashboard. The
+ * devices are those of all components: they are always there.
  *
  * The overview and the bar are drawn from what that class loads anyway.
  *
@@ -141,16 +141,21 @@ const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
 // What the overview is about: without any of these there is little to see.
 const COMPONENTS = ["heating", "ventilation", "debugger"];
 
+// The step that asks what to show of a feature that is being turned on.
+const CHOOSE_STEP = "choose_parts";
+
 /** The icon of a feature: that of its settings. */
 const featureIcon = (id) =>
   EXTRAS_SETTINGS.groups[0][1][`feature_${id}`] ?? EXTRAS_SETTINGS.icon;
 
 /**
  * Turn on a feature of Ramses Extras, as is done in its settings: added to
- * the list of those that are on, and confirmed. False when more is asked:
- * then nothing has changed.
+ * the list of those that are on, and confirmed. `choose` gets the switches of
+ * what it shows, when it has those: [{name, label, on}], and gives what was
+ * chosen, or null. False when something else is asked, null when `choose`
+ * gave that: then nothing has changed.
  */
-const turnOn = async (hass, feature) => {
+const turnOn = async (hass, feature, choose) => {
   const { domain, name } = EXTRAS_SETTINGS;
   const [entry] = await hass.callWS({ type: "config_entries/get", domain });
   if (!entry) throw new Error(`No ${name} config entry found.`);
@@ -163,9 +168,22 @@ const turnOn = async (hass, feature) => {
   try {
     const form = await send({ next_step_id: "features" });
     const list = form.data_schema?.find((field) => field.name === "features");
-    const asked =
+    let asked =
       list &&
       (await send({ features: [...new Set([...list.default, feature])] }));
+    if (asked?.step_id === CHOOSE_STEP) {
+      await hass.loadBackendTranslation?.("options", domain);
+      const step = `component.${domain}.options.step.${CHOOSE_STEP}`;
+      const chosen = await choose(
+        asked.data_schema.map((field) => ({
+          name: field.name,
+          label: hass.localize(`${step}.data.${field.name}`) || field.name,
+          on: field.default,
+        })),
+      );
+      if (!chosen) return null;
+      asked = await send(chosen);
+    }
     if (asked?.step_id !== "confirm") return false;
     await send({});
     return true;
@@ -393,6 +411,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._examples = localStorage.getItem(EXAMPLES_KEY) !== "0";
     // The feature that is being turned on, and since when.
     this._turningOn = null;
+    // The dialog that asks what to show of it: {name, parts, answer}.
+    this._choosing = null;
     this._screen = window.matchMedia?.(SMALL_SCREEN);
     this._onScreen = () => this._render();
     // The cards of the debugger that were opened, by tab, and the loading
@@ -461,6 +481,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    // Nobody can answer it any more.
+    if (this._choosing) this._noDialog();
     this._debugSettings.close();
     this._screen?.removeEventListener("change", this._onScreen);
   }
@@ -943,7 +965,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       this._perRow === PER_ROW[0] ? "" : `per-row per-${this._perRow}`
     }">${perRowSwitch("Cards", "data-per-row", PER_ROW, this._perRow)}
         <div class="boxes">${parts.map((part) => this._box(part)).join("")}</div>
-        ${this._moreFeatures(some)}</div>`;
+        ${this._moreFeatures(some)}</div>${this._chooseDialog()}`;
   }
 
   /** An example of each feature that is off, and how to turn it on. */
@@ -1009,6 +1031,63 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._render();
   }
 
+  _openDialog() {
+    return super._openDialog() || this._choosing;
+  }
+
+  _noDialog() {
+    super._noDialog();
+    const asked = this._choosing;
+    this._choosing = null;
+    asked?.answer(null);
+  }
+
+  /** What to show of a feature that is being turned on: null to cancel. */
+  _choose(id, parts) {
+    // The page was left before there was an answer.
+    if (this._gone || this._tab !== "overview") return Promise.resolve(null);
+    this._noDialog();
+    const { name } = this._tree.features.find((f) => f.id === id);
+    return new Promise((answer) => {
+      this._choosing = { name, parts, answer };
+      this._render();
+    });
+  }
+
+  _chooseDialog() {
+    if (!this._choosing) return "";
+    const { name, parts } = this._choosing;
+    return `<div class="overlay" data-choose-cancel>
+        <div class="dialog" role="dialog" aria-label="Turn on ${esc(name)}">
+          <h2>Turn on ${esc(name)}</h2>
+          <p class="muted">What do you want to see? You can change this
+            later, in the settings.</p>
+          ${parts
+            .map(
+              ({ name: part, label: text, on }) =>
+                `<label class="tick"><input type="checkbox" data-part="${esc(
+                  part,
+                )}" ${on ? "checked" : ""}>${esc(text)}</label>`,
+            )
+            .join("")}
+          <div class="dialog-actions">
+            <button data-choose-cancel>Cancel</button>
+            <button class="primary" id="chosen">Turn on</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /** The ticks as they are now: turn it on with those. */
+  _chosen() {
+    const { parts, answer } = this._choosing;
+    this._choosing = null;
+    // It starts now, not when it was asked.
+    this._turningOn.at = Date.now();
+    this._render();
+    answer(Object.fromEntries(parts.map(({ name, on }) => [name, on])));
+  }
+
   _chooseFeatures() {
     this._setTab("settings", "features");
     // On a phone Back goes to the list, as when it was picked there.
@@ -1025,13 +1104,16 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._error = null;
     this._render();
     try {
-      if (await turnOn(this._hass, id)) {
+      const done = await turnOn(this._hass, id, (parts) =>
+        this._choose(id, parts),
+      );
+      if (done) {
         // The settings have another list of sections now.
         await this._settings.forget();
         this._settingsSaved();
       } else {
         this._turningOn = null;
-        this._chooseFeatures();
+        if (done === false) this._chooseFeatures();
       }
     } catch (err) {
       this._turningOn = null;
@@ -1082,6 +1164,18 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       });
     for (const b of this.shadowRoot.querySelectorAll("[data-turn-on]"))
       b.addEventListener("click", () => this._turnOn(b.dataset.turnOn));
+    for (const el of this.shadowRoot.querySelectorAll("[data-choose-cancel]"))
+      el.addEventListener("click", (e) => {
+        if (e.target === el) this._closeDialog();
+      });
+    for (const tick of this.shadowRoot.querySelectorAll("[data-part]"))
+      tick.addEventListener("change", () => {
+        const { parts } = this._choosing;
+        parts.find(({ name }) => name === tick.dataset.part).on = tick.checked;
+      });
+    this.shadowRoot
+      .getElementById("chosen")
+      ?.addEventListener("click", () => this._chosen());
     this._mountDebugCard();
   }
 }

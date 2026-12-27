@@ -63,6 +63,7 @@ from ...const import (
     ALWAYS_ON_FEATURES,
     AVAILABLE_FEATURES,
     FEATURE_ID_HEATING_CONTROL,
+    OPT_HEATING_PAGE,
 )
 from ...const import DOMAIN as EXTRAS_DOMAIN
 from ...feature_utils import get_enabled_features_dict
@@ -382,7 +383,7 @@ def ws_systems_tree(
             )
         layout.mark_tree(tree, schema)
     enabled = _enabled_features(hass)
-    tree["heating_enabled"] = bool(enabled.get(FEATURE_ID_HEATING_CONTROL))
+    tree["heating_enabled"] = _heating_page_on(hass, enabled)
     tree["features"] = [
         {
             "id": feature_id,
@@ -443,6 +444,14 @@ def _enabled_features(hass: HomeAssistant) -> Mapping[str, Any]:
     """Return which features of Ramses Extras are on."""
     enabled = _safe(lambda: get_enabled_features_dict(hass))
     return enabled if isinstance(enabled, Mapping) else {}
+
+
+def _heating_page_on(hass: HomeAssistant, enabled: Mapping[str, Any]) -> bool:
+    """Return whether the panel has the heating: the feature and its page."""
+    if not enabled.get(FEATURE_ID_HEATING_CONTROL):
+        return False
+    entry = hass.data.get(EXTRAS_DOMAIN, {}).get("config_entry")
+    return entry is None or bool(entry.options.get(OPT_HEATING_PAGE, True))
 
 
 def _enrich_ventilation(

@@ -11,7 +11,10 @@ import {
   assignDialog,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+
+// After the card: Jest cannot load two files at once that wait for the same one.
+await import('../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-dashboard.js');
 
 const CTL = '01:145038';
 const [A, B] = ['04:000001', '04:000002'];

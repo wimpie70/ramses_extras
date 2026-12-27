@@ -1642,6 +1642,40 @@ def test_systems_tree_says_whether_the_heating_is_on() -> None:
         assert len(tree["systems"]) == 1
 
 
+@pytest.mark.parametrize(
+    ("feature", "options", "shown"),
+    [
+        (True, {}, True),
+        (True, {"heating_control_page": True}, True),
+        (True, {"heating_control_page": False}, False),
+        # The others are switches by themselves, and nothing is on without
+        # the feature.
+        (True, {"ramses_rf_ui_card": False}, True),
+        (True, {"heating_control_dashboard": False}, True),
+        (False, {"heating_control_page": True}, False),
+    ],
+)
+def test_systems_tree_has_the_heating_when_its_page_is_on(
+    feature: bool, options: dict[str, bool], shown: bool
+) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {
+        "enabled_features": {"heating_control": feature},
+        "config_entry": SimpleNamespace(options=options, data={}),
+    }
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert: the feature stays on in the list, for its settings
+    ((_, tree),) = conn.results
+    assert tree["heating_enabled"] is shown
+    features = {f["id"]: f["enabled"] for f in tree["features"]}
+    assert features["heating_control"] is feature
+
+
 def test_systems_tree_has_the_features_that_can_be_turned_on() -> None:
     hass = _hass(_coordinator())
     hass.data["ramses_extras"] = {"enabled_features": {"co2_control": True}}

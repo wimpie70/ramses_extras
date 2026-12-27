@@ -779,6 +779,17 @@ describe('With the heating off', () => {
     expect($('[data-action="accept"][data-id="04:000001"]')).not.toBeNull();
   });
 
+  test('of which only the page is off, no example of it is offered', async () => {
+    // Its card is still on, and so is the feature.
+    tree.features = [
+      { id: 'heating_control', name: 'Heating Control', description: '', enabled: true },
+      { id: 'co2_control', name: 'CO2 Control', description: '', enabled: false },
+    ];
+    await open();
+    expect(parts()).toEqual(['Overview', 'Devices', 'Ventilation']);
+    expect($$('[data-example]').map((el) => el.dataset.example)).toEqual(['co2_control']);
+  });
+
   test('new devices can be accepted before anything is known', async () => {
     Object.assign(tree, { systems: [], ventilation: [], debugger: null });
     await open();

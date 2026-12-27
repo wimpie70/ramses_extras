@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.ramses_extras.features.ramses_rf_ui import panel
 from custom_components.ramses_extras.features.ramses_rf_ui.const import (
-    CARDS_FILE,
+    CARD_FILE,
+    DASHBOARD_FILE,
     ICONS_FILE,
-    OPT_CARD,
     PANEL_ELEMENT,
     PANEL_FILE,
     PANEL_TITLE,
@@ -105,17 +105,35 @@ def test_wanted_defaults_on_with_ramses_cc() -> None:
     web = RamsesRfUi(_hass([_cc_entry()]), _extras_entry())
 
     # Act / Assert
-    assert web.wanted() == ("ramses_cc", True)
+    assert web.wanted() == ("ramses_cc", [ICONS_FILE, CARD_FILE, DASHBOARD_FILE])
 
 
-def test_wanted_has_the_card_of_the_heating_when_both_are_on() -> None:
+def test_wanted_has_the_card_and_the_dashboard_each_by_itself() -> None:
     # Arrange
-    for heating, card in ((True, False), (False, True), (False, False)):
-        extras = _extras_entry(heating=heating, **{OPT_CARD: card})
+    for heating, card, dashboard, files in (
+        (True, True, False, [CARD_FILE]),
+        (True, False, True, [DASHBOARD_FILE]),
+        (True, False, False, []),
+        (False, True, True, []),
+    ):
+        extras = _extras_entry(
+            heating=heating,
+            ramses_rf_ui_card=card,
+            heating_control_dashboard=dashboard,
+        )
 
         # Act / Assert
         web = RamsesRfUi(_hass([_cc_entry()]), extras)
-        assert web.wanted() == ("ramses_cc", False)
+        assert web.wanted() == ("ramses_cc", [ICONS_FILE, *files])
+
+
+def test_wanted_has_both_also_without_the_page_of_the_heating() -> None:
+    # Arrange
+    extras = _extras_entry(heating=True, heating_control_page=False)
+
+    # Act / Assert
+    web = RamsesRfUi(_hass([_cc_entry()]), extras)
+    assert web.wanted() == ("ramses_cc", [ICONS_FILE, CARD_FILE, DASHBOARD_FILE])
 
 
 def test_wanted_nothing_without_ramses_cc() -> None:
@@ -123,7 +141,7 @@ def test_wanted_nothing_without_ramses_cc() -> None:
     web = RamsesRfUi(_hass(), _extras_entry())
 
     # Act / Assert
-    assert web.wanted() == (None, False)
+    assert web.wanted() == (None, [])
 
 
 async def test_start_serves_files_and_shows_panel_and_card() -> None:
@@ -135,7 +153,7 @@ async def test_start_serves_files_and_shows_panel_and_card() -> None:
     with _Frontend() as fe:
         await web.async_start()
 
-        # Assert: files served once, panel and both scripts added
+        # Assert: files served once, panel and all scripts added
         hass.http.async_register_static_paths.assert_awaited_once()
         assert hass.data[DATA_STATIC_SERVED] is True
         fe.pc.async_register_panel.assert_awaited_once()
@@ -145,7 +163,8 @@ async def test_start_serves_files_and_shows_panel_and_card() -> None:
         added = {c.args[1] for c in fe.fe.add_extra_js_url.call_args_list}
     assert added == {
         f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc",
-        f"{STATIC_URL}/{CARDS_FILE}?v=abc123&cc=ramses_cc",
+        f"{STATIC_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{STATIC_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc",
     }
     assert web.as_dict()["panel_domain"] == "ramses_cc"
 
@@ -179,8 +198,31 @@ async def test_start_without_http_does_nothing() -> None:
     assert web.as_dict() == {"panel_domain": None, "js_urls": []}
 
 
-async def test_the_heating_off_takes_only_the_card_away() -> None:
-    # Arrange: started with the card, then the heating is turned off
+async def test_the_dashboard_off_leaves_the_card() -> None:
+    # Arrange: started with both, then one is turned off
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry()
+    web = RamsesRfUi(hass, extras)
+    with _Frontend() as fe:
+        await web.async_start()
+        hass.data[fe.fe.DATA_PANELS] = {PANEL_URL_PATH: object()}
+        extras.options = {"heating_control_dashboard": False}
+
+        # Act
+        await web.async_sync()
+
+        # Assert: at once, without a restart
+        fe.fe.remove_extra_js_url.assert_called_once_with(
+            hass, f"{STATIC_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc"
+        )
+    assert web.as_dict()["js_urls"] == [
+        f"{STATIC_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc",
+    ]
+
+
+async def test_the_heating_off_takes_only_the_card_and_dashboard_away() -> None:
+    # Arrange: started with both, then the heating is turned off
     hass = _hass([_cc_entry()])
     extras = _extras_entry()
     web = RamsesRfUi(hass, extras)
@@ -194,9 +236,11 @@ async def test_the_heating_off_takes_only_the_card_away() -> None:
 
         # Assert: the page stays, with its icon
         fe.fe.async_remove_panel.assert_not_called()
-        fe.fe.remove_extra_js_url.assert_called_once_with(
-            hass, f"{STATIC_URL}/{CARDS_FILE}?v=abc123&cc=ramses_cc"
-        )
+        removed = {c.args[1] for c in fe.fe.remove_extra_js_url.call_args_list}
+    assert removed == {
+        f"{STATIC_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{STATIC_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc",
+    }
     assert web.as_dict() == {
         "panel_domain": "ramses_cc",
         "js_urls": [f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc"],
@@ -252,7 +296,8 @@ async def test_stop_removes_everything() -> None:
 
         # Assert
         fe.unsub.assert_called_once_with()
-        assert fe.fe.remove_extra_js_url.call_count == 2
+        # The icon, the card and the dashboard
+        assert fe.fe.remove_extra_js_url.call_count == 3
         fe.fe.async_remove_panel.assert_called_once_with(hass, PANEL_URL_PATH)
     assert web.as_dict() == {"panel_domain": None, "js_urls": []}
 
@@ -355,7 +400,7 @@ async def test_the_same_panel_is_left_alone() -> None:
         hass.data["frontend_panels"] = {PANEL_URL_PATH: _shown(PANEL_ELEMENT)}
 
         # Act: another option changed, then a reload of the entry
-        extras.options = {OPT_CARD: False}
+        extras.options = {"ramses_rf_ui_card": False}
         await web.async_sync()
         hass.data["ramses_extras_reload_pending"] = True
         web.async_stop()

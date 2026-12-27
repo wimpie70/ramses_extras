@@ -42,10 +42,6 @@ SZ_MAIN_TCS: Final = "main_tcs"
 # The ramses_cc integration to talk to.
 CC_DOMAINS: Final = ("ramses_cc",)
 
-# Option of the Heating Control feature (in the Ramses Extras config entry
-# options): the dashboard card.
-OPT_CARD: Final = "ramses_rf_ui_card"
-
 # Sidebar panel
 PANEL_URL_PATH: Final = "ramses-rf"
 PANEL_TITLE: Final = "RAMSES RF UI"
@@ -57,8 +53,9 @@ PANEL_FILE: Final = "ramses-extras-panel.js"
 # The RAMSES RF icon set (``ramses:logo``), for the sidebar and the
 # dashboard.
 ICONS_FILE: Final = "ramses-rf-ui-icons.js"
-# The dashboard card and strategy.
-CARDS_FILE: Final = "ramses-rf-ui-cards.js"
+# The dashboard card of the heating, and its dashboard strategy.
+CARD_FILE: Final = "ramses-rf-ui-card.js"
+DASHBOARD_FILE: Final = "ramses-rf-ui-dashboard.js"
 # Under /api/ so the frontend's service worker never caches it.
 STATIC_URL: Final = "/api/ramses_extras/ramses_rf_ui/static"
 

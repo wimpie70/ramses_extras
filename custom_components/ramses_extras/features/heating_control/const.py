@@ -3,10 +3,10 @@
 #
 """Constants for the Heating Control feature.
 
-The switch of the heating: its part of the RAMSES RF UI, and the
-dashboard card with its dashboard strategy. All of it is in the
-``ramses_rf_ui`` feature, which is always on and looks whether this one
-is. The faked sensors go on sending without it.
+The switch of the heating. Its options (``FEATURE_PARTS``) turn on or off its
+page in the RAMSES RF UI, the dashboard card and the dashboard, each by
+itself. All of it is in the ``ramses_rf_ui`` feature, which is always on
+and looks whether this one is. The faked sensors go on sending without it.
 
 :platform: Home Assistant
 :feature: Heating Control
@@ -15,9 +15,6 @@ is. The faked sensors go on sending without it.
 from typing import Any, Final
 
 DOMAIN: Final = "heating_control"
-
-# Feature option (in the Ramses Extras config entry options).
-OPT_CARD: Final = "ramses_rf_ui_card"
 
 # The feature creates no entities, cards or websocket commands itself.
 FEATURE_DEFINITION: dict[str, Any] = {

@@ -3211,6 +3211,11 @@ export const HOME_STYLE = `
   .ok-note { margin: 0; font-size: 12px; color: var(--success-color, #43a047); }
   .name-row { display: flex; gap: 8px; }
   .name-row input { flex: 1; min-width: 0; }
+  .dialog .tick {
+    flex-direction: row; align-items: center; gap: 12px;
+    padding: 6px 0; font-size: 14px; cursor: pointer;
+  }
+  .dialog .tick input { flex: none; width: 20px; height: 20px; margin: 0; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .dialog-actions button {
     font: inherit; padding: 6px 16px; border-radius: 18px; cursor: pointer;

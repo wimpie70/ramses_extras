@@ -13,9 +13,14 @@ from custom_components.ramses_extras.features.heating_control.config_flow import
 from custom_components.ramses_extras.features.heating_control.const import (
     DOMAIN,
     FEATURE_DEFINITION,
-    OPT_CARD,
 )
-from custom_components.ramses_extras.features.ramses_rf_ui import const as rf_ui
+
+# The page, the card and the dashboard. By name: they are saved like this.
+PAGE, CARD, DASHBOARD = PARTS = (
+    "heating_control_page",
+    "ramses_rf_ui_card",
+    "heating_control_dashboard",
+)
 
 
 def _flow(options: dict[str, object]) -> MagicMock:
@@ -28,8 +33,14 @@ def _flow(options: dict[str, object]) -> MagicMock:
 
 
 async def test_step_shows_what_is_saved() -> None:
-    # Arrange: on until the user says so
-    for options, value in (({}, True), ({OPT_CARD: False}, False)):
+    # Arrange: all on until the user says so, each by itself
+    for options, page, card, dashboard in (
+        ({}, True, True, True),
+        ({CARD: False}, True, False, True),
+        ({PAGE: False}, False, True, True),
+        ({DASHBOARD: False}, True, True, False),
+        ({PAGE: False, CARD: False, DASHBOARD: False}, False, False, False),
+    ):
         flow = _flow(options)
 
         # Act
@@ -38,23 +49,30 @@ async def test_step_shows_what_is_saved() -> None:
         # Assert
         form = result["form"]
         assert form["step_id"] == "feature_heating_control"
-        assert form["data_schema"]({}) == {OPT_CARD: value}
+        assert form["data_schema"]({}) == {
+            PAGE: page,
+            CARD: card,
+            DASHBOARD: dashboard,
+        }
         assert "Heating Control" in form["description_placeholders"]["info"]
         flow._refresh_config_entry.assert_called_once_with(flow.hass)
 
 
 async def test_step_saves_and_returns_to_the_menu() -> None:
     # Arrange
-    flow = _flow({"other": 1})
+    for off in PARTS:
+        chosen = {part: part != off for part in PARTS}
+        flow = _flow({"other": 1})
 
-    # Act
-    result = await async_step_heating_control_config(flow, {OPT_CARD: False})
+        # Act
+        result = await async_step_heating_control_config(flow, chosen)
 
-    # Assert: other options kept
-    assert result == {"menu": True}
-    flow.hass.config_entries.async_update_entry.assert_called_once_with(
-        flow._config_entry, options={"other": 1, OPT_CARD: False}
-    )
+        # Assert: other options kept
+        assert result == {"menu": True}
+        flow.hass.config_entries.async_update_entry.assert_called_once_with(
+            flow._config_entry,
+            options={"other": 1, **chosen},
+        )
 
 
 async def test_step_without_refresh_helper() -> None:
@@ -81,19 +99,14 @@ async def test_the_menu_entry_opens_and_saves_the_settings() -> None:
 
     # Act
     form = await flow.async_step_feature_heating_control()
-    await flow.async_step_feature_heating_control({OPT_CARD: False})
+    await flow.async_step_feature_heating_control({CARD: False})
 
     # Assert
     assert form["step_id"] == "feature_heating_control"
-    assert form["data_schema"]({}) == {OPT_CARD: True}
+    assert form["data_schema"]({}) == dict.fromkeys(PARTS, True)
     hass.config_entries.async_update_entry.assert_called_once_with(
-        entry, options={OPT_CARD: False}
+        entry, options={PAGE: True, CARD: False, DASHBOARD: True}
     )
-
-
-def test_the_card_that_is_shown_is_the_one_that_is_switched() -> None:
-    # The page and this feature each have the name of the option
-    assert rf_ui.OPT_CARD == OPT_CARD
 
 
 def test_the_texts() -> None:
@@ -106,7 +119,10 @@ def test_the_texts() -> None:
         steps = json.loads(text)["options"]["step"]
 
         # Assert: also in the menu, and nothing is left of the page itself
-        assert set(steps["feature_heating_control"]["data"]) == {OPT_CARD}
+        settings = steps["feature_heating_control"]["data"]
+        assert tuple(settings) == PARTS
+        # What is asked when it is turned on has the same words
+        assert steps["choose_parts"]["data"] == settings
         menu = steps["main_menu"]["menu_options"]
         assert menu["feature_heating_control"].endswith(": Heating Control")
         assert "ramses_rf_ui_sidebar" not in text

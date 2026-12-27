@@ -1775,7 +1775,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     // it has no heating systems, and there is a fan to show instead.
     const ventOnly =
       Array.isArray(systems) && systems.length === 0 && fans.length > 0;
-    // The heating is also a feature that can be off.
+    // The heating is a feature that can be off, and so can its page.
     const heating = !ventOnly && this._tree?.heating_enabled !== false;
     return [
       ...(heating ? ["home"] : []),

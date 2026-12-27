@@ -66,6 +66,15 @@
         "title": "Enable/Disable Features",
         "description": "{info}"
       },
+      "choose_parts": {
+        "title": "What do you want to see?",
+        "description": "You can change this later, in the settings of the feature.",
+        "data": {
+          "heating_control_page": "Heating page in the RAMSES RF UI",
+          "ramses_rf_ui_card": "Heating card for Home Assistant dashboards",
+          "heating_control_dashboard": "Heating dashboard in Home Assistant"
+        }
+      },
       "advanced_settings": {
         "title": "Advanced Settings",
         "description": "Configure integration-level debug settings.\n\nFrontend log level controls browser console logging for Ramses Extras cards/editors.\nLog level controls the backend Python logging level for the Ramses Extras integration.",
@@ -78,7 +87,9 @@
         "title": "Heating Control",
         "description": "{info}",
         "data": {
-          "ramses_rf_ui_card": "Offer the dashboard card and dashboard"
+          "heating_control_page": "Heating page in the RAMSES RF UI",
+          "ramses_rf_ui_card": "Heating card for Home Assistant dashboards",
+          "heating_control_dashboard": "Heating dashboard in Home Assistant"
         }
       },
       "feature_ramses_debugger": {

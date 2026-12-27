@@ -26,6 +26,7 @@ from .const import (
     CONF_NAME,
     DOMAIN,
     FEATURE_ID_HEATING_CONTROL,
+    FEATURE_PARTS,
     GITHUB_WIKI_URL,
     INTEGRATION_DIR,
 )
@@ -354,6 +355,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             assert self._pending_data is not None
             self._pending_data["enabled_features_old"] = current_features
             self._pending_data["enabled_features_new"] = staged_enabled_features
+            self._pending_data["options"] = {}
             self._feature_changes_detected = staged_enabled_features != current_features
 
             # Check if device_simulator is being newly enabled
@@ -364,7 +366,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 # Device simulator is being newly enabled - show warning first
                 return await self.async_step_device_simulator_warning()
 
-            return await self.async_step_confirm()
+            return await self.async_step_choose_parts()
 
         # Build feature selection schema
         schema = helper.get_feature_selection_schema(enabled_features)
@@ -376,6 +378,44 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             step_id="features",
             data_schema=schema,
             description_placeholders={"info": info_text},
+        )
+
+    async def async_step_choose_parts(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask what to show of the features that are being turned on.
+
+        Only of those that have a choice; without them it goes on to the
+        confirmation, which also saves what is chosen here.
+        """
+        pending = self._pending_data or {}
+        old = pending.get("enabled_features_old", {})
+        new = pending.get("enabled_features_new", {})
+        parts = [
+            option
+            for feature_id, options in FEATURE_PARTS.items()
+            if new.get(feature_id) and not old.get(feature_id)
+            for option in options
+        ]
+        if user_input is not None:
+            pending["options"] = {
+                option: bool(user_input.get(option, True)) for option in parts
+            }
+        if user_input is not None or not parts:
+            return await self.async_step_confirm()
+
+        saved = self._config_entry.options
+        return self.async_show_form(
+            step_id="choose_parts",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Optional(
+                        option, default=bool(saved.get(option, True))
+                    ): bool
+                    for option in parts
+                }
+            ),
+            last_step=False,
         )
 
     async def async_step_device_simulator_warning(
@@ -399,8 +439,8 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 return await self.async_step_features()
 
             if acknowledge:
-                # User acknowledged the warning - proceed to confirm step
-                return await self.async_step_confirm()
+                # User acknowledged the warning - proceed
+                return await self.async_step_choose_parts()
 
             # Should not reach here, but default to back if no acknowledgment
             return await self.async_step_features()
@@ -1021,7 +1061,10 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                     }
                 new_data["device_feature_matrix"] = device_feature_matrix
 
-                new_options = dict(self._config_entry.options)
+                new_options = {
+                    **self._config_entry.options,
+                    **pending.get("options", {}),
+                }
 
                 # Sync enabled_features to options.ramses_extras.enabled_features
                 if "ramses_extras" not in new_options:

@@ -1,21 +1,11 @@
 /* global URL */
 /**
- * RAMSES RF for Home Assistant dashboards. Loaded on every page.
- *
- * - Card `custom:ramses-rf-ui-home-card`: the panel's Home view on any
- *   dashboard. Options: `controller` (one controller id; default all),
- *   `show_other_devices` (default true), `show_ventilation` (default
- *   true), `title`, `phone_columns` (zones
- *   per row on a phone-width card: 2, the default, or 1),
- *   `controller_buttons` (default true: with more controllers, buttons to
- *   pick one).
- * - Dashboard strategy `custom:ramses-rf-ui`: Settings -> Dashboards ->
- *   Add dashboard -> "RAMSES RF UI". One view for all controllers, plus a
- *   view per controller when there is more than one.
+ * The view of the heating for a dashboard: the element of the card
+ * (ramses-rf-ui-card.js) and of the views of the ready-made dashboard
+ * (ramses-rf-ui-dashboard.js). Each of those has a switch of its own, so
+ * nothing is defined here.
  */
 
-const CARD = "ramses-rf-ui-home-card";
-const STRATEGY = "ramses-rf-ui";
 const TREE_REFRESH_MS = 60000;
 
 const {
@@ -26,7 +16,6 @@ const {
   openItem,
   bindHomeControls,
   homeBusy,
-  systemName,
   Drawer,
   PacketLights,
   ReloadWait,
@@ -43,7 +32,7 @@ const {
 /** The controller/zone/device tree, shared by all cards on a page. */
 let treeCache = null;
 let treePromise = null;
-const loadTree = (hass, force = false) => {
+export const loadTree = (hass, force = false) => {
   // Half the time of the timer: it runs a little before the tree is a full
   // period old, and that must be a real refresh.
   const fresh = treeCache && Date.now() - treeCache.at < TREE_REFRESH_MS / 2;
@@ -62,7 +51,7 @@ const loadTree = (hass, force = false) => {
   return treePromise;
 };
 
-class RamsesRfUiHomeCard extends HTMLElement {
+export class RamsesRfUiHomeCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -275,65 +264,3 @@ const CARD_STYLE = `
     :host([page]) .content { padding: 8px 10px; }
   }
 `;
-
-/** Dashboard strategy: a RAMSES RF UI dashboard, built from the tree. */
-class RamsesRfUiDashboardStrategy extends HTMLElement {
-  static async generate(config, hass) {
-    let tree = { systems: [], other_devices: [] };
-    try {
-      tree = await loadTree(hass, true);
-    } catch {
-      // An empty dashboard still shows the card's own error.
-    }
-    const card = (extra = {}) => ({ type: `custom:${CARD}`, ...extra });
-    // A panel view: the card over the whole page. In a sections view the one
-    // section would be a single column, as wide as a phone on any screen.
-    const view = (title, path, viewCard, icon) => ({
-      title,
-      path,
-      icon,
-      type: "panel",
-      cards: [viewCard],
-    });
-    // The tabs of the dashboard pick the controller.
-    const views = [
-      view("Home", "home", card({ controller_buttons: false }), "ramses:logo"),
-    ];
-    if (tree.systems.length > 1) {
-      for (const sys of tree.systems) {
-        views.push(
-          view(
-            systemName(hass, sys),
-            sys.id.replace(/[^0-9a-z]/gi, "_"),
-            card({ controller: sys.id }),
-          ),
-        );
-      }
-    }
-    return { title: config?.title || "RAMSES RF UI", views };
-  }
-}
-
-if (!customElements.get(CARD)) {
-  customElements.define(CARD, RamsesRfUiHomeCard);
-  window.customCards = window.customCards || [];
-  window.customCards.push({
-    type: CARD,
-    name: "RAMSES RF UI home",
-    description:
-      "Controllers, zones and their devices, with temperatures and heat demand.",
-    preview: false,
-  });
-}
-
-const STRATEGY_TAG = `ll-strategy-dashboard-${STRATEGY}`;
-if (!customElements.get(STRATEGY_TAG)) {
-  customElements.define(STRATEGY_TAG, RamsesRfUiDashboardStrategy);
-  window.customStrategies = window.customStrategies || [];
-  window.customStrategies.push({
-    type: STRATEGY,
-    strategyType: "dashboard",
-    name: "RAMSES RF UI",
-    description: "A dashboard of your RAMSES RF heating systems.",
-  });
-}

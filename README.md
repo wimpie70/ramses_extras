@@ -535,16 +535,20 @@ settings of the panel, or in _Ramses Extras → Configure_. The heating is the f
 - everything else is, and faked sensors go on sending their temperature.
 
 The overview has a faint example of each feature that is off: what it looks like, with
-made-up values, and a button to turn it on. A feature that asks something first, such as
-the Device Simulator, opens the settings instead. Once a feature is on or there is a fan,
-**Show examples** hides them all when unticked. The settings have the same tick, and it is
-kept in the browser. The boxes of what is on have the same kind of picture faint behind
-them: only to look at, also with made-up values.
+made-up values, and a button to turn it on. Heating Control then asks what you want to
+see of it. The Device Simulator opens the settings instead, as it asks for a confirmation.
+Once a feature is on or there is a fan, **Show examples** hides them all when unticked.
+The settings have the same tick, and it is kept in the browser. The boxes of what is on
+have the same kind of picture faint behind them: only to look at, also with made-up values.
 
-The settings of Heating Control turn just the card and the dashboard on or off (on as
-long as you do not change it). Changes apply without a restart. In older versions the
-RAMSES RF UI was a feature that could be off: who had it on has Heating Control on after
-the update, for the others it is off.
+Heating Control has three switches of its own: the Heating page of the panel, the card
+for Home Assistant dashboards, and the Home Assistant dashboard. All three are on as long
+as you do not change them. They are asked when you turn Heating Control on, and are in its
+settings after that. Changes apply without a restart; load a page that is open in the
+browser again after one.
+
+In older versions the RAMSES RF UI was a feature that could be off: who had it on has
+Heating Control on after the update, for the others it is off.
 
 A standard `ramses_cc` is all it needs; Devices uses its passive device scan
 (`ramses_cc` _Advanced features_).

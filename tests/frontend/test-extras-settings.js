@@ -53,6 +53,14 @@ const FEATURE_OPTIONS = [
 ];
 const field = (name, value, more = {}) => ({ name, optional: true, default: value, ...more });
 const select = (options, more = {}) => ({ selector: { select: { options, ...more } } });
+/** What to show of the heating: the page, the card and the dashboard. */
+const PARTS = ['heating_control_page', 'ramses_rf_ui_card', 'heating_control_dashboard'];
+const PART_NAMES = [
+  'Heating page in the RAMSES RF UI',
+  'Heating card for Home Assistant dashboards',
+  'Heating dashboard in Home Assistant',
+];
+const partsForm = () => PARTS.map((name) => field(name, saved[name] ?? true, { type: 'boolean' }));
 const extrasForm = (id) => {
   if (id === 'features')
     return [field('features', [...on], select(FEATURE_OPTIONS, { multiple: true }))];
@@ -66,8 +74,7 @@ const extrasForm = (id) => {
       field('ramses_debugger_log_path', saved.path, { type: 'string' }),
       field(POLL, saved[POLL], { type: 'integer', valueMin: 250, valueMax: 60000 }),
     ];
-  if (id === 'feature_heating_control')
-    return [field('ramses_rf_ui_card', true, { type: 'boolean' })];
+  if (id === 'feature_heating_control') return partsForm();
   return [];
 };
 const menuOf = (domain) =>
@@ -102,12 +109,18 @@ const answer = (flow, body) => {
     return form(id, extrasForm(id));
   }
   if (domain === 'ramses_cc') return { type: 'create_entry' };
-  if (flow.step === 'features') {
-    flow.features = body.features;
-    if (body.features.includes('device_simulator'))
-      return form('device_simulator_warning', [field('acknowledge', false, { type: 'boolean' })]);
+  if (flow.step === 'features' || flow.step === 'choose_parts') {
+    if (flow.step === 'choose_parts') flow.parts = body;
+    else {
+      Object.assign(flow, { features: body.features, parts: {} });
+      if (body.features.includes('device_simulator'))
+        return form('device_simulator_warning', [field('acknowledge', false, { type: 'boolean' })]);
+      if (flow.features.includes('heating_control') && !on.has('heating_control'))
+        return form('choose_parts', partsForm(), { last_step: false });
+    }
+    const { features } = flow;
     const lines = FEATURE_OPTIONS.filter(
-      ({ value }) => on.has(value) !== body.features.includes(value)
+      ({ value }) => on.has(value) !== features.includes(value)
     ).map(
       ({ value, label }) =>
         `- ${label.split(' - ')[0]} (${value}): ${on.has(value) ? 'DISABLED' : 'ENABLED'}`
@@ -117,6 +130,7 @@ const answer = (flow, body) => {
   if (flow.step === 'confirm') {
     if (String(flow.features) !== String([...on])) modified += 1;
     on = new Set(flow.features);
+    saved = { ...saved, ...flow.parts };
   } else if (flow.step === 'feature_ramses_debugger') {
     if (body[POLL] < 250) throw refuse({ errors: { [POLL]: 'value must be at least 250' } });
     saved = { ...saved, path: body.ramses_debugger_log_path, [POLL]: body[POLL] };
@@ -215,6 +229,8 @@ const goBack = async (step = -1) => {
 const loads = () => hass.callWS.mock.calls.filter(([m]) => m.type.endsWith('tree')).length;
 
 const open = async ({ hash = '' } = {}) => {
+  // One at a time, as in a browser: it listens to Back until it is gone.
+  panel?.disconnectedCallback();
   const Panel = customElements.get('ramses-extras-panel');
   panel = new Panel();
   // The suite setup mocks the shadow root: use a real element.
@@ -432,9 +448,17 @@ describe('The list of the settings', () => {
       await choose();
       fill('features', ['hvac_fan_card', 'heating_control']);
       await click(save());
+      // What to show of it, all of it on.
+      expect(heading()).toBe('What do you want to see?');
+      expect($$('.settings .field-name').map(words)).toEqual(PART_NAMES);
+      expect(PARTS.map(valueOf)).toEqual([true, true, true]);
+      fill('heating_control_dashboard', false);
+      await click(save());
+      expect(on.has('heating_control')).toBe(false);
       // Once more, to confirm.
       await click(save());
       expect(on.has('heating_control')).toBe(true);
+      expect(PARTS.map((part) => saved[part])).toEqual([true, true, false]);
       know();
       await click(tab('overview'));
       await wait(1100);
@@ -446,6 +470,99 @@ describe('The list of the settings', () => {
       const button = (feature) => $(`[data-turn-on="${feature}"]`);
       const problem = () => $('main .error');
       const HEAT = 'heating_control';
+      const asked = () => $('.overlay .dialog');
+      const ticks = () => $$('.dialog input');
+      const answerWith = (text) => click($$('.dialog button').find((el) => words(el) === text));
+      /** Press the button, and leave everything on. */
+      const turnOn = async () => {
+        await click(button(HEAT));
+        await answerWith('Turn on');
+      };
+
+      test('and asks what to show of the heating', async () => {
+        await open();
+        await click(button(HEAT));
+        expect(words($('.dialog h2'))).toBe('Turn on Heating Control');
+        expect(ticks().map((el) => words(el.parentElement))).toEqual(PART_NAMES);
+        expect(ticks().map((el) => el.checked)).toEqual([true, true, true]);
+        expect(on.has(HEAT)).toBe(false);
+
+        // Another state comes in: what was picked stays.
+        ticks()[1].checked = false;
+        ticks()[1].dispatchEvent(new window.Event('change'));
+        panel.hass = { ...hass, states: { 'sensor.other': { state: '1' } } };
+        panel._render();
+        await wait(1100);
+        expect(ticks().map((el) => el.checked)).toEqual([true, false, true]);
+
+        await answerWith('Turn on');
+        expect(asked()).toBeNull();
+        expect(on.has(HEAT)).toBe(true);
+        expect(PARTS.map((part) => saved[part])).toEqual([true, false, true]);
+        expect(words(button(HEAT))).toBe('Turning on…');
+        expect(flows.size).toBe(0);
+      });
+
+      test.each([
+        ['Cancel', () => answerWith('Cancel')],
+        ['a click beside it', () => click($('.overlay'))],
+        [
+          'Escape',
+          async () => {
+            window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+            await wait();
+          },
+        ],
+      ])('and nothing has changed after %s', async (_name, cancel) => {
+        await open();
+        await click(button(HEAT));
+        // In the dialog itself: that is not beside it.
+        await click($('.dialog h2'));
+        expect(asked()).not.toBeNull();
+        await cancel();
+        expect(asked()).toBeNull();
+        expect([...on]).toEqual(['hvac_fan_card']);
+        expect(modified).toBe(100);
+        expect(flows.size).toBe(0);
+        expect(problem()).toBeNull();
+        // Still on the overview, and it can be pressed again.
+        expect(window.location.hash).not.toBe('#settings');
+        expect(words(button(HEAT))).toBe('Turn on');
+        expect(button(HEAT).disabled).toBe(false);
+        await turnOn();
+        expect(on.has(HEAT)).toBe(true);
+      });
+
+      test('and the question is gone when the page is left', async () => {
+        await open();
+        await click(button(HEAT));
+        await click(tab('devices'));
+        expect(asked()).toBeNull();
+        expect(flows.size).toBe(0);
+        await click(tab('overview'));
+        expect(asked()).toBeNull();
+        expect(button(HEAT).disabled).toBe(false);
+
+        // Before it was even asked: not on another page, which goes on.
+        button(HEAT).click();
+        await click(tab('devices'));
+        expect(asked()).toBeNull();
+        expect(panel._openDialog()).toBeFalsy();
+        expect(flows.size).toBe(0);
+        await click(tab('overview'));
+        expect(asked()).toBeNull();
+
+        // Another page of Home Assistant.
+        await click(button(HEAT));
+        expect(flows.size).toBe(1);
+        panel.disconnectedCallback();
+        await wait();
+        expect(flows.size).toBe(0);
+        panel.connectedCallback();
+        await wait();
+        expect(asked()).toBeNull();
+        expect(on.has(HEAT)).toBe(false);
+      });
 
       test('with those that were on, and leaves nothing open', async () => {
         await open();
@@ -454,6 +571,7 @@ describe('The list of the settings', () => {
         expect(words(button(HEAT))).toBe('Turning on…');
         expect($$('[data-turn-on]').every((b) => b.disabled)).toBe(true);
         await wait();
+        await answerWith('Turn on');
         expect([...on].sort()).toEqual([HEAT, 'hvac_fan_card']);
         expect(started).toEqual(['ramses_extras']);
         expect(flows.size).toBe(0);
@@ -479,6 +597,8 @@ describe('The list of the settings', () => {
       test('the debugger too', async () => {
         await open();
         await click(button('ramses_debugger'));
+        // Nothing to choose of this one.
+        expect(asked()).toBeNull();
         expect([...on].sort()).toEqual(['hvac_fan_card', 'ramses_debugger']);
         know();
         tree.debugger = { errors: 0, warnings: 0, messages: 1 };
@@ -491,7 +611,7 @@ describe('The list of the settings', () => {
         await choose();
         expect(labels()).not.toContain(HEATING);
         await click(tab('overview'));
-        await click(button(HEAT));
+        await turnOn();
         know();
         await wait(4000);
         await click(gear());
@@ -509,7 +629,7 @@ describe('The list of the settings', () => {
         expect(on.has(HEAT)).toBe(false);
 
         down = [];
-        await click(button(HEAT));
+        await turnOn();
         expect(problem()).toBeNull();
         expect(on.has(HEAT)).toBe(true);
       });
@@ -544,6 +664,9 @@ describe('The list of the settings', () => {
       test('can be pressed again when it does not come', async () => {
         await open();
         await click(button(HEAT));
+        // The time to think about the question does not count.
+        await wait(80000);
+        await answerWith('Turn on');
         await wait(50000);
         expect(button(HEAT).disabled).toBe(true);
         await wait(45000);
@@ -717,20 +840,22 @@ describe('A section of Ramses Extras', () => {
     expect([...flows.values()].at(-1).features).toEqual(['hvac_fan_card', 'ramses_debugger']);
   });
 
-  test('of the heating has one switch: with its name, without an introduction', async () => {
+  test('of the heating has three switches: with their names, without an introduction', async () => {
     await openSection(HEATING);
     expect(started.at(-1)).toBe('ramses_extras');
     expect([...flows.values()].at(-1).step).toBe('feature_heating_control');
     expect(heading()).toBe(HEATING);
     expect($('.settings .description')).toBeNull();
-    // Without it nobody knows what the switch is for.
-    expect($$('.settings .field-name').map(words)).toEqual([
-      'Offer the dashboard card and dashboard',
-    ]);
-    fill('ramses_rf_ui_card', false);
-    await click(tab('home'));
-    expect(words(dialog())).toContain('Changed in Heating Control, but not saved yet:');
-    await say('Discard');
+    // Without them nobody knows what the switches are for.
+    expect($$('.settings .field-name').map(words)).toEqual(PART_NAMES);
+    for (const [i, part] of PARTS.entries()) {
+      await openSection(HEATING);
+      fill(part, false);
+      await click(tab('home'));
+      expect(words(dialog())).toContain('Changed in Heating Control, but not saved yet:');
+      expect(changes()).toEqual([PART_NAMES[i]]);
+      await say('Discard');
+    }
   });
 
   test('that cannot be opened says so, and does not keep asking', async () => {

@@ -40,6 +40,20 @@ FEATURE_ID_hello_world = "hello_world"
 # Part of Ramses Extras itself: always on, and not in the list of features.
 ALWAYS_ON_FEATURES = (FEATURE_ID_DEFAULT, FEATURE_ID_RAMSES_RF_UI)
 
+# What a feature shows, each with a switch of its own: an option of the
+# config entry, on until it is turned off. They are in the settings of the
+# feature, and are asked when the feature is turned on.
+OPT_HEATING_PAGE = "heating_control_page"
+OPT_HEATING_CARD = "ramses_rf_ui_card"
+OPT_HEATING_DASHBOARD = "heating_control_dashboard"
+FEATURE_PARTS: dict[str, tuple[str, ...]] = {
+    FEATURE_ID_HEATING_CONTROL: (
+        OPT_HEATING_PAGE,
+        OPT_HEATING_CARD,
+        OPT_HEATING_DASHBOARD,
+    ),
+}
+
 # Event system constants
 EVENT_DEVICE_READY_FOR_ENTITIES = "ramses_device_ready_for_entities"
 EVENT_DEVICES_UPDATED = "ramses_extras_devices_updated"

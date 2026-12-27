@@ -1,4 +1,4 @@
-"""Options of the Heating Control feature: the dashboard card."""
+"""Options of the Heating Control feature: what to show of it."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from typing import Any
 
 import probatio
 
-from ...const import AVAILABLE_FEATURES
-from .const import DOMAIN, OPT_CARD
+from ...const import AVAILABLE_FEATURES, FEATURE_PARTS
+from .const import DOMAIN
 
 
 async def async_step_heating_control_config(
@@ -16,9 +16,9 @@ async def async_step_heating_control_config(
     flow: Any,
     user_input: dict[str, Any] | None,
 ) -> Any:
-    """Show and save the switch of the Heating Control feature.
+    """Show and save the switches of the Heating Control feature.
 
-    The dashboard card is on by default.  Saving returns to the main menu.
+    All are on by default.  Saving returns to the main menu.
 
     :param flow: The Ramses Extras options flow.
     :type flow: RamsesExtrasOptionsFlowHandler
@@ -33,16 +33,22 @@ async def async_step_heating_control_config(
 
     entry = flow._config_entry  # noqa: SLF001
     if user_input is not None:
-        card = bool(user_input.get(OPT_CARD, True))
+        chosen = {
+            option: bool(user_input.get(option, True))
+            for option in FEATURE_PARTS[DOMAIN]
+        }
         flow.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, OPT_CARD: card}
+            entry, options={**entry.options, **chosen}
         )
         return await flow.async_step_main_menu()
 
-    card = bool(entry.options.get(OPT_CARD, True))
+    fields = {
+        probatio.Optional(option, default=bool(entry.options.get(option, True))): bool
+        for option in FEATURE_PARTS[DOMAIN]
+    }
     name = AVAILABLE_FEATURES.get(DOMAIN, {}).get("name", DOMAIN)
     return flow.async_show_form(
         step_id="feature_heating_control",
-        data_schema=probatio.Schema({probatio.Optional(OPT_CARD, default=card): bool}),
+        data_schema=probatio.Schema(fields),
         description_placeholders={"info": f"🖥️ **{name}**\n\nChoose what to show."},
     )

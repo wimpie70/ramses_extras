@@ -173,6 +173,100 @@ class TestRamsesExtrasOptionsFlowHandler:
         staged = flow._pending_data["enabled_features_new"]
         assert {name for name, on in staged.items() if on} == set(always_on)
 
+    @staticmethod
+    def _turning_on(hass, *on, **options):
+        """Return a flow, and the entry with these features on."""
+        entry = MagicMock()
+        entry.data = {
+            CONF_ENABLED_FEATURES: {"default": True, **dict.fromkeys(on, True)}
+        }
+        entry.options = options
+        flow = RamsesExtrasOptionsFlowHandler(entry)
+        flow.hass = hass
+        return flow, entry
+
+    @pytest.mark.asyncio
+    async def test_turning_on_asks_what_to_show_of_it(self, hass):
+        """Only of what is being turned on, and only when it has a choice."""
+        heating = ["heating_control_page", "ramses_rf_ui_card"]
+        heating += ["heating_control_dashboard"]
+        for on, chosen, asked in (
+            ([], ["heating_control"], heating),
+            (["hvac_fan_card"], ["hvac_fan_card", "heating_control"], heating),
+            ([], ["ramses_debugger", "hvac_fan_card"], None),
+            (["heating_control"], ["heating_control", "hvac_fan_card"], None),
+            (["heating_control"], [], None),
+        ):
+            flow, _ = self._turning_on(hass, *on)
+            with patch.object(flow, "_refresh_config_entry"):
+                form = await flow.async_step_features({"features": chosen})
+            assert form["step_id"] == ("choose_parts" if asked else "confirm")
+            if asked:
+                # All on, in the order of the page, the card, the dashboard
+                assert form["data_schema"]({}) == dict.fromkeys(asked, True)
+                assert list(form["data_schema"]({})) == asked
+                assert form["last_step"] is False
+
+    @pytest.mark.asyncio
+    async def test_what_is_chosen_is_saved_with_the_feature(self, hass):
+        """Not before it is confirmed, and next to the other options."""
+        flow, entry = self._turning_on(hass, other=1, ramses_rf_ui_card=False)
+        with (
+            patch.object(flow, "_refresh_config_entry"),
+            patch.object(hass.config_entries, "async_update_entry") as update,
+            patch(
+                "custom_components.ramses_extras.config_flow._manage_cards_config_flow"
+            ),
+        ):
+            form = await flow.async_step_features({"features": ["heating_control"]})
+            # What was saved before it was turned off is what is asked
+            assert form["data_schema"]({})["ramses_rf_ui_card"] is False
+            confirm = await flow.async_step_choose_parts(
+                {"heating_control_page": False, "ramses_rf_ui_card": True}
+            )
+            assert confirm["step_id"] == "confirm"
+            update.assert_not_called()
+
+            await flow.async_step_confirm({})
+        saved = update.call_args.kwargs
+        assert saved["data"][CONF_ENABLED_FEATURES]["heating_control"] is True
+        options = saved["options"]
+        assert options["other"] == 1
+        assert options["heating_control_page"] is False
+        assert options["ramses_rf_ui_card"] is True
+        assert options["heating_control_dashboard"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_choice_for_what_stays_off_is_not_saved(self, hass):
+        """The list of features was sent again, without the heating."""
+        flow, _ = self._turning_on(hass)
+        with (
+            patch.object(flow, "_refresh_config_entry"),
+            patch.object(hass.config_entries, "async_update_entry") as update,
+            patch(
+                "custom_components.ramses_extras.config_flow._manage_cards_config_flow"
+            ),
+        ):
+            await flow.async_step_features({"features": ["heating_control"]})
+            await flow.async_step_choose_parts({"heating_control_page": False})
+            await flow.async_step_features({"features": ["hvac_fan_card"]})
+            await flow.async_step_confirm({})
+        assert "heating_control_page" not in update.call_args.kwargs["options"]
+
+    @pytest.mark.asyncio
+    async def test_the_choice_comes_after_the_warning_of_the_simulator(self, hass):
+        """With both turned on, neither question is skipped."""
+        flow, _ = self._turning_on(hass)
+        with patch.object(flow, "_refresh_config_entry"):
+            warning = await flow.async_step_features(
+                {"features": ["device_simulator", "heating_control"]}
+            )
+            assert warning["step_id"] == "device_simulator_warning"
+            form = await flow.async_step_device_simulator_warning(
+                {"acknowledge": True, "action": "continue"}
+            )
+        assert form["step_id"] == "choose_parts"
+
     @pytest.mark.asyncio
     async def test_features_step(self, hass):
         """Test features selection step."""

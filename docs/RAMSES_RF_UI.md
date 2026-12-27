@@ -90,8 +90,23 @@ Extras → Configure**. Changes apply without a restart.
 - everything else is, and your [faked sensors](#faked-sensors) go on sending their
   temperature.
 
-Its own settings page has one switch, for just the card and the dashboard (on as long
-as you do not change it).
+When you turn it on, you are asked what you want to see. There is a tick for each, all
+on at first:
+
+| Tick                                           | What it is                                                                                            |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Heating page in the RAMSES RF UI**           | The tab **Heating** of the panel, and its box on the overview.                                        |
+| **Heating card for Home Assistant dashboards** | The [dashboard card](#the-dashboard-card), to put on a dashboard of your own.                         |
+| **Heating dashboard in Home Assistant**        | The ready-made [dashboard](#the-dashboard), in the list of **Settings → Dashboards → Add dashboard**. |
+
+Each works without the others: with only the card on, the panel has no Heating tab. You
+can change them later in the [settings](#settings), under **Heating Control**. After a
+change, load the pages of Home Assistant that are open in a browser again.
+
+<a href="ramses-rf-ui/heating-turn-on.png"><img src="ramses-rf-ui/heating-turn-on.png" width="900" alt="The question what to show of Heating Control, with three ticks and the buttons Cancel and Turn on"/></a>
+
+_The question on the overview. In the settings and in the Configure dialog of Home
+Assistant it is a step before the last one._
 
 > [!NOTE]
 > In older versions the RAMSES RF UI was a feature that could be off. If you had it
@@ -171,7 +186,8 @@ Else they are below the boxes:
 <a href="ramses-rf-ui/extras-examples.png"><img src="ramses-rf-ui/extras-examples.png" width="900" alt="The overview with four boxes, and below them the examples of the features that are off, with the tick Show examples"/></a>
 
 - **Turn on** turns the feature on at once, as the [settings](#settings) do. After some
-  seconds the example is gone, and what the feature adds is there.
+  seconds the example is gone, and what the feature adds is there. Of Heating Control it
+  first asks [what you want to see](#enabling); **Cancel** leaves it off.
 - **Turn on in the settings** is for a feature that asks you something first, as the
   Device Simulator does. It opens the list of features, where you tick it.
 - **Needs a fan** is there while no fan is found: you can turn the feature on, but it has
@@ -1258,6 +1274,9 @@ gets no view of its own until you add one (copy a view and set its card's
 view for other cards. To get the automatic dashboard back, add a new **RAMSES RF UI**
 dashboard.
 
+The copied views need the tick **Heating dashboard in Home Assistant** to stay on. If you
+took control in an older version, they need **Heating card for Home Assistant dashboards**.
+
 ---
 
 ## Refresh, caching and browser history
@@ -1324,8 +1343,8 @@ Assistant settings. You may have hidden it in your own sidebar: edit that in you
 Home Assistant profile.
 
 **The heating is gone from the panel, or the card from my dashboard.**
-The feature **Heating Control**, or its dashboard card, is off. Turn it on in the
-settings of the panel, see [Enabling](#enabling).
+The feature **Heating Control** is off, or the tick for its page, its card or its
+dashboard. Turn it on in the settings of the panel, see [Enabling](#enabling).
 
 **Which name wins: the schema name or the Home Assistant name?**
 The schema `_name` when there is one, else the Home Assistant name. A tag icon
