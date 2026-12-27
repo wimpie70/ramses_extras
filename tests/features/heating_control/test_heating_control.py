@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+from custom_components.ramses_extras.config_flow import RamsesExtrasOptionsFlowHandler
 from custom_components.ramses_extras.const import AVAILABLE_FEATURES
 from custom_components.ramses_extras.features import heating_control
 from custom_components.ramses_extras.features.heating_control.config_flow import (
@@ -66,6 +67,28 @@ async def test_step_without_refresh_helper() -> None:
 
     # Assert
     assert result["form"]["step_id"] == "feature_heating_control"
+
+
+async def test_the_menu_entry_opens_and_saves_the_settings() -> None:
+    # Arrange: the real options flow, with the entry that is picked in its menu
+    hass = MagicMock()
+    entry = MagicMock()
+    entry.data = {"enabled_features": {"heating_control": True}}
+    entry.options = {}
+    hass.config_entries.async_get_entry.return_value = entry
+    flow = RamsesExtrasOptionsFlowHandler(entry)
+    flow.hass = hass
+
+    # Act
+    form = await flow.async_step_feature_heating_control()
+    await flow.async_step_feature_heating_control({OPT_CARD: False})
+
+    # Assert
+    assert form["step_id"] == "feature_heating_control"
+    assert form["data_schema"]({}) == {OPT_CARD: True}
+    hass.config_entries.async_update_entry.assert_called_once_with(
+        entry, options={OPT_CARD: False}
+    )
 
 
 def test_the_card_that_is_shown_is_the_one_that_is_switched() -> None:
