@@ -1,5 +1,6 @@
 """Tests for the sidebar panel and dashboard card manager."""
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -335,6 +336,42 @@ async def test_the_sidebar_panel_shows_what_the_switch_says() -> None:
         extras.options = {OPT_EXTRAS: False}
         await web.async_sync()
         assert sidebar() == expected(PANEL_ELEMENT, PANEL_FILE)
+
+
+async def test_the_page_is_never_missing_when_the_switch_changes() -> None:
+    # Arrange: a browser that is on the page. It asks for the list of panels
+    # again on a change, and leaves for the default dashboard when the page is
+    # not in it
+    hass = _hass([_cc_entry()])
+    extras = _extras_entry()
+    web = RamsesRfUi(hass, extras)
+    seen: list[str | None] = []
+
+    async def browser() -> None:
+        """Look at the list whenever Home Assistant could answer."""
+        while True:
+            shown = hass.data[panel.frontend.DATA_PANELS].get(PANEL_URL_PATH)
+            seen.append(shown and shown.config["_panel_custom"]["name"])
+            await asyncio.sleep(0)
+
+    with (
+        patch.object(panel.frontend, "add_extra_js_url"),
+        patch.object(panel, "async_dispatcher_connect"),
+    ):
+        await web.async_start()
+        looking = asyncio.create_task(browser())
+        await asyncio.sleep(0)
+
+        # Act: on, and off again
+        for on in (True, False):
+            extras.options = {OPT_EXTRAS: on}
+            await web.async_sync()
+            await asyncio.sleep(0)
+        looking.cancel()
+
+    # Assert
+    assert None not in seen
+    assert list(dict.fromkeys(seen)) == [PANEL_ELEMENT, EXTRAS_ELEMENT]
 
 
 async def test_no_panel_without_the_sidebar_switch() -> None:

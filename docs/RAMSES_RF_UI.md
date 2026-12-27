@@ -917,6 +917,9 @@ turn on **Show all components in the sidebar panel** in the settings of the feat
 ([Enabling](#enabling)). **RAMSES RF UI** in the sidebar then shows this page. Turn
 it off, and it is the page of [The panel](#the-panel) again.
 
+If you have the page open when this switch changes, the other page takes its place at
+once and the settings close. That is not an error.
+
 <a href="ramses-rf-ui/extras-overview.png"><img src="ramses-rf-ui/extras-overview.png" width="900" alt="The overview: a bar with the gateways, tabs for Overview, Heating, Ventilation and Debugger under it, and a box for each component. The box of the heating has every zone with its temperature. The box of the debugger has a red edge"/></a>
 
 ### The overview
