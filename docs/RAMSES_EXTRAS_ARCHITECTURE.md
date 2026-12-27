@@ -822,12 +822,12 @@ This works best with a dedicated dashboard page.
 - **Architecture**: Event-driven backend with TrafficCollector, log parsing providers, and unified message API
 - **Features**:
   - **Traffic Analyzer**: Real-time monitoring of ramses_cc messages via add_msg_handler with device pair filtering, verb/code filtering, and cross-referencing to log entries
-  - **Log Explorer**: Advanced search and context extraction from Home Assistant logs with traceback highlighting and configurable context windows
+  - **Log Explorer**: Advanced search and context extraction from Home Assistant logs with traceback highlighting and configurable context windows. Without a log file (Home Assistant OS) `supervisor_log.py` reads the log from the Supervisor, with the client of Home Assistant (`get_supervisor_client`), and keeps the entries of our integrations; the file ids are `supervisor` and `supervisor_restarts`, the second one with the restarts of Home Assistant in it
   - **Packet Log Explorer**: Deep packet-level analysis with parsed payload display and message normalization
   - **Unified Messages API**: Single WebSocket endpoint (`messages/get_messages`) that aggregates data from traffic buffer, packet logs, and HA logs with deduplication
 - **WebSocket Commands**:
   - `traffic/get_stats`, `traffic/reset_stats` - Real-time traffic aggregation
-  - `log/list_files`, `log/get_tail`, `log/search` - Log file exploration
+  - `log/list_files`, `log/get_tail`, `log/search`, `log/get_lines` - Log exploration; for the Supervisor log `get_tail` with `held` moves over the lines that were read last
   - `messages/get_messages` - Unified message retrieval from multiple sources
 - **Platforms**: No direct entities (debugging-focused feature with UI cards only)
 - **Key Capabilities**:
