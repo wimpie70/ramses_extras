@@ -157,7 +157,13 @@ class TransportMonitor:
         self._ensure_msg_handler(None)
 
     def _ensure_msg_handler(self, client: Any | None) -> None:
-        if client is self._client:
+        # Same client is only a no-op when the handler is still attached.
+        # stop_monitoring() unsubscribes without clearing _client, so a
+        # restart with an unchanged client object must re-register —
+        # otherwise the monitor runs deaf for the rest of the boot.
+        if client is self._client and (
+            client is None or self._msg_handler_unsub is not None
+        ):
             return
 
         if self._msg_handler_unsub:
@@ -271,7 +277,17 @@ class TransportMonitor:
 
         self._refresh_coordinator()
 
-        if not self._is_transport_active():
+        # Gate on the same truth the monitor loop uses: the ramses_cc
+        # pool health entity first, the internal transport inspection
+        # only when the entity is unavailable.  Using the fallback
+        # unconditionally blocked re-online whenever it misread the
+        # pool architecture (e.g. callback-driven MQTT children), even
+        # while the loop itself reported "Global transport active".
+        pool_state = self._get_pool_status_from_entity()
+        transport_active = (
+            pool_state if pool_state is not None else self._is_transport_active()
+        )
+        if not transport_active:
             return
 
         self._last_device_reply_times[normalized_device_id] = time.time()

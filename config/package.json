@@ -52,7 +52,8 @@
       "!<rootDir>/custom_components/**/*..test.js"
     ],
     "moduleNameMapper": {
-      "^@/(.*)$": "<rootDir>/$1"
+      "^@/(.*)$": "<rootDir>/$1",
+      "^\\.\\./\\.\\./helpers/(.*)$": "<rootDir>/custom_components/ramses_extras/framework/www/$1"
     },
     "transformIgnorePatterns": [
       "node_modules/(?!jsdom)/"

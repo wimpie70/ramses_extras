@@ -84,6 +84,7 @@ from .cc import (
     scan_manager,
 )
 from .const import LOST, SZ_DEVICE_COMMENTS
+from .debugger_status import DEBUGGER_FEATURE_ID, debugger_status
 from .faking import (
     DHW_INDEX,
     KINDS,
@@ -362,7 +363,15 @@ def ws_systems_tree(
                 system["zones"], layout.zone_order.get(system["id"], [])
             )
         layout.mark_tree(tree, schema)
-    _enrich_ventilation(hass, tree)
+    enabled = _enabled_features(hass)
+    _enrich_ventilation(hass, tree, enabled)
+    # None when it is off: then nothing of it is shown. Without its counts
+    # it still is.
+    tree["debugger"] = (
+        _safe(lambda: debugger_status(hass.data)) or {}
+        if enabled.get(DEBUGGER_FEATURE_ID)
+        else None
+    )
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]
@@ -401,19 +410,21 @@ _EXTRAS_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
 )
 
 
-def _enrich_ventilation(hass: HomeAssistant, tree: dict[str, Any]) -> None:
+def _enabled_features(hass: HomeAssistant) -> Mapping[str, Any]:
+    """Return which features of Ramses Extras are on."""
+    enabled = _safe(lambda: get_enabled_features_dict(hass))
+    return enabled if isinstance(enabled, Mapping) else {}
+
+
+def _enrich_ventilation(
+    hass: HomeAssistant, tree: dict[str, Any], enabled: Mapping[str, Any]
+) -> None:
     """Attach Ramses Extras feature state and areas to ventilation nodes."""
     hass_data = getattr(hass, "data", None)
     domain_data = (
         hass_data.get(EXTRAS_DOMAIN, {}) if isinstance(hass_data, Mapping) else {}
     )
-    enabled = (
-        _safe(lambda: get_enabled_features_dict(hass))
-        if isinstance(hass_data, Mapping)
-        else None
-    )
-    enabled_map = enabled if isinstance(enabled, Mapping) else {}
-    tree["hvac_fan_card_enabled"] = bool(enabled_map.get("hvac_fan_card"))
+    tree["hvac_fan_card_enabled"] = bool(enabled.get("hvac_fan_card"))
 
     ventilation = tree.get("ventilation")
     if not isinstance(ventilation, list) or not ventilation:
