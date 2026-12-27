@@ -80,7 +80,8 @@
         "description": "{info}",
         "data": {
           "ramses_rf_ui_sidebar": "Show the sidebar panel",
-          "ramses_rf_ui_card": "Offer the dashboard card and dashboard"
+          "ramses_rf_ui_card": "Offer the dashboard card and dashboard",
+          "ramses_rf_ui_extras": "Show all components in the sidebar panel: overview, heating, ventilation, gateways and debugger (first version)"
         }
       },
       "feature_ramses_debugger": {

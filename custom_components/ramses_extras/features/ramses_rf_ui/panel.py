@@ -10,7 +10,9 @@ opening the ramses_cc options.
 
 What is shown follows the feature's two switches, *Sidebar panel* and
 *Dashboard card*, and changes as soon as one of them does (no
-restart).  Nothing is shown without a ramses_cc config entry.
+restart).  A third one picks what the sidebar panel shows: heat and
+ventilation, or all components in one place.  Nothing is shown without
+a ramses_cc config entry.
 
 :platform: Home Assistant
 :feature: RAMSES RF UI
@@ -35,11 +37,16 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ...const import RELOAD_PENDING_KEY
+from ...feature_utils import get_enabled_features_dict
 from .const import (
     CARDS_FILE,
     CC_DOMAINS,
+    EXTRAS_ELEMENT,
+    EXTRAS_FILE,
+    FEATURE_ID,
     ICONS_FILE,
     OPT_CARD,
+    OPT_EXTRAS,
     OPT_SIDEBAR,
     PANEL_ELEMENT,
     PANEL_FILE,
@@ -104,6 +111,7 @@ class RamsesRfUi:
         self._version = ""
         self._js_urls: set[str] = set()
         self._panel_domain: str | None = None
+        self._panel_element: str | None = None
         self._unsub: Callable[[], None] | None = None
 
     def wanted(self) -> tuple[str | None, bool, bool]:
@@ -123,6 +131,20 @@ class RamsesRfUi:
             bool(options.get(OPT_SIDEBAR, True)),
             bool(options.get(OPT_CARD, True)),
         )
+
+    def _page(self) -> tuple[str, str]:
+        """Return the element and the file of what the panel shows."""
+        if self.config_entry.options.get(OPT_EXTRAS, False):
+            return EXTRAS_ELEMENT, EXTRAS_FILE
+        return PANEL_ELEMENT, PANEL_FILE
+
+    def _element_there(self) -> str | None:
+        """Return the element of the panel that Home Assistant has now."""
+        panels = self.hass.data.get(frontend.DATA_PANELS, {})
+        config = getattr(panels.get(PANEL_URL_PATH), "config", None) or {}
+        # Where panel_custom keeps it.
+        element = config.get("_panel_custom", {}).get("name")
+        return element if isinstance(element, str) else None
 
     async def async_start(self) -> None:
         """Serve the files, show what is on, and follow changes.
@@ -185,34 +207,35 @@ class RamsesRfUi:
         self._js_urls = js_urls
 
         panel_domain = cc_domain if sidebar else None
-        if panel_domain == self._panel_domain:
+        element, file = self._page()
+        if panel_domain is None:
+            self._remove_panel()
+        elif (panel_domain, element) == (self._panel_domain, self._panel_element):
             return
-        panels = self.hass.data.get(frontend.DATA_PANELS, {})
-        if (
-            panel_domain is not None
-            and self.hass.data.get(RELOAD_PENDING_KEY) is True
-            and PANEL_URL_PATH in panels
+        elif (
+            self.hass.data.get(RELOAD_PENDING_KEY) is True
+            and self._element_there() == element
         ):
             # The panel survived the reload this setup is part of:
             # adopt it instead of re-registering the same thing.
-            self._panel_domain = panel_domain
+            self._panel_domain, self._panel_element = panel_domain, element
             return
-        self._remove_panel()
-        if panel_domain is not None:
+        else:
+            self._remove_panel()
             await panel_custom.async_register_panel(
                 self.hass,
                 frontend_url_path=PANEL_URL_PATH,
-                webcomponent_name=PANEL_ELEMENT,
-                module_url=self._url(PANEL_FILE, panel_domain),
+                webcomponent_name=element,
+                module_url=self._url(file, panel_domain),
                 sidebar_title=PANEL_TITLE,
                 sidebar_icon=PANEL_ICON,
                 require_admin=True,
             )
-            self._panel_domain = panel_domain
+            self._panel_domain, self._panel_element = panel_domain, element
         _LOGGER.debug(
             "RAMSES RF UI: ramses_cc=%s sidebar=%s card=%s",
             cc_domain,
-            sidebar,
+            element if sidebar else None,
             card,
         )
 
@@ -221,7 +244,7 @@ class RamsesRfUi:
         """Remove the panel from the sidebar, if it is there."""
         if PANEL_URL_PATH in self.hass.data.get(frontend.DATA_PANELS, {}):
             frontend.async_remove_panel(self.hass, PANEL_URL_PATH)
-        self._panel_domain = None
+        self._panel_domain = self._panel_element = None
 
     @callback
     def async_stop(self) -> None:
@@ -237,10 +260,18 @@ class RamsesRfUi:
         self._js_urls = set()
         # A reload unloads and re-adds the entry in one go. Removing the
         # panel in between makes the frontend jump to the default
-        # dashboard for everyone looking at it, so it stays then.
-        if self.hass.data.get(RELOAD_PENDING_KEY) is True:
+        # dashboard for everyone looking at it, so it stays then. Not
+        # when this feature was turned off: nothing would remove it.
+        if self.hass.data.get(RELOAD_PENDING_KEY) is True and not self._turned_off():
             return
         self._remove_panel()
+
+    def _turned_off(self) -> bool:
+        """Return whether the user turned this feature off."""
+        enabled = get_enabled_features_dict(
+            self.hass, self.config_entry, prefer_hass_data=False
+        )
+        return enabled.get(FEATURE_ID) is False
 
     def as_dict(self) -> dict[str, Any]:
         """Return the current state, for diagnostics and tests.

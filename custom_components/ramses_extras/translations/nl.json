@@ -63,7 +63,8 @@
         "description": "{info}",
         "data": {
           "ramses_rf_ui_sidebar": "Toon het zijbalkpaneel",
-          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan"
+          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan",
+          "ramses_rf_ui_extras": "Toon alle onderdelen in het zijbalkpaneel: overzicht, verwarming, ventilatie, gateways en debugger (eerste versie)"
         }
       },
       "advanced_settings": {
