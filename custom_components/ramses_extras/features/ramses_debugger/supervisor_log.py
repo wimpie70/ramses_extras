@@ -11,12 +11,16 @@ their own, and errors of Home Assistant that went through them.
 
 from __future__ import annotations
 
-import os
 import re
 
-import aiohttp
+from aiohasupervisor import (
+    SupervisorConnectionError,
+    SupervisorError,
+    SupervisorTimeoutError,
+)
+from aiohasupervisor.models import LogsOptions
+from homeassistant.components.hassio import get_supervisor_client
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.ramses_extras.const import DOMAIN
 
@@ -24,12 +28,13 @@ from .const import DOMAIN as RAMSES_DEBUGGER_DOMAIN
 from .log_backend import LogSnapshot
 
 SUPERVISOR_LOG_LINES = 10_000
+# Seconds to wait for the next part of it
+SUPERVISOR_READ_TIMEOUT = 30
 SUPERVISOR_LOG_ID = "supervisor"
 # The same log, with a line for each start and end of Home Assistant
 SUPERVISOR_LOG_RESTARTS_ID = "supervisor_restarts"
 SUPERVISOR_LOG_IDS = (SUPERVISOR_LOG_ID, SUPERVISOR_LOG_RESTARTS_ID)
 
-_COLORS = re.compile(r"\x1b\[[0-9;]*m")
 # An entry starts with its time; the lines of a traceback come after it
 _ENTRY = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 _OURS = re.compile(r"ramses_(?:cc|extras|rf|tx)")
@@ -71,29 +76,21 @@ async def read_supervisor_log(hass: HomeAssistant) -> dict[str, LogSnapshot]:
     :return: The lines, for each of :data:`SUPERVISOR_LOG_IDS`
     :raises SupervisorLogError: When the Supervisor does not give them
     """
+    options = LogsOptions(lines=SUPERVISOR_LOG_LINES, no_colors=True)
     try:
-        async with async_get_clientsession(hass).get(
-            f"http://{os.environ.get('SUPERVISOR', '')}/core/logs",
-            params={"lines": str(SUPERVISOR_LOG_LINES), "no_colors": ""},
-            headers={
-                aiohttp.hdrs.AUTHORIZATION: (
-                    f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"
-                )
-            },
-            timeout=aiohttp.ClientTimeout(total=60),
-        ) as response:
-            if response.status != 200:
-                raise SupervisorLogError(
-                    f"The Supervisor did not give the log (HTTP {response.status})"
-                )
-            text = await response.text(encoding="utf-8", errors="replace")
-    except TimeoutError as err:
+        log = await get_supervisor_client(hass).homeassistant.logs(
+            options, read_timeout=SUPERVISOR_READ_TIMEOUT
+        )
+        entries = _entries([line async for line in log])
+    except SupervisorTimeoutError as err:
         raise SupervisorLogError("The Supervisor did not give the log in time") from err
-    except aiohttp.ClientError as err:
-        raise SupervisorLogError(f"The Supervisor cannot be reached: {err}") from err
+    except SupervisorConnectionError as err:
+        raise SupervisorLogError("The Supervisor cannot be reached") from err
+    except SupervisorError as err:
+        raise SupervisorLogError(
+            f"The Supervisor did not give the log ({str(err) or type(err).__name__})"
+        ) from err
 
-    # An older Supervisor does not know no_colors
-    entries = _entries(_COLORS.sub("", text).removesuffix("\n").split("\n"))
     logs = {}
     for file_id in SUPERVISOR_LOG_IDS:
         lines = [

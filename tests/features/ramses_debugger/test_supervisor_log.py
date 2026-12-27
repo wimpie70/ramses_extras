@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import aiohttp
 import pytest
+from aiohasupervisor import SupervisorClient
 
 from custom_components.ramses_extras.const import DOMAIN
 from custom_components.ramses_extras.features.ramses_debugger import (
@@ -61,45 +62,49 @@ def log_path(hass, tmp_path: Path) -> Path:
 
 
 class _Supervisor:
-    """The Supervisor, as the session of Home Assistant reaches it."""
+    """The Supervisor, as the client of Home Assistant reaches it."""
 
     def __init__(self) -> None:
         self.asked: list[tuple[str, dict[str, Any]]] = []
-        self.status = 200
-        self._text = ""
-        self._error: Exception | None = None
+        self.headers: dict[str, str] = {}
+        self.content = self
+        self()
 
     def __call__(
-        self, *lines: str, status: int = 200, error: Exception | None = None
+        self,
+        *lines: str,
+        status: int = 200,
+        error: Exception | None = None,
+        read_error: Exception | None = None,
     ) -> None:
         """Set what it answers."""
         self._text = "".join(f"{line}\n" for line in lines)
-        self.status, self._error = status, error
+        self.status, self._error, self._read_error = status, error, read_error
 
-    def get(self, url: str, **options: Any) -> _Supervisor:
-        self.asked.append((url, options))
-        return self
-
-    async def __aenter__(self) -> _Supervisor:
+    async def request(self, method: str, url: object, **options: Any) -> _Supervisor:
+        self.asked.append((f"{method} {url}", options))
         if self._error:
             raise self._error
+        self._unread = self._text.encode()
         return self
 
-    async def __aexit__(self, *_: object) -> None:
-        return None
+    async def readany(self) -> bytes:
+        if self._read_error:
+            raise self._read_error
+        part, self._unread = self._unread[:100], self._unread[100:]
+        return part
 
-    async def text(self, **_: Any) -> str:
-        return self._text
+    def close(self) -> None:
+        """Close the answer."""
 
 
 @pytest.fixture
 def supervisor(hass, log_path, monkeypatch) -> _Supervisor:
     """Run Home Assistant under the Supervisor; call it to set the log."""
     hass.config.components.add("hassio")
-    monkeypatch.setenv("SUPERVISOR", "172.30.32.2")
-    monkeypatch.setenv("SUPERVISOR_TOKEN", "test-token")
     fake = _Supervisor()
-    monkeypatch.setattr(supervisor_log, "async_get_clientsession", lambda _: fake)
+    client = SupervisorClient(session=fake, unix_socket=Path("supervisor.sock"))
+    monkeypatch.setattr(supervisor_log, "get_supervisor_client", lambda _: client)
     return fake
 
 
@@ -164,7 +169,7 @@ async def test_only_entries_of_our_integrations_are_shown(hass, supervisor) -> N
         "Traceback (most recent call last):",
         "TimeoutError",
         _entry(1, "[homeassistant.components.mqtt] No answer on RAMSES/GATEWAY"),
-        f"\x1b[31m{_entry(2, '[ramses_tx.transport] Lost')}\x1b[0m",
+        _entry(2, "[ramses_tx.transport] Lost"),
         *through_extras,
         _entry(4, "[homeassistant.components.met] No weather again"),
     )
@@ -176,9 +181,10 @@ async def test_only_entries_of_our_integrations_are_shown(hass, supervisor) -> N
     ]
     assert (asked.result["start_line"], asked.result["end_line"]) == (1, 5)
     [(url, options)] = supervisor.asked
-    assert url == "http://172.30.32.2/core/logs"
+    assert url == "GET http://localhost/core/logs"
     assert options["params"] == {"lines": "10000", "no_colors": ""}
-    assert options["headers"] == {"Authorization": "Bearer test-token"}
+    # The token is deprecated: Home Assistant shows a repair when it is used
+    assert "Authorization" not in options["headers"]
 
 
 async def test_restarts_are_shown_when_asked_for(hass, supervisor) -> None:
@@ -305,12 +311,13 @@ async def test_moving_the_window_does_not_ask_the_supervisor(hass, supervisor) -
 @pytest.mark.parametrize(
     ("answer", "message"),
     [
-        ({"status": 403}, "The Supervisor did not give the log (HTTP 403)"),
-        ({"error": TimeoutError()}, "The Supervisor did not give the log in time"),
         (
-            {"error": aiohttp.ClientError("no route")},
-            "The Supervisor cannot be reached: no route",
+            {"status": 403},
+            "The Supervisor did not give the log (SupervisorForbiddenError)",
         ),
+        ({"error": TimeoutError()}, "The Supervisor did not give the log in time"),
+        ({"read_error": TimeoutError()}, "The Supervisor did not give the log in time"),
+        ({"error": aiohttp.ClientError()}, "The Supervisor cannot be reached"),
     ],
 )
 async def test_error_of_the_supervisor_is_told(
