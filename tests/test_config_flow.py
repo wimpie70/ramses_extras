@@ -105,6 +105,9 @@ class TestRamsesExtrasOptionsFlowHandler:
             assert "menu_options" in result
             # Verify view_configuration is not in menu options
             assert "view_configuration" not in result["menu_options"]
+            # Every fan has the default entities, there is nothing to pick
+            assert "feature_default" not in result["menu_options"]
+            assert "feature_sensor_control" in result["menu_options"]
 
     @pytest.mark.asyncio
     async def test_features_step(self, hass):
@@ -624,36 +627,6 @@ class TestRamsesExtrasOptionsFlowHandler:
             new=AsyncMock(side_effect=Exception("boom")),
         ):
             await options_flow._direct_platform_reload()
-
-    @pytest.mark.asyncio
-    async def test_feature_default_success_and_error(self, hass):
-        mock_entry = SimpleNamespace(entry_id="entry1")
-        options_flow = RamsesExtrasOptionsFlowHandler(mock_entry)
-        options_flow.hass = hass
-
-        with patch(
-            "custom_components.ramses_extras.features.default.config_flow."
-            "async_step_default_config",
-            new=AsyncMock(return_value={"type": "form"}),
-        ):
-            result = await options_flow.async_step_feature_default()
-            assert result["type"] == "form"
-            assert options_flow._selected_feature == "default"
-
-        with (
-            patch(
-                "custom_components.ramses_extras.features.default.config_flow."
-                "async_step_default_config",
-                new=AsyncMock(side_effect=Exception("boom")),
-            ),
-            patch.object(
-                options_flow,
-                "async_step_main_menu",
-                new=AsyncMock(return_value={"type": "menu"}),
-            ),
-        ):
-            result = await options_flow.async_step_feature_default()
-            assert result["type"] == "menu"
 
     @pytest.mark.asyncio
     async def test_feature_config_routing_paths(self, hass):

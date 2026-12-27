@@ -187,10 +187,8 @@ async def test_calculate_entity_changes_no_spurious_removals(hass) -> None:
             old_state, new_state
         )
 
-    assert set(to_create) == {
-        "default.01:123456",
-        "temp_control.01:123456",
-    }
+    # The default entities are there without any choice, so they are not new.
+    assert to_create == ["temp_control.01:123456"]
     assert to_remove == []
 
 
@@ -240,16 +238,9 @@ async def test_calculate_entity_changes_multi_device_no_spurious_removals(
             old_state, new_state
         )
 
-    # temp_control for the selected device + default for all devices are
-    # flagged as "to create" (the old state was empty, so everything in the
-    # new state is new from the diff perspective).
-    assert set(to_create) == {
-        "default.32:153289",
-        "default.37:169161",
-        "default.01:216136",
-        "default.18:130236",
-        "temp_control.32:153289",
-    }
+    # Only temp_control for the selected device: the default entities are
+    # there without any choice, so they are not new.
+    assert to_create == ["temp_control.32:153289"]
     # No entities should be removed — the old state was empty (nothing
     # explicitly configured), so there's nothing to remove.
     assert to_remove == []
@@ -299,6 +290,37 @@ async def test_calculate_entity_changes_explicit_removal(hass) -> None:
     # they cancel out in the diff.  Only temp_control for B is removed.
     assert to_create == []
     assert set(to_remove) == {"temp_control.02:222222"}
+
+
+@pytest.mark.asyncio
+async def test_calculate_entity_changes_last_device_keeps_default(hass) -> None:
+    """De-selecting the last device must not remove the default entities.
+
+    The matrix is empty then, but no matrix decides about those.
+    """
+    hass.data.setdefault(DOMAIN, {})["devices"] = [MagicMock(id="32:153289")]
+
+    async def fake_generate(feature_id: str, device_id: str) -> list[str]:
+        return [f"{feature_id}.{device_id}"]
+
+    with (
+        patch(
+            "custom_components.ramses_extras.extras_registry.extras_registry.get_loaded_features",
+            return_value=["default", "temp_control"],
+        ),
+        patch.object(
+            SimpleEntityManager,
+            "_generate_entity_ids_for_combination",
+            side_effect=fake_generate,
+        ),
+    ):
+        manager = SimpleEntityManager(hass, enabled_features={"temp_control": True})
+        to_create, to_remove = await manager.calculate_entity_changes(
+            {"32:153289": {"temp_control": True}}, {}
+        )
+
+    assert to_create == []
+    assert to_remove == ["temp_control.32:153289"]
 
 
 @pytest.mark.asyncio

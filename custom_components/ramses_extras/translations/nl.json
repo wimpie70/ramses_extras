@@ -42,7 +42,6 @@
         "menu_options": {
           "enable_features": "Functies In/Ausschakelen",
           "advanced_settings": "Geavanceerde Instellingen",
-          "feature_default": "Feature: Default",
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
           "feature_hello_world": "Feature: Hello World",
