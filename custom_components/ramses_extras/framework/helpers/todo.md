@@ -49,7 +49,7 @@ Major areas:
 
 - Config schema consistency findings:
   - The integration options UI is built with `probatio.Schema` + HA selectors in the central `config_flow.py` and `framework/helpers/config_flow.py`.
-  - Feature-specific options steps (e.g. `features/default/config_flow.py`, `features/sensor_control/config_flow.py`) also build `probatio.Schema` directly and delegate to the central flow.
+  - Feature-specific options steps (e.g. `features/sensor_control/config_flow.py`) also build `probatio.Schema` directly and delegate to the central flow.
   - `ExtrasConfigManager.get_config_schema()` returns a JSON-schema-like dict, but there are no call sites consuming `get_config_schema()` in the config flow/options flow.
   - Some feature config modules define additional schemas (e.g. `features/hello_world/config.py` has `FEATURE_CONFIG_SCHEMA` / `OPTIONS_SCHEMA`), but these are validated at runtime and are not integrated into the options flow UI.
   - Net effect: we currently have two schema representations (probatio vs JSON-schema-like dicts), but only probatio is used for the HA UI.

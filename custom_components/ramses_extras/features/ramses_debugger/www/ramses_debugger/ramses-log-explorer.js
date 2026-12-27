@@ -24,6 +24,11 @@ import { copyToClipboard } from '../../helpers/clipboard.js';
 
 import { logExplorerCardStyle } from './card-styles.js';
 
+/** The log of the Supervisor, in the list when there is no log file. */
+const SUPERVISOR_LOG = 'supervisor';
+/** The same log, with a line for each start and end of Home Assistant. */
+const SUPERVISOR_LOG_RESTARTS = 'supervisor_restarts';
+
 /**
  * Ramses Log Explorer Card component.
  *
@@ -40,6 +45,7 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
     this._files = [];
     this._basePath = null;
     this._selectedFileId = null;
+    this._restarts = false;
 
     this._tailText = '';
     this._tailStartLine = null;
@@ -58,6 +64,57 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
     this._domInitialized = false;
 
     this._zoomMode = null;
+  }
+
+  /**
+   * The log to ask for: that of the Supervisor can have the restarts in it.
+   *
+   * @returns {string|null} The file_id for the backend
+   * @private
+   */
+  _logId() {
+    return this._restarts && this._selectedFileId === SUPERVISOR_LOG
+      ? SUPERVISOR_LOG_RESTARTS
+      : this._selectedFileId;
+  }
+
+  /**
+   * Say where the log comes from.  On Home Assistant OS there is no log file,
+   * unless the user turns it on.
+   *
+   * @returns {{text: string, howTo: boolean}} The text, and whether to show how to turn it on
+   * @private
+   */
+  _sourceNote() {
+    if (!this._basePath) {
+      return { text: '', howTo: false };
+    }
+    const missing =
+      this.t('card.log.source.missing', { path: this._basePath }) ||
+      `There is no log file at ${this._basePath}.`;
+    const supervisor = this._files.find((f) => f?.file_id === SUPERVISOR_LOG);
+    if (supervisor && this._selectedFileId === SUPERVISOR_LOG) {
+      if (this._lastError) {
+        return { text: missing, howTo: true };
+      }
+      return {
+        text:
+          this.t('card.log.source.supervisor', { lines: supervisor.max_lines }) ||
+          `Home Assistant writes no log file here. From the last ${supervisor.max_lines} lines of the Supervisor log, these are of Ramses RF and Ramses Extras.`,
+        howTo: false,
+      };
+    }
+
+    const fileName = this._basePath.split(/[\\/]/).pop();
+    if (supervisor || this._files.some((f) => f?.file_id === fileName)) {
+      return { text: `${this.t('card.log.base') || 'base'}: ${this._basePath}`, howTo: false };
+    }
+
+    const onSupervisor = Boolean(this._hass?.config?.components?.includes('hassio'));
+    const setPath =
+      this.t('card.log.source.set_path') ||
+      'Its path can be changed in the settings of the Ramses Debugger.';
+    return { text: onSupervisor ? missing : `${missing} ${setPath}`, howTo: onSupervisor };
   }
 
   /**
@@ -278,6 +335,7 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
 
     const isLogHeader = (line) => /^\d{4}-\d{2}-\d{2}[ T]/.test(String(line || ''));
     const isTracebackHeader = (line) => String(line || '').startsWith('Traceback (most recent call last):');
+    const isRestart = (line) => String(line || '').startsWith('===== Home Assistant ');
     const isBlockingCallWarning = (line) => String(line || '').includes('Detected blocking call');
 
     const tbFlags = new Array(lines.length).fill(false);
@@ -317,6 +375,9 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
           classes.push('r-xtrs-log-xp-hl-error');
         } else if (lvl === 'WARNING') {
           classes.push('r-xtrs-log-xp-hl-warning');
+        }
+        if (isRestart(line)) {
+          classes.push('r-xtrs-log-xp-hl-restart');
         }
 
         if (tbFlags[idx]) {
@@ -471,10 +532,20 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
     }
   }
 
-  async _refreshTail() {
+  /**
+   * Get the tail of the selected log.
+   *
+   * @param {Object} [options]
+   * @param {boolean} [options.held] - Move over the lines that were read last; only
+   *   the log of the Supervisor is held, a file is always read again
+   * @private
+   */
+  async _refreshTail({ held = false } = {}) {
     if (!this._hass || !this._selectedFileId) {
       return;
     }
+
+    this._lastError = null;
 
     try {
       const maxLines = Number.isFinite(this._tailLines)
@@ -482,10 +553,11 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
         : Number(this._config?.max_tail_lines || 200);
       const res = await callWebSocketShared(this._hass, {
         type: 'ramses_extras/ramses_debugger/log/get_tail',
-        file_id: this._selectedFileId,
+        file_id: this._logId(),
         max_lines: maxLines,
         offset_lines: this._tailOffset,
         max_chars: Number(this._config?.max_tail_chars || 200000),
+        held,
       }, { cacheMs: 500 });
 
       this._tailText = typeof res?.text === 'string' ? res.text : '';
@@ -493,6 +565,10 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
       this._tailEndLine = typeof res?.end_line === 'number' ? res.end_line : null;
     } catch (error) {
       this._lastError = error;
+      // What is still there can be of another log
+      this._tailText = '';
+      this._tailStartLine = null;
+      this._tailEndLine = null;
     }
   }
 
@@ -524,7 +600,7 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
       const after = Number.isFinite(this._after) ? this._after : Number(this._config?.after || 3);
       const res = await callWebSocketShared(this._hass, {
         type: 'ramses_extras/ramses_debugger/log/search',
-        file_id: this._selectedFileId,
+        file_id: this._logId(),
         query,
         before,
         after,
@@ -600,11 +676,11 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
     });
     bind('tailUp', 'click', () => {
       this._tailOffset = Math.min(100_000, this._tailOffset + 50);
-      void this._refreshTail().then(() => this.render());
+      void this._refreshTail({ held: true }).then(() => this.render());
     });
     bind('tailDown', 'click', () => {
       this._tailOffset = Math.max(0, this._tailOffset - 50);
-      void this._refreshTail().then(() => this.render());
+      void this._refreshTail({ held: true }).then(() => this.render());
     });
     bind('runSearch', 'click', () => {
       void this._runSearch();
@@ -643,6 +719,17 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
       this.render();
     });
 
+    bind('restartsToggle', 'change', (ev) => {
+      this._restarts = Boolean(ev?.target?.checked);
+      void this._refreshTail({ held: true }).then(() => {
+        this.render();
+        // The lines of the result have other numbers now
+        if (this._searchResult) {
+          void this._runSearch();
+        }
+      });
+    });
+
     bind('fileSelect', 'change', (ev) => {
       const val = ev?.target?.value;
       this._selectedFileId = typeof val === 'string' && val ? val : null;
@@ -666,7 +753,7 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
       ev?.preventDefault?.();
       if (this._zoomMode === 'tail') {
         this._tailOffset = Math.min(100_000, (this._tailOffset || 0) + 50);
-        void this._refreshTail().then(() => {
+        void this._refreshTail({ held: true }).then(() => {
           this._updateTailZoomDialog();
           this.render();
         });
@@ -682,7 +769,7 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
       ev?.preventDefault?.();
       if (this._zoomMode === 'tail') {
         this._tailOffset = Math.max(0, (this._tailOffset || 0) - 50);
-        void this._refreshTail().then(() => {
+        void this._refreshTail({ held: true }).then(() => {
           this._updateTailZoomDialog();
           this.render();
         });
@@ -765,13 +852,15 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
     try {
       const response = await callWebSocketShared(this._hass, {
         type: 'ramses_extras/ramses_debugger/log/get_lines',
-        file_id: this._selectedFileId,
+        file_id: this._logId(),
         start_line: startLine,
         end_line: endLine,
       });
 
       if (response && response.lines && response.lines.length > 0) {
-        this._insertLinesIntoBlock(blockIndex, direction, response.lines, startLine, originalText, blockElement);
+        // Fewer when the first of them are not in the log any more
+        const firstLine = direction === 'before' ? endLine - response.lines.length + 1 : startLine;
+        this._insertLinesIntoBlock(blockIndex, direction, response.lines, firstLine, originalText, blockElement);
       } else {
         // No more lines available
         button.textContent = 'No more lines';
@@ -944,8 +1033,25 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
               />
               ${this.t('card.log.actions.wrap') || 'Wrap'}
             </label>
+            <label id="restartsLabel" style="display: none; gap:6px; align-items:center;">
+              <input
+                id="restartsToggle"
+                type="checkbox"
+                title="Show when Home Assistant started and stopped"
+              />
+              ${this.t('card.log.source.restarts') || 'Home Assistant restarts'}
+            </label>
           </div>
           <div id="basePathDiv" class="r-xtrs-log-xp-muted" style="margin-top: 6px;"></div>
+
+          <div id="howToDiv" style="margin-top: 8px; display: none;">
+            ${this.t('card.log.source.how_to') || 'To turn the log file on, run this in the terminal of Home Assistant. It restarts Home Assistant.'}
+            <pre>ha core options --duplicate-log-file=true
+ha core rebuild</pre>
+            <a href="https://www.home-assistant.io/common-tasks/os/logs/" target="_blank" rel="noreferrer">
+              ${this.t('card.log.source.more') || 'More about the log on Home Assistant OS'}
+            </a>
+          </div>
 
           <div id="loadingMsg" class="r-xtrs-log-xp-muted" style="margin-top: 8px; display: none;"></div>
           <div id="errorMsg" class="r-xtrs-log-xp-error" style="display: none;"></div>
@@ -963,9 +1069,7 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
 
           <div class="r-xtrs-log-xp-separator"></div>
 
-          <div class="r-xtrs-log-xp-muted" style="margin-top: 6px;">
-            Search scans the full file; the tail is shown separately.
-          </div>
+          <div id="searchNote" class="r-xtrs-log-xp-muted" style="margin-top: 6px;"></div>
 
           <div class="r-xtrs-log-xp-row" style="margin-top: 12px;">
             <label>${this.t('card.log.search.query') || 'query'}:</label>
@@ -1048,7 +1152,9 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
           const id = f?.file_id || '';
           const selected = id && id === this._selectedFileId ? 'selected' : '';
           const size = typeof f?.size === 'number' ? ` (${f.size})` : '';
-          return `<option value="${id}" ${selected}>${id}${size}</option>`;
+          const name =
+            id === SUPERVISOR_LOG ? this.t('card.log.source.name') || 'Supervisor log' : id;
+          return `<option value="${id}" ${selected}>${name}${size}</option>`;
         })
         .join('');
     }
@@ -1059,10 +1165,27 @@ class RamsesLogExplorerCard extends RamsesBaseCard {
       wrapToggle.checked = this._wrap;
     }
 
-    // Update base path
+    const restartsLabel = this.shadowRoot.getElementById('restartsLabel');
+    if (restartsLabel) {
+      restartsLabel.style.display = this._selectedFileId === SUPERVISOR_LOG ? 'flex' : 'none';
+    }
+
+    // Update where the log comes from
+    const { text: sourceText, howTo } = this._sourceNote();
     const basePathDiv = this.shadowRoot.getElementById('basePathDiv');
     if (basePathDiv) {
-      basePathDiv.textContent = this._basePath ? `${this.t('card.log.base') || 'base'}: ${this._basePath}` : '';
+      basePathDiv.textContent = sourceText;
+    }
+    const howToDiv = this.shadowRoot.getElementById('howToDiv');
+    if (howToDiv) {
+      howToDiv.style.display = howTo ? '' : 'none';
+    }
+    const searchNote = this.shadowRoot.getElementById('searchNote');
+    if (searchNote) {
+      const lines = this._files.find((f) => f?.file_id === this._selectedFileId)?.max_lines;
+      searchNote.textContent = lines
+        ? 'Search scans these lines; the tail is shown separately.'
+        : 'Search scans the full file; the tail is shown separately.';
     }
 
     // Update loading message

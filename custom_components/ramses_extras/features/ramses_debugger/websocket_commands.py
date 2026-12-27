@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers.hassio import is_hassio
 
 from custom_components.ramses_extras.const import DOMAIN
 from custom_components.ramses_extras.framework.helpers.config.export import (
@@ -30,6 +31,7 @@ from custom_components.ramses_extras.framework.helpers.config.export import (
 from .const import DOMAIN as RAMSES_DEBUGGER_DOMAIN
 from .debugger_cache import DebuggerCache, freeze_for_key
 from .log_backend import (
+    LogSnapshot,
     discover_log_files,
     get_configured_log_path,
     get_configured_packet_log_path,
@@ -39,6 +41,14 @@ from .log_backend import (
     tail_text,
 )
 from .messages_provider import get_messages_from_sources
+from .supervisor_log import (
+    SUPERVISOR_LOG_ID,
+    SUPERVISOR_LOG_IDS,
+    SUPERVISOR_LOG_LINES,
+    SupervisorLogError,
+    held_supervisor_log,
+    read_supervisor_log,
+)
 from .traffic_collector import TrafficCollector
 
 if TYPE_CHECKING:
@@ -92,16 +102,68 @@ def _get_cache_ttl_s(hass: HomeAssistant) -> float:
     return 1.0
 
 
-def _file_state(path: Path) -> tuple[int, int] | None:
+def _file_state(path: Path | LogSnapshot) -> tuple[int, int] | None:
     """Return a stable file state tuple for cache keying.
 
     :return: ``(mtime_ns, size)`` if the file exists, otherwise ``None``.
     """
+    if isinstance(path, LogSnapshot):
+        return None
     try:
         st = path.stat()
     except OSError:
         return None
     return (int(st.st_mtime_ns), int(st.st_size))
+
+
+async def _resolve_log(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    *,
+    held: bool = False,
+) -> Path | LogSnapshot | None:
+    """Return the log a request is about, or send the error.
+
+    :param hass: Home Assistant instance
+    :param connection: Connection the request came from
+    :param msg: The request, with the ``file_id`` of the log
+    :param held: Whether the log of the Supervisor may be as it was read last
+    :return: The log, or None when an error was sent
+    """
+    file_id = msg.get("file_id")
+    if not isinstance(file_id, str) or not file_id:
+        connection.send_error(msg["id"], "invalid_file_id", "Missing file_id")
+        return None
+
+    if file_id in SUPERVISOR_LOG_IDS and is_hassio(hass):
+        # The same rule as for the log page of Home Assistant
+        if not connection.user.is_admin:
+            connection.send_error(msg["id"], "unauthorized", "Unauthorized")
+            return None
+        if held and (log := held_supervisor_log(hass, file_id)):
+            return log
+        cache = _get_cache(hass) or DebuggerCache()
+        try:
+            logs = await cache.get_or_create(
+                (SUPERVISOR_LOG_ID,),
+                ttl_s=_get_cache_ttl_s(hass),
+                create_fn=partial(read_supervisor_log, hass),
+            )
+        except SupervisorLogError as err:
+            connection.send_error(msg["id"], "supervisor_log_failed", str(err))
+            return None
+        return cast(LogSnapshot, logs[file_id])
+
+    base = get_configured_log_path(hass)
+    path = await hass.async_add_executor_job(resolve_log_file_id, base, file_id)
+    if path is None:
+        connection.send_error(
+            msg["id"],
+            "file_not_allowed",
+            "Requested file_id is not available",
+        )
+    return path
 
 
 def _get_traffic_collector(hass: HomeAssistant) -> TrafficCollector | None:
@@ -445,23 +507,27 @@ async def ws_log_list_files(
     msg: dict[str, Any],
 ) -> None:
     base = get_configured_log_path(hass)
-    files = await hass.async_add_executor_job(discover_log_files, base)
+    found = await hass.async_add_executor_job(discover_log_files, base)
+    files: list[dict[str, Any]] = [
+        {
+            "file_id": f.file_id,
+            "size": f.size,
+            "modified_at": f.modified_at,
+        }
+        for f in found
+    ]
+    # Older files can still be there, but only the log file itself gets new lines
+    if (
+        is_hassio(hass)
+        and connection.user.is_admin
+        and not any(f.file_id == base.name for f in found)
+    ):
+        files.insert(
+            0, {"file_id": SUPERVISOR_LOG_ID, "max_lines": SUPERVISOR_LOG_LINES}
+        )
     connection.send_result(
         msg["id"],
-        _inject_version(
-            hass,
-            {
-                "base": str(base),
-                "files": [
-                    {
-                        "file_id": f.file_id,
-                        "size": f.size,
-                        "modified_at": f.modified_at,
-                    }
-                    for f in files
-                ],
-            },
-        ),
+        _inject_version(hass, {"base": str(base), "files": files}),
     )
 
 
@@ -626,6 +692,8 @@ async def ws_packet_log_get_messages(
             int,
             probatio.Range(min=0, max=2_000_000),
         ),
+        # Move over the lines that were read last, do not read new ones
+        probatio.Optional("held", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -634,19 +702,8 @@ async def ws_log_get_tail(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    file_id = msg.get("file_id")
-    if not isinstance(file_id, str) or not file_id:
-        connection.send_error(msg["id"], "invalid_file_id", "Missing file_id")
-        return
-
-    base = get_configured_log_path(hass)
-    path = await hass.async_add_executor_job(resolve_log_file_id, base, file_id)
+    path = await _resolve_log(hass, connection, msg, held=msg.get("held", False))
     if path is None:
-        connection.send_error(
-            msg["id"],
-            "file_not_allowed",
-            "Requested file_id is not available",
-        )
         return
 
     max_lines = msg.get("max_lines", 200)
@@ -702,6 +759,8 @@ async def ws_log_get_tail(
 
     # Calculate line numbers for the tail
     def _count_lines() -> int:
+        if isinstance(path, LogSnapshot):
+            return path.last_line
         return sum(1 for _ in path.open("r", encoding="utf-8", errors="replace"))
 
     lines = text.splitlines()
@@ -826,19 +885,8 @@ async def ws_log_search(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    file_id = msg.get("file_id")
-    if not isinstance(file_id, str) or not file_id:
-        connection.send_error(msg["id"], "invalid_file_id", "Missing file_id")
-        return
-
-    base = get_configured_log_path(hass)
-    path = await hass.async_add_executor_job(resolve_log_file_id, base, file_id)
+    path = await _resolve_log(hass, connection, msg)
     if path is None:
-        connection.send_error(
-            msg["id"],
-            "file_not_allowed",
-            "Requested file_id is not available",
-        )
         return
 
     query = msg.get("query")
@@ -921,19 +969,9 @@ async def ws_log_get_lines(
     msg: dict[str, Any],
 ) -> None:
     """Fetch specific line range from a log file."""
-    file_id = msg.get("file_id")
-    if not isinstance(file_id, str) or not file_id:
-        connection.send_error(msg["id"], "invalid_file_id", "Missing file_id")
-        return
-
-    base = get_configured_log_path(hass)
-    path = await hass.async_add_executor_job(resolve_log_file_id, base, file_id)
+    # These belong to a search result, so to the lines that were searched
+    path = await _resolve_log(hass, connection, msg, held=True)
     if path is None:
-        connection.send_error(
-            msg["id"],
-            "file_not_allowed",
-            "Requested file_id is not available",
-        )
         return
 
     start_line = msg.get("start_line")

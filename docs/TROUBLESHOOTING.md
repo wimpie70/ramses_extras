@@ -664,6 +664,8 @@ When reporting issues, provide:
    # Enable debug logging, reproduce issue, then collect:
    grep -i "ramses_extras" /config/home-assistant.log | tail -100
    ```
+   Home Assistant OS has no such file, unless you turn it on. The Log Explorer
+   of the Ramses Debugger shows the same lines there, from the Supervisor.
 
 5. **Device Information:**
    - FAN device ID

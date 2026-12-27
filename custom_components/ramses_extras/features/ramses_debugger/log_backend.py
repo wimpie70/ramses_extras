@@ -15,7 +15,7 @@ from __future__ import annotations
 import gzip
 import os
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
@@ -33,6 +33,23 @@ class LogFileInfo:
     path: Path
     size: int
     modified_at: str
+
+
+@dataclass(frozen=True)
+class LogSnapshot:
+    """The last lines of a log that is not a file.
+
+    ``first_line`` is the number of the first one of them.
+    """
+
+    name: str
+    first_line: int
+    lines: list[str] = field(repr=False)
+
+    @property
+    def last_line(self) -> int:
+        """Return the number of the last line."""
+        return self.first_line + len(self.lines) - 1
 
 
 def _get_config_entry(hass: HomeAssistant) -> Any | None:
@@ -229,8 +246,10 @@ def resolve_log_file_id(base_path: Path, file_id: str) -> Path | None:
     return p
 
 
-def _open_text(path: Path) -> Iterable[str]:
-    if path.suffix == ".gz":
+def _open_text(path: Path | LogSnapshot) -> Iterable[str]:
+    if isinstance(path, LogSnapshot):
+        yield from (f"{line}\n" for line in path.lines)
+    elif path.suffix == ".gz":
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
             yield from f
     else:
@@ -238,14 +257,16 @@ def _open_text(path: Path) -> Iterable[str]:
             yield from f
 
 
-def tail_text(path: Path, *, max_lines: int = 200, max_chars: int = 200_000) -> str:
+def tail_text(
+    path: Path | LogSnapshot, *, max_lines: int = 200, max_chars: int = 200_000
+) -> str:
     """Read the tail of a log file.
 
     For plain text files this seeks backwards from EOF to limit reads.
     For gzip files it falls back to streaming and retaining the last
     ``max_lines``.
 
-    :param path: Log file path.
+    :param path: Log file path, or the last lines of a log that is not a file.
     :param max_lines: Maximum lines returned.
     :param max_chars: Maximum characters returned.
     :return: Tail content.
@@ -257,7 +278,7 @@ def tail_text(path: Path, *, max_lines: int = 200, max_chars: int = 200_000) -> 
     if max_lines == 0 or max_chars == 0:
         return ""
 
-    if path.suffix == ".gz":
+    if isinstance(path, LogSnapshot) or path.suffix == ".gz":
         buf: deque[str] = deque(maxlen=max_lines)
         for line in _open_text(path):
             buf.append(line)
@@ -303,14 +324,20 @@ class LogBlock:
     lines: list[str]
 
 
-def read_file_lines(path: Path, start_line: int, end_line: int) -> list[str]:
+def read_file_lines(
+    path: Path | LogSnapshot, start_line: int, end_line: int
+) -> list[str]:
     """Read a specific range of lines from a file.
 
-    :param path: Path to the file
+    :param path: Path to the file, or the last lines of a log that is not a file
     :param start_line: 1-based line number to start from
     :param end_line: 1-based line number to end at (inclusive)
     :return: List of lines in the specified range
     """
+    if isinstance(path, LogSnapshot):
+        first = path.first_line
+        return path.lines[max(0, start_line - first) : max(0, end_line - first + 1)]
+
     if not path.exists() or not path.is_file():
         return []
 
@@ -344,7 +371,7 @@ def _merge_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 
 def search_with_context(
-    path: Path,
+    path: Path | LogSnapshot,
     *,
     query: str,
     before: int = 3,
@@ -355,7 +382,7 @@ def search_with_context(
 ) -> dict[str, Any]:
     """Search for one or more terms and return surrounding context blocks.
 
-    :param path: Log file path.
+    :param path: Log file path, or the last lines of a log that is not a file.
     :param query: Search query. Multiple lines are treated as OR terms.
     :param before: Context lines before each match.
     :param after: Context lines after each match.
@@ -390,16 +417,17 @@ def search_with_context(
         }
 
     needles = terms if case_sensitive else [t.lower() for t in terms]
+    first = path.first_line if isinstance(path, LogSnapshot) else 1
 
     match_lines: list[int] = []
     ranges: list[tuple[int, int]] = []
     truncated_by_max_matches = False
 
-    for idx, line in enumerate(_open_text(path), start=1):
+    for idx, line in enumerate(_open_text(path), start=first):
         hay = line if case_sensitive else line.lower()
         if any(needle in hay for needle in needles):
             match_lines.append(idx)
-            ranges.append((max(1, idx - before), idx + after))
+            ranges.append((max(first, idx - before), idx + after))
             if len(match_lines) >= max_matches:
                 truncated_by_max_matches = True
                 break
@@ -424,7 +452,7 @@ def search_with_context(
     truncated = False
     truncated_by_max_chars = False
 
-    for idx, line in enumerate(_open_text(path), start=1):
+    for idx, line in enumerate(_open_text(path), start=first):
         while idx > end:
             blocks.append(
                 LogBlock(

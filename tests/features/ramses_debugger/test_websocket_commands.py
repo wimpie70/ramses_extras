@@ -539,6 +539,10 @@ class TestWsLogListFiles:
                 "custom_components.ramses_extras.features.ramses_debugger.websocket_commands.get_configured_log_path",
                 return_value="/config/logs",
             ),
+            patch(
+                "custom_components.ramses_extras.features.ramses_debugger.websocket_commands.is_hassio",
+                return_value=False,
+            ),
             patch.object(
                 hass, "async_add_executor_job", new_callable=AsyncMock
             ) as mock_executor,

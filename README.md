@@ -145,7 +145,12 @@ Instead it drives the default feature's resolver-aware sensors:
 - `sensor.indoor_absolute_humidity_{device_id}`
 - `sensor.outdoor_absolute_humidity_{device_id}`
 
-These sensors are calculated as follows:
+Every fan has these two sensors and `sensor.fan_control_mode_{device_id}` by
+itself. They used to be created only for the fans picked under **Feature:
+Default** in the options; that entry is gone, so a fan that was never picked
+gets these three diagnostic sensors after the update.
+
+The absolute humidity sensors are calculated as follows:
 
 - If `abs_humidity_inputs` are configured for a device/side, the sensor derives
   absolute humidity either from:
@@ -227,6 +232,21 @@ The debugger provides comprehensive tools for troubleshooting Ramses RF communic
 - Advanced log search with context extraction and traceback highlighting
 - Packet-level analysis with parsed payload display
 - Cross-referencing between traffic events and log entries
+
+Home Assistant OS writes no `home-assistant.log`, unless you turn that on. The
+Log Explorer then reads the log from the Supervisor. From its last 10,000 lines
+it shows what `ramses_cc`, its library and Ramses Extras wrote, and errors of
+Home Assistant that went through them. Tick **Home Assistant restarts** to also
+see when Home Assistant stopped and started. This is only for Home Assistant
+administrators, the same as the log page of Home Assistant.
+
+To have the log file again, run these in the terminal of Home Assistant. The
+second one restarts it. The Log Explorer then shows the whole file:
+
+```
+ha core options --duplicate-log-file=true
+ha core rebuild
+```
 
 ### **✅ RAMSES RF UI**
 

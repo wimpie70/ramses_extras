@@ -544,7 +544,7 @@ The `Hello World Card` feature can be used as a template to develop new function
 
 ### ✅ Default Feature
 - **Purpose**: Base functionality available for all other features
-- **Entities**: Basic sensor entities for device monitoring
+- **Entities**: Absolute humidity, fan control mode and transport state for every fan; there is nothing to pick in the options
 - **Commands**: Standard device commands and utilities
 - **WebSocket**: Basic command APIs for device interaction
 - **Platforms**: sensor
@@ -822,12 +822,12 @@ This works best with a dedicated dashboard page.
 - **Architecture**: Event-driven backend with TrafficCollector, log parsing providers, and unified message API
 - **Features**:
   - **Traffic Analyzer**: Real-time monitoring of ramses_cc messages via add_msg_handler with device pair filtering, verb/code filtering, and cross-referencing to log entries
-  - **Log Explorer**: Advanced search and context extraction from Home Assistant logs with traceback highlighting and configurable context windows
+  - **Log Explorer**: Advanced search and context extraction from Home Assistant logs with traceback highlighting and configurable context windows. Without a log file (Home Assistant OS) `supervisor_log.py` reads the log from the Supervisor, with the client of Home Assistant (`get_supervisor_client`), and keeps the entries of our integrations; the file ids are `supervisor` and `supervisor_restarts`, the second one with the restarts of Home Assistant in it
   - **Packet Log Explorer**: Deep packet-level analysis with parsed payload display and message normalization
   - **Unified Messages API**: Single WebSocket endpoint (`messages/get_messages`) that aggregates data from traffic buffer, packet logs, and HA logs with deduplication
 - **WebSocket Commands**:
   - `traffic/get_stats`, `traffic/reset_stats` - Real-time traffic aggregation
-  - `log/list_files`, `log/get_tail`, `log/search` - Log file exploration
+  - `log/list_files`, `log/get_tail`, `log/search`, `log/get_lines` - Log exploration; for the Supervisor log `get_tail` with `held` moves over the lines that were read last
   - `messages/get_messages` - Unified message retrieval from multiple sources
 - **Platforms**: No direct entities (debugging-focused feature with UI cards only)
 - **Key Capabilities**:
@@ -907,11 +907,11 @@ You can just copy the `hello_world` folder and refactor it for your own needs. Y
    - Each feature gets its own options-flow step registered on `RamsesExtrasOptionsFlowHandler` inside `config_flow.py`
    - Add a dedicated method named `async_step_feature_<feature_id>()` that:
        1. Sets `_selected_feature = "<feature_id>"`
-       2. Routes into `async_step_device_selection()` or a feature-specific `config_flow` module (see existing `async_step_feature_default`, `async_step_feature_humidity_control`, etc.)
+       2. Routes into `async_step_device_selection()` or a feature-specific `config_flow` module (see existing `async_step_feature_humidity_control`, `async_step_feature_sensor_control`, etc.)
        3. Ultimately calls `_show_matrix_based_confirmation()` to summarize entity changes
    - If the feature has extra UI needs, add `features/<feature_id>/config_flow.py` with an `async_step_<feature_id>_config` helper and call it from your handler
 
-    You can copy the `async def async_step_feature_default` method and adapt it to your needs or follow the `async_step_feature_humidity_control` example (since it is a bit less complex):
+    You can copy the `async def async_step_feature_humidity_control` method and adapt it to your needs:
 
 1. **Test the new feature**
     - Restart Home Assistant
@@ -1294,7 +1294,7 @@ The original DeviceFeatureMatrix is now orchestrated by the `SimpleEntityManager
 2. Calculates the required entity set from feature `const.py` definitions
 3. Directly creates/removes entities via the HA entity registry
 
-The generic config_flow step for features still lets users enable certain devices, but the actual entity lifecycle now flows through `SimpleEntityManager.validate_entities_on_startup()` and `SimpleEntityManager.calculate_entity_changes()`. Only for enabled devices (and enabled features) entities will be created. The Default feature keeps its own config_flow step as an example if you want to override the generic step.
+The generic config_flow step for features still lets users enable certain devices, but the actual entity lifecycle now flows through `SimpleEntityManager.validate_entities_on_startup()` and `SimpleEntityManager.calculate_entity_changes()`. Only for enabled devices (and enabled features) entities will be created. The Default feature is the exception: every fan has its entities, whatever the matrix says.
 
 ## 6.1. Device Filtering
 

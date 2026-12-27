@@ -125,6 +125,7 @@ export function logExplorerCardStyle({ wrapCss }) {
     }
 
     .r-xtrs-log-xp-hl-line { display: inline; }
+    .r-xtrs-log-xp-hl-restart { color: var(--primary-color); font-weight: bold; }
 
     .r-xtrs-log-xp-result-block { margin-bottom: 16px; }
     .r-xtrs-log-xp-result-header {
