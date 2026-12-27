@@ -90,8 +90,8 @@ Extras → Configure**. Changes apply without a restart.
 - everything else is, and your [faked sensors](#faked-sensors) go on sending their
   temperature.
 
-When you turn it on, you are asked what you want to see. There is a tick for each, all
-on at first:
+When you turn it on, you choose what you want to see. There is a tick for each, all on
+at first:
 
 | Tick                                           | What it is                                                                                            |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -99,14 +99,22 @@ on at first:
 | **Heating card for Home Assistant dashboards** | The [dashboard card](#the-dashboard-card), to put on a dashboard of your own.                         |
 | **Heating dashboard in Home Assistant**        | The ready-made [dashboard](#the-dashboard), in the list of **Settings → Dashboards → Add dashboard**. |
 
-Each works without the others: with only the card on, the panel has no Heating tab. You
-can change them later in the [settings](#settings), under **Heating Control**. After a
-change, load the pages of Home Assistant that are open in a browser again.
+Each works without the others: with only the card on, the panel has no Heating tab.
+
+In **Enable/Disable Features** the ticks are right below **Heating Control**, as long as
+that one is ticked. So you choose them when you turn it on, and can change them there at
+any time. After a change, load the pages of Home Assistant that are open in a browser
+again.
+
+<a href="ramses-rf-ui/settings-heating-ticks.png"><img src="ramses-rf-ui/settings-heating-ticks.png" width="900" alt="The list of features in the settings, with Heating Control ticked and its three ticks below it"/></a>
+
+With **Turn on** on the overview you are asked for them first:
 
 <a href="ramses-rf-ui/heating-turn-on.png"><img src="ramses-rf-ui/heating-turn-on.png" width="900" alt="The question what to show of Heating Control, with three ticks and the buttons Cancel and Turn on"/></a>
 
-_The question on the overview. In the settings and in the Configure dialog of Home
-Assistant it is a step before the last one._
+The Configure dialog of Home Assistant has them in a block below the list, also while
+Heating Control is off. They do nothing then. The settings of **Heating Control** itself
+have them too.
 
 > [!NOTE]
 > In older versions the RAMSES RF UI was a feature that could be off. If you had it
@@ -1090,8 +1098,9 @@ Press it again to close them: you are back on the tab you came from.
   [features that are off](#features-that-are-off). Kept in this browser too.
 - Opened from the overview, the group **Ramses Extras** comes first; from a component,
   the groups of RAMSES RF. In the debugger ⚙ opens only the settings of the debugger.
-- _Enable/Disable Features_ has a checkbox for each feature. When you turn features on
-  or off, the question before you leave lists which ones.
+- _Enable/Disable Features_ has a checkbox for each feature, and below Heating Control
+  one for each [part of it](#enabling). When you turn something on or off, the question
+  before you leave lists what.
 - Under the name of a section is how it stands: how the gateway is connected, the
   number of gateways, controllers and zones, how often it scans, whether the
   device scan and the packet log are on. A blue number counts the new devices, an

@@ -543,9 +543,9 @@ have the same kind of picture faint behind them: only to look at, also with made
 
 Heating Control has three switches of its own: the Heating page of the panel, the card
 for Home Assistant dashboards, and the Home Assistant dashboard. All three are on as long
-as you do not change them. They are asked when you turn Heating Control on, and are in its
-settings after that. Changes apply without a restart; load a page that is open in the
-browser again after one.
+as you do not change them. In the settings of the panel they are right below Heating
+Control while it is ticked, and **Turn on** on the overview asks for them. Changes apply
+without a restart; load a page that is open in the browser again after one.
 
 In older versions the RAMSES RF UI was a feature that could be off: who had it on has
 Heating Control on after the update, for the others it is off.

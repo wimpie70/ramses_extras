@@ -141,9 +141,6 @@ const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
 // What the overview is about: without any of these there is little to see.
 const COMPONENTS = ["heating", "ventilation", "debugger"];
 
-// The step that asks what to show of a feature that is being turned on.
-const CHOOSE_STEP = "choose_parts";
-
 /** The icon of a feature: that of its settings. */
 const featureIcon = (id) =>
   EXTRAS_SETTINGS.groups[0][1][`feature_${id}`] ?? EXTRAS_SETTINGS.icon;
@@ -168,23 +165,24 @@ const turnOn = async (hass, feature, choose) => {
   try {
     const form = await send({ next_step_id: "features" });
     const list = form.data_schema?.find((field) => field.name === "features");
-    let asked =
-      list &&
-      (await send({ features: [...new Set([...list.default, feature])] }));
-    if (asked?.step_id === CHOOSE_STEP) {
+    if (!list) return false;
+    const body = { features: [...new Set([...list.default, feature])] };
+    // What can be shown of it: a section with the name of the feature.
+    const parts = form.data_schema.find((field) => field.name === feature);
+    if (parts) {
       await hass.loadBackendTranslation?.("options", domain);
-      const step = `component.${domain}.options.step.${CHOOSE_STEP}`;
+      const texts = `component.${domain}.options.step.features.sections.${feature}`;
       const chosen = await choose(
-        asked.data_schema.map((field) => ({
+        parts.schema.map((field) => ({
           name: field.name,
-          label: hass.localize(`${step}.data.${field.name}`) || field.name,
+          label: hass.localize(`${texts}.data.${field.name}`) || field.name,
           on: field.default,
         })),
       );
       if (!chosen) return null;
-      asked = await send(chosen);
+      body[feature] = chosen;
     }
-    if (asked?.step_id !== "confirm") return false;
+    if ((await send(body)).step_id !== "confirm") return false;
     await send({});
     return true;
   } finally {

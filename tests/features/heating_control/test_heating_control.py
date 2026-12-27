@@ -122,7 +122,8 @@ def test_the_texts() -> None:
         settings = steps["feature_heating_control"]["data"]
         assert tuple(settings) == PARTS
         # What is asked when it is turned on has the same words
-        assert steps["choose_parts"]["data"] == settings
+        sections = steps["features"]["sections"]
+        assert sections["heating_control"]["data"] == settings
         menu = steps["main_menu"]["menu_options"]
         assert menu["feature_heating_control"].endswith(": Heating Control")
         assert "ramses_rf_ui_sidebar" not in text

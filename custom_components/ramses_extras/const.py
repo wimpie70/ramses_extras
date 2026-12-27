@@ -41,17 +41,18 @@ FEATURE_ID_hello_world = "hello_world"
 ALWAYS_ON_FEATURES = (FEATURE_ID_DEFAULT, FEATURE_ID_RAMSES_RF_UI)
 
 # What a feature shows, each with a switch of its own: an option of the
-# config entry, on until it is turned off. They are in the settings of the
-# feature, and are asked when the feature is turned on.
+# config entry, on until it is turned off, with its name for the summary of
+# the changes. They are in the settings of the feature, and below it in the
+# list of features.
 OPT_HEATING_PAGE = "heating_control_page"
 OPT_HEATING_CARD = "ramses_rf_ui_card"
 OPT_HEATING_DASHBOARD = "heating_control_dashboard"
-FEATURE_PARTS: dict[str, tuple[str, ...]] = {
-    FEATURE_ID_HEATING_CONTROL: (
-        OPT_HEATING_PAGE,
-        OPT_HEATING_CARD,
-        OPT_HEATING_DASHBOARD,
-    ),
+FEATURE_PARTS: dict[str, dict[str, str]] = {
+    FEATURE_ID_HEATING_CONTROL: {
+        OPT_HEATING_PAGE: "page in the RAMSES RF UI",
+        OPT_HEATING_CARD: "card for Home Assistant dashboards",
+        OPT_HEATING_DASHBOARD: "dashboard in Home Assistant",
+    },
 }
 
 # Event system constants

@@ -539,6 +539,8 @@ const initialData = (schema) => {
       data[field.name] = suggested;
     } else if (field.default !== undefined) {
       data[field.name] = field.default;
+    } else if (field.type === "expandable") {
+      data[field.name] = initialData(field.schema);
     }
   }
   return data;
@@ -569,6 +571,24 @@ const asCheckboxes = (field) => {
   if (!select?.multiple || select.custom_value) return field;
   return { ...field, selector: { select: { ...select, mode: "list" } } };
 };
+
+/** The choices of a field, each as `{value, label}`. */
+const choicesOf = ({ selector }) =>
+  (selector?.select?.options ?? []).map((o) =>
+    typeof o === "string" ? { value: o, label: o } : o,
+  );
+
+/**
+ * The checkboxes a section belongs to: those with one of its name. It is
+ * shown below that one, while it is ticked.
+ */
+const ownerOf = (section, schema) =>
+  section.type === "expandable" &&
+  schema.find(
+    (field) =>
+      field.selector?.select?.multiple &&
+      choicesOf(field).some(({ value }) => value === section.name),
+  );
 
 /**
  * The options flow of one or more integrations, run inside the panel.
@@ -659,7 +679,10 @@ export class SettingsView {
     );
   }
 
-  _isChanged({ name, selector }) {
+  _isChanged(field) {
+    const { name, selector } = field;
+    const owner = ownerOf(field, this._step.data_schema);
+    if (owner && !this._data[owner.name]?.includes(name)) return false;
     // Checkboxes: one turned off and on again is not a change.
     const value = (data) =>
       JSON.stringify(
@@ -733,10 +756,16 @@ export class SettingsView {
       .filter((field) => this._isChanged(field))
       .flatMap((field) => {
         const { name, selector } = field;
-        if (!selector?.select?.multiple) return [this._nameOf(step_id, field)];
         const [was, now] = [this._loaded, this._data].map((d) => d[name] ?? []);
-        return selector.select.options
-          .map((o) => (typeof o === "string" ? { value: o, label: o } : o))
+        if (ownerOf(field, data_schema))
+          return field.schema
+            .filter((part) => was[part.name] !== now[part.name])
+            .map(
+              (part) =>
+                `${this._partName(step_id, name, part)}: ${now[part.name] ? "on" : "off"}`,
+            );
+        if (!selector?.select?.multiple) return [this._nameOf(step_id, field)];
+        return choicesOf(field)
           .filter(({ value }) => was.includes(value) !== now.includes(value))
           .map(
             ({ value, label }) =>
@@ -1222,8 +1251,16 @@ export class SettingsView {
 
   _renderForm(step, body) {
     this._forms = [];
-    for (const field of step.data_schema ?? [])
-      body.append(this._renderField(step, field));
+    const schema = step.data_schema ?? [];
+    for (const field of schema) {
+      if (ownerOf(field, schema)) continue;
+      const sections = schema.filter((other) => ownerOf(other, schema) === field);
+      body.append(
+        sections.length
+          ? this._renderChoices(step, field, sections)
+          : this._renderField(step, field),
+      );
+    }
 
     const note = this._el("span", {});
     note.setAttribute("role", "status");
@@ -1335,6 +1372,107 @@ export class SettingsView {
       row.append(text);
     row.append(form);
     return row;
+  }
+
+  /** Checkboxes: those of `ticked()` are on, `change` gets the new ones. */
+  _checkboxes(name, options, ticked, change) {
+    const form = document.createElement("ha-form");
+    form.computeLabel = () => "";
+    form.hass = this._hass;
+    form.disabled = this._busy;
+    const show = () => {
+      form.data = { [name]: ticked() };
+    };
+    show();
+    form.schema = [
+      { name, selector: { select: { options, multiple: true, mode: "list" } } },
+    ];
+    form.addEventListener("value-changed", (e) => {
+      this._data = { ...this._data, ...change(e.detail.value[name] ?? []) };
+      show();
+      this._updateBar();
+    });
+    this._forms.push(form);
+    return form;
+  }
+
+  /**
+   * Checkboxes, some with a section below them: what to show of a feature.
+   * Home Assistant draws a list as a whole, so it is cut after each of those.
+   */
+  _renderChoices(step, field, sections) {
+    const { name } = field;
+    const sectionOf = (choice) => sections.find((s) => s.name === choice.value);
+    const all = () => this._data[name] ?? [];
+    const row = this._el("div", { className: "field choices" });
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", this._nameOf(step.step_id, field));
+
+    const lists = [[]];
+    for (const choice of choicesOf(field)) {
+      lists.at(-1).push(choice);
+      if (sectionOf(choice)) lists.push([]);
+    }
+    for (const choices of lists.filter((list) => list.length)) {
+      const here = (value) => choices.some((choice) => choice.value === value);
+      const last = choices.at(-1);
+      const section = sectionOf(last);
+      const parts = section && this._renderParts(step, section);
+      if (parts) parts.hidden = !all().includes(last.value);
+      row.append(
+        this._checkboxes(
+          name,
+          choices,
+          () => all().filter(here),
+          (ticked) => {
+            const others = all().filter((value) => !here(value));
+            return { [name]: [...others, ...ticked] };
+          },
+        ),
+      );
+      if (!parts) continue;
+      row.lastChild.addEventListener("value-changed", () => {
+        const opens = parts.hidden && all().includes(last.value);
+        parts.hidden = !all().includes(last.value);
+        // Not behind the bar with the buttons.
+        if (opens) parts.scrollIntoView({ block: "nearest" });
+      });
+      row.append(parts);
+    }
+    return row;
+  }
+
+  /** What to show of a feature: a checkbox for each. */
+  _renderParts(step, { name, schema }) {
+    const now = () => this._data[name] ?? {};
+    const parts = this._el(
+      "div",
+      { className: "choice-parts" },
+      this._checkboxes(
+        name,
+        schema.map((part) => ({
+          value: part.name,
+          label: this._partName(step.step_id, name, part),
+        })),
+        () => schema.map((part) => part.name).filter((part) => now()[part]),
+        (ticked) => ({
+          [name]: Object.fromEntries(
+            schema.map((part) => [part.name, ticked.includes(part.name)]),
+          ),
+        }),
+      ),
+    );
+    parts.setAttribute("role", "group");
+    parts.setAttribute(
+      "aria-label",
+      this._t(`step.${step.step_id}.sections.${name}.name`) || name,
+    );
+    return parts;
+  }
+
+  /** The name of a field in a section. */
+  _partName(stepId, section, { name }) {
+    return this._t(`step.${stepId}.sections.${section}.data.${name}`) || name;
   }
 
   _nameOf(stepId, { name, description }) {
@@ -4604,6 +4742,10 @@ ${HOME_STYLE}
     border-top: 1px solid var(--divider-color);
   }
   .field.beside { flex-direction: row; align-items: center; gap: 20px; }
+  /* Below its checkbox, as far in as the name of that one. */
+  .field.choices { gap: 0; }
+  .choice-parts { padding-inline-start: 32px; scroll-margin-bottom: 72px; }
+  .choice-parts[hidden] { display: none; }
   .field-text { flex: 1; min-width: 0; }
   .field-name { display: flex; align-items: center; gap: 4px; }
   .field-name span { min-width: 0; overflow-wrap: anywhere; }

@@ -27,6 +27,17 @@
         "description": "{info}",
         "data": {
           "features": "Features to Enable"
+        },
+        "sections": {
+          "heating_control": {
+            "name": "What to show of Heating Control",
+            "description": "Only while Heating Control is on.",
+            "data": {
+              "heating_control_page": "Heating page in the RAMSES RF UI",
+              "ramses_rf_ui_card": "Heating card for Home Assistant dashboards",
+              "heating_control_dashboard": "Heating dashboard in Home Assistant"
+            }
+          }
         }
       },
       "confirm": {
@@ -65,15 +76,6 @@
       "enable_features": {
         "title": "Enable/Disable Features",
         "description": "{info}"
-      },
-      "choose_parts": {
-        "title": "What do you want to see?",
-        "description": "You can change this later, in the settings of the feature.",
-        "data": {
-          "heating_control_page": "Heating page in the RAMSES RF UI",
-          "ramses_rf_ui_card": "Heating card for Home Assistant dashboards",
-          "heating_control_dashboard": "Heating dashboard in Home Assistant"
-        }
       },
       "advanced_settings": {
         "title": "Advanced Settings",

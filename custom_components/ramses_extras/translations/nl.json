@@ -27,6 +27,17 @@
         "description": "{info}",
         "data": {
           "features": "Functies om In te Schakelen"
+        },
+        "sections": {
+          "heating_control": {
+            "name": "Wat te tonen van Heating Control",
+            "description": "Alleen zolang Heating Control aan staat.",
+            "data": {
+              "heating_control_page": "Pagina Heating in de RAMSES RF UI",
+              "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
+              "heating_control_dashboard": "Heating-dashboard in Home Assistant"
+            }
+          }
         }
       },
       "confirm": {
@@ -60,15 +71,6 @@
       "feature_heating_control": {
         "title": "Heating Control",
         "description": "{info}",
-        "data": {
-          "heating_control_page": "Pagina Heating in de RAMSES RF UI",
-          "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
-          "heating_control_dashboard": "Heating-dashboard in Home Assistant"
-        }
-      },
-      "choose_parts": {
-        "title": "Wat wil je zien?",
-        "description": "Dit kun je later wijzigen, in de instellingen van de functie.",
         "data": {
           "heating_control_page": "Pagina Heating in de RAMSES RF UI",
           "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",

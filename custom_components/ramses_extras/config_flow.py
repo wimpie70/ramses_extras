@@ -17,6 +17,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from .const import (
@@ -355,7 +356,9 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             assert self._pending_data is not None
             self._pending_data["enabled_features_old"] = current_features
             self._pending_data["enabled_features_new"] = staged_enabled_features
-            self._pending_data["options"] = {}
+            self._pending_data["options"] = self._parts_changed(
+                user_input, staged_enabled_features
+            )
             self._feature_changes_detected = staged_enabled_features != current_features
 
             # Check if device_simulator is being newly enabled
@@ -366,10 +369,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 # Device simulator is being newly enabled - show warning first
                 return await self.async_step_device_simulator_warning()
 
-            return await self.async_step_choose_parts()
+            return await self.async_step_confirm()
 
         # Build feature selection schema
-        schema = helper.get_feature_selection_schema(enabled_features)
+        schema = helper.get_feature_selection_schema(enabled_features).extend(
+            self._parts_schema()
+        )
 
         # Build info text
         info_text = helper.build_feature_info_text()
@@ -380,43 +385,39 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             description_placeholders={"info": info_text},
         )
 
-    async def async_step_choose_parts(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Ask what to show of the features that are being turned on.
+    def _parts_schema(self) -> dict[probatio.Marker, section]:
+        """Return what can be shown of the features, a section for each.
 
-        Only of those that have a choice; without them it goes on to the
-        confirmation, which also saves what is chosen here.
+        A section has the id of its feature. It can be left out of what is
+        sent, then nothing changes in it.
         """
-        pending = self._pending_data or {}
-        old = pending.get("enabled_features_old", {})
-        new = pending.get("enabled_features_new", {})
-        parts = [
-            option
-            for feature_id, options in FEATURE_PARTS.items()
-            if new.get(feature_id) and not old.get(feature_id)
-            for option in options
-        ]
-        if user_input is not None:
-            pending["options"] = {
-                option: bool(user_input.get(option, True)) for option in parts
-            }
-        if user_input is not None or not parts:
-            return await self.async_step_confirm()
-
         saved = self._config_entry.options
-        return self.async_show_form(
-            step_id="choose_parts",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Optional(
-                        option, default=bool(saved.get(option, True))
-                    ): bool
-                    for option in parts
-                }
-            ),
-            last_step=False,
-        )
+        return {
+            probatio.Optional(feature_id): section(
+                probatio.Schema(
+                    {
+                        probatio.Optional(
+                            option, default=bool(saved.get(option, True))
+                        ): bool
+                        for option in options
+                    }
+                )
+            )
+            for feature_id, options in FEATURE_PARTS.items()
+        }
+
+    def _parts_changed(
+        self, user_input: dict[str, Any], enabled_features: dict[str, bool]
+    ) -> dict[str, bool]:
+        """Return the options to change, of the features that are on."""
+        saved = self._config_entry.options
+        return {
+            option: bool(on)
+            for feature_id, options in FEATURE_PARTS.items()
+            if enabled_features.get(feature_id)
+            for option, on in user_input.get(feature_id, {}).items()
+            if option in options and bool(on) != bool(saved.get(option, True))
+        }
 
     async def async_step_device_simulator_warning(
         self, user_input: dict[str, Any] | None = None
@@ -439,8 +440,8 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 return await self.async_step_features()
 
             if acknowledge:
-                # User acknowledged the warning - proceed
-                return await self.async_step_choose_parts()
+                # User acknowledged the warning - proceed to confirm step
+                return await self.async_step_confirm()
 
             # Should not reach here, but default to back if no acknowledgment
             return await self.async_step_features()
@@ -1043,9 +1044,11 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             pending.get("enabled_features_new", current_features) or {}
         )
 
+        changed_options: dict[str, bool] = pending.get("options", {})
+
         if user_input is not None:
             # Apply staged feature changes, if any
-            if staged_enabled_features != current_features:
+            if staged_enabled_features != current_features or changed_options:
                 new_data = dict(self._config_entry.data)
                 new_data["enabled_features"] = staged_enabled_features
 
@@ -1061,10 +1064,7 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                     }
                 new_data["device_feature_matrix"] = device_feature_matrix
 
-                new_options = {
-                    **self._config_entry.options,
-                    **pending.get("options", {}),
-                }
+                new_options = {**self._config_entry.options, **changed_options}
 
                 # Sync enabled_features to options.ramses_extras.enabled_features
                 if "ramses_extras" not in new_options:
@@ -1109,9 +1109,10 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         # Build summary of feature changes
         feature_change_lines: list[str] = []
         if staged_enabled_features != current_features:
-            for feature_id, old_value in current_features.items():
-                new_value = bool(staged_enabled_features.get(feature_id, False))
-                if bool(old_value) != new_value:
+            for feature_id, new_value in staged_enabled_features.items():
+                # On a new install the old ones are not all there yet
+                old_value = bool(current_features.get(feature_id))
+                if feature_id not in ALWAYS_ON_FEATURES and old_value != new_value:
                     feature_name = AVAILABLE_FEATURES.get(feature_id, {}).get(
                         "name", feature_id
                     )
@@ -1119,6 +1120,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                     feature_change_lines.append(
                         f"- {feature_name} ({feature_id}): {state}"
                     )
+        for feature_id, options in FEATURE_PARTS.items():
+            for option, name in options.items():
+                if option in changed_options:
+                    feature_name = AVAILABLE_FEATURES[feature_id]["name"]
+                    state = "ENABLED" if changed_options[option] else "DISABLED"
+                    feature_change_lines.append(f"- {feature_name}, {name}: {state}")
 
         # Add high-level feature/device summary from helper
         feature_device_summary = helper.get_feature_device_summary()
