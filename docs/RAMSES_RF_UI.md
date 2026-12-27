@@ -152,6 +152,10 @@ A component is only there when you have it: heating and ventilation with devices
 debugger when its feature is on. The devices and the gateways are always there: the
 devices next to the overview, and on a phone or a tablet as the first box.
 
+The boxes next to each other are equally high. Behind each box is a faint picture of its
+component, like that of the features that are off. It is only to look at: its values are
+made up, yours are the rows in front of it.
+
 #### Features that are off
 
 Each feature that is off has a faint example on the overview: what it looks like, with

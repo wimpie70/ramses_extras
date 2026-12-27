@@ -1,8 +1,9 @@
 /* global URL */
 /**
- * What the features of Ramses Extras look like, for who has them off. The
- * heating and the ventilation are drawn as on their own pages, the cards by
- * hand, all with the values of a house that does not exist.
+ * What the features of Ramses Extras look like: for who has them off, and
+ * faint behind the boxes of the overview. The heating and the ventilation are
+ * drawn as on their own pages, the cards by hand, all with the values of a
+ * house that does not exist.
  */
 
 // The same ?v= as this file, so the browser never mixes versions.
@@ -233,6 +234,18 @@ const deviceStatus = () =>
     ),
   );
 
+const gateways = () =>
+  card(
+    "Gateways",
+    table(
+      ["Gateway", "Link", "Status", "Last"],
+      [
+        ["Attic", "USB", `${dot("info")} connected`, "2 s"],
+        ["Garage", "MQTT", `${dot("info")} connected`, "5 s"],
+      ],
+    ),
+  );
+
 const simulator = () =>
   card(
     "Device Simulator",
@@ -287,6 +300,15 @@ export const EXAMPLES = {
   ramses_debugger: { page: log },
   device_simulator: { page: simulator, asks: true },
   hello_world: { page: helloWorld },
+};
+
+/** What is faint behind each box of the overview, by its id. */
+export const BEHIND = {
+  devices: deviceStatus,
+  heating: EXAMPLES.heating_control.page,
+  ventilation: fanCard,
+  gateways,
+  debugger: log,
 };
 
 export const EXAMPLE_STYLE = `

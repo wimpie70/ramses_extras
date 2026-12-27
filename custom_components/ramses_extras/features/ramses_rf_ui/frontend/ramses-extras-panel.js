@@ -53,7 +53,7 @@ const {
   systemName,
   zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
-const { EXAMPLES, EXAMPLE_STYLE } = await load(
+const { BEHIND, EXAMPLES, EXAMPLE_STYLE } = await load(
   "ramses-extras-examples.js"
 );
 
@@ -909,7 +909,12 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const { systems } = this._tree;
     const rows = this._rows(part);
     const bad = rows.some(([, , look]) => look === "bad");
-    return `<button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
+    // The picture has buttons of its own, so it cannot be in the button.
+    return `<div class="box-place">
+        <div class="behind" aria-hidden="true" inert>${BEHIND[part.id](
+          this._hass,
+        )}</div>
+        <button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
           <span class="box-head">${outline(part.icon, part.color)}<span>${
             part.name
           }</span>${outline(NEXT_PATH)}</span>
@@ -925,7 +930,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
                 }</span>`,
             )
             .join("")}
-        </button>`;
+        </button></div>`;
   }
 
   _overviewPage() {
@@ -1120,17 +1125,35 @@ const STYLE = `${EXAMPLE_STYLE}
   .settings { scroll-margin-top: var(--gateway-bar, 0px); }
   .settings-nav { top: calc(8px + var(--gateway-bar, 0px)); }
   .boxes {
-    display: grid; gap: 16px; align-items: start; max-width: 1400px;
+    display: grid; gap: 16px; max-width: 1400px;
     margin: 0 auto;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   }
+  /* As high as the highest in its row. */
+  .box-place {
+    display: grid; position: relative; min-width: 0;
+    border-radius: var(--ha-card-border-radius, 12px);
+    background: var(--card-background-color);
+  }
+  /* In the free space of the box; in a full one it starts below the title. */
+  .behind {
+    --size: 0.65;
+    position: absolute; inset: calc(60px / var(--size)) 0 0; zoom: var(--size);
+    display: flex; flex-direction: column; align-items: center;
+    overflow: hidden; opacity: 0.2; border-radius: 0 0 12px 12px;
+  }
+  .behind > * {
+    flex: none; width: 350px; margin: auto 0 0; padding-bottom: 14px;
+  }
   .box {
     display: flex; flex-direction: column; padding: 4px 16px 8px;
-    min-width: 0; text-align: left; font-size: 15px;
+    position: relative; min-width: 0; text-align: left; font-size: 15px;
     border-radius: var(--ha-card-border-radius, 12px);
-    border: 1px solid var(--divider-color);
-    background: var(--card-background-color);
+    border: 1px solid var(--divider-color); background: none;
     color: var(--primary-text-color);
+    /* Keeps the picture out of the letters. */
+    text-shadow: 0 0 3px var(--card-background-color),
+      0 0 3px var(--card-background-color), 0 0 6px var(--card-background-color);
   }
   .box:hover { border-color: var(--primary-color); }
   .box.bad { border-color: var(--error-color, #db4437); }
@@ -1202,8 +1225,7 @@ const STYLE = `${EXAMPLE_STYLE}
     display: flex; justify-content: space-between; gap: 12px;
     padding: 9px 0; border-top: 1px solid var(--divider-color);
   }
-  .box-row > span { color: var(--secondary-text-color); }
-  .box-row b { font-weight: 500; text-align: right; }
+  .box-row b { font-weight: 600; text-align: right; }
   .box-row .good { color: var(--success-color, #43a047); }
   .box-row .warn { color: var(--warning-color, #ffa600); }
   .box-row .bad { color: var(--error-color, #db4437); }
@@ -1212,8 +1234,8 @@ const STYLE = `${EXAMPLE_STYLE}
     display: flex; justify-content: space-between; gap: 12px;
     padding: 9px 0 4px; border-top: 1px solid var(--divider-color);
   }
-  .sys-line b { font-weight: 500; min-width: 0; }
-  .sys-line span { flex: none; color: var(--secondary-text-color); }
+  .sys-line b { font-weight: 600; min-width: 0; }
+  .sys-line span { flex: none; }
   .zone-lines {
     display: grid; column-gap: 24px; padding-bottom: 8px;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
@@ -1231,7 +1253,7 @@ const STYLE = `${EXAMPLE_STYLE}
   .zone-line > span {
     flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .zone-line b { font-weight: 500; }
+  .zone-line b { font-weight: 600; }
   .extras-settings {
     display: flex; flex-direction: column; max-width: 1140px;
     box-sizing: border-box; margin: 0 auto 16px; padding: 4px 16px;
@@ -1264,7 +1286,8 @@ const STYLE = `${EXAMPLE_STYLE}
   /* A phone in portrait: compact cards when there are two or three. */
   @media (max-width: 560px) {
     .alone .boxes { flex-basis: 100%; }
-    :is(.per-2, .per-3) :is(.boxes, .examples) { gap: 10px; align-items: stretch; }
+    .behind { --size: 0.55; }
+    :is(.per-2, .per-3) :is(.boxes, .examples) { gap: 10px; }
     :is(.per-2, .per-3) .box { padding: 0 10px 4px; font-size: 13px; }
     :is(.per-2, .per-3) .box-head { gap: 8px; min-height: 46px; font-size: 15px; }
     :is(.per-2, .per-3) .box-head .outline { width: 20px; height: 20px; }
@@ -1274,6 +1297,7 @@ const STYLE = `${EXAMPLE_STYLE}
     :is(.per-2, .per-3) .example { padding: 10px; }
     :is(.per-2, .per-3) .example h3 { font-size: 13px; gap: 8px; }
     :is(.per-2, .per-3) .example-page { zoom: 0.4; }
+    :is(.per-2, .per-3) .behind { --size: 0.48; }
     :is(.per-2, .per-3) .example-foot { flex-wrap: wrap; }
     .per-3 :is(.boxes, .examples) { gap: 8px; }
     .per-3 .box { padding: 0 8px 4px; font-size: 12px; }
@@ -1284,6 +1308,7 @@ const STYLE = `${EXAMPLE_STYLE}
     .per-3 .example h3 { font-size: 12px; gap: 6px; overflow-wrap: anywhere; }
     .per-3 .example > p { font-size: 11px; }
     .per-3 .example-page { zoom: 0.28; }
+    .per-3 .behind { --size: 0.33; }
   }
   /* On a phone a section of the settings has the screen to itself. */
   @media (max-width: 760px) {

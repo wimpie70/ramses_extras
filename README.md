@@ -538,7 +538,8 @@ The overview has a faint example of each feature that is off: what it looks like
 made-up values, and a button to turn it on. A feature that asks something first, such as
 the Device Simulator, opens the settings instead. Once a feature is on or there is a fan,
 **Show examples** hides them all when unticked. The settings have the same tick, and it is
-kept in the browser.
+kept in the browser. The boxes of what is on have the same kind of picture faint behind
+them: only to look at, also with made-up values.
 
 The settings of Heating Control turn just the card and the dashboard on or off (on by
 default). Changes apply without a restart. After an update from a version where the

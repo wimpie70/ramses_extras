@@ -349,13 +349,13 @@ describe('The overview', () => {
 
   test('the zones are only on a big screen, and the boxes are all alike', async () => {
     await open();
-    expect($$('.boxes > .box').length).toBe(3);
+    expect($$('.boxes > .box-place > .box').length).toBe(3);
     expect($$('.zone-line').length).toBe(4);
     expect($('.zone-line > span').title).toBe('Zone 00');
 
     small = true;
     await open();
-    expect($$('.boxes > .box').length).toBe(4);
+    expect($$('.boxes > .box-place > .box').length).toBe(4);
     expect($$('.zone-line, .sys-line').length).toBe(0);
   });
 
@@ -1170,6 +1170,64 @@ describe('Cards per row of the overview', () => {
     expect(zonesOn()).toBe('1');
     await click(arrow());
     expect(pressed()).toEqual(['3']);
+  });
+});
+
+describe('The picture behind a box', () => {
+  /** What is behind the boxes, {name: text}. */
+  const behind = () =>
+    Object.fromEntries(
+      $$('.box-place').map((el) => [
+        words(el.querySelector('.box-head')),
+        words(el.querySelector('.behind')),
+      ])
+    );
+
+  beforeEach(() => {
+    tree.debugger = { errors: 0, warnings: 0, messages: 0 };
+  });
+
+  test('is that of its component, also with the examples hidden', async () => {
+    for (const examples of ['1', '0']) {
+      window.localStorage.setItem('ramses_cc.examples', examples);
+      small = false;
+      await open();
+      expect(behind()).toEqual({
+        Devices: expect.stringMatching(/^Device status.*Garage.*offline/),
+        Heating: expect.stringMatching(/My home.*Living room.*20\.6°.*Bedroom/),
+        Ventilation: expect.stringMatching(/21\.4 °C.*AUTO.*Away.*Medium/),
+        Debugger: expect.stringMatching(/WARNING \[ramses_cc\] Weak signal/),
+      });
+
+      small = true;
+      await open();
+      expect(Object.keys(behind())).toEqual(boxes());
+      expect(behind().Gateways).toMatch(/^Gateways.*Attic.*USB.*connected/);
+    }
+  });
+
+  test('is the same as the example of the feature that is off', async () => {
+    await open();
+    const picture = $$('.behind')[1].innerHTML;
+    tree.heating_enabled = false;
+    tree.features = [{ id: 'heating_control', name: 'Heating Control', enabled: false }];
+    await open();
+    expect($('.example-page').innerHTML.trim()).toBe(picture.trim());
+  });
+
+  test('is only to look at, and none of it is in the box itself', async () => {
+    await open();
+    expect($$('.behind').length).toBe(4);
+    for (const el of $$('.behind')) {
+      expect(el.getAttribute('aria-hidden')).toBe('true');
+      expect(el.hasAttribute('inert')).toBe(true);
+      expect(el.closest('.box')).toBeNull();
+    }
+    expect($$('.box').map(words).join(' ')).not.toMatch(/My home|Garage|AUTO|Weak signal/);
+    expect(zones()[0][0]).toBe(CTL);
+    await click(box('Heating'));
+    expect($('.behind')).toBeNull();
+    expect($$('.system').length).toBeGreaterThan(0);
   });
 });
 
