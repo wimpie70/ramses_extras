@@ -17,6 +17,15 @@
       "base": "base",
       "files": "files",
       "loading": "Loading...",
+      "source": {
+        "name": "Supervisor log",
+        "supervisor": "Home Assistant writes no log file here. From the last {lines} lines of the Supervisor log, these are of Ramses RF and Ramses Extras.",
+        "restarts": "Home Assistant restarts",
+        "missing": "There is no log file at {path}.",
+        "set_path": "Its path can be changed in the settings of the Ramses Debugger.",
+        "how_to": "To turn the log file on, run this in the terminal of Home Assistant. It restarts Home Assistant.",
+        "more": "More about the log on Home Assistant OS"
+      },
       "actions": {
         "refresh": "Refresh",
         "tail": "Tail",

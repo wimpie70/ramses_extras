@@ -17,6 +17,15 @@
       "base": "basis",
       "files": "bestanden",
       "loading": "Laden...",
+      "source": {
+        "name": "Supervisor-log",
+        "supervisor": "Home Assistant schrijft hier geen logbestand. Van de laatste {lines} regels van het Supervisor-log zijn deze van Ramses RF en Ramses Extras.",
+        "restarts": "Herstarts van Home Assistant",
+        "missing": "Er is geen logbestand op {path}.",
+        "set_path": "Het pad kan worden gewijzigd in de instellingen van de Ramses Debugger.",
+        "how_to": "Voer dit uit in de terminal van Home Assistant om het logbestand aan te zetten. Home Assistant wordt dan herstart.",
+        "more": "Meer over het log op Home Assistant OS"
+      },
       "actions": {
         "refresh": "Verversen",
         "tail": "Tail",

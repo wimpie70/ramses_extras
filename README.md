@@ -228,6 +228,21 @@ The debugger provides comprehensive tools for troubleshooting Ramses RF communic
 - Packet-level analysis with parsed payload display
 - Cross-referencing between traffic events and log entries
 
+Home Assistant OS writes no `home-assistant.log`, unless you turn that on. The
+Log Explorer then reads the log from the Supervisor. From its last 10,000 lines
+it shows what `ramses_cc`, its library and Ramses Extras wrote, and errors of
+Home Assistant that went through them. Tick **Home Assistant restarts** to also
+see when Home Assistant stopped and started. This is only for Home Assistant
+administrators, the same as the log page of Home Assistant.
+
+To have the log file again, run these in the terminal of Home Assistant. The
+second one restarts it. The Log Explorer then shows the whole file:
+
+```
+ha core options --duplicate-log-file=true
+ha core rebuild
+```
+
 ### **✅ RAMSES RF UI**
 
 **An app-like view of `ramses_cc`, in the sidebar and on any dashboard.**
