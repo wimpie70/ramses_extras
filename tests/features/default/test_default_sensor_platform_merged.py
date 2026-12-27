@@ -4,13 +4,13 @@ This module provides comprehensive tests for the default feature sensor platform
 combining focused unit tests with platform-level integration testing.
 """
 
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.config_entries import SOURCE_USER, ConfigEntry
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ramses_extras.const import DOMAIN, EVENT_DEVICES_UPDATED
 from custom_components.ramses_extras.features.default.const import (
@@ -46,14 +46,31 @@ FAN_SENSORS = [
 ]
 
 
+def _add_entry(hass, domain: str) -> ConfigEntry:
+    """Add an empty config entry to Home Assistant."""
+    entry = ConfigEntry(
+        data={},
+        discovery_keys=MappingProxyType({}),
+        domain=domain,
+        minor_version=1,
+        options={},
+        source=SOURCE_USER,
+        subentries_data=None,
+        title=domain,
+        unique_id=None,
+        version=1,
+    )
+    hass.config_entries._entries[entry.entry_id] = entry
+    return entry
+
+
 class TestDefaultSensorPlatform:
     """Every fan has its sensors, no other device has them."""
 
     @pytest.fixture
     def config_entry(self, hass):
         """Return a config entry in which no fan was ever picked."""
-        entry = MockConfigEntry(domain=DOMAIN, data={}, options={})
-        entry.add_to_hass(hass)
+        entry = _add_entry(hass, DOMAIN)
         hass.data[DOMAIN] = {"config_entry": entry}
         return entry
 
@@ -61,9 +78,8 @@ class TestDefaultSensorPlatform:
     def ramses_devices(self, hass):
         """Return the devices ramses_cc knows, by ID; empty until it is ready."""
         known: dict[str, HvacVentilator] = {}
-        entry = MockConfigEntry(domain="ramses_cc")
+        entry = _add_entry(hass, "ramses_cc")
         entry.runtime_data = SimpleNamespace(get_device=known.get)
-        entry.add_to_hass(hass)
         return known
 
     @staticmethod
