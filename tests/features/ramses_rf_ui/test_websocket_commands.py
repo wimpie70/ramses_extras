@@ -1736,3 +1736,68 @@ def test_systems_tree_when_the_features_cannot_be_read() -> None:
     assert tree["debugger"] is None
     assert tree["hvac_fan_card_enabled"] is False
     assert len(tree["systems"]) == 1
+
+
+def test_scan_entries_includes_annotation_carriers_when_accessor_exists():
+    """Newer ramses_cc (PR 1527) moves zone-id carriers out of get_devices().
+
+    scan_entries must concatenate get_annotation_entries() so the panel's
+    name-mismatch display survives the ramses_cc upgrade.
+    """
+    from custom_components.ramses_extras.features.ramses_rf_ui.cc import (
+        scan_entries,
+    )
+
+    class _Entry:
+        def __init__(self, dev_id):
+            self.dev_id = dev_id
+
+        def to_dict(self):
+            return {"device_id": self.dev_id}
+
+    class _ManagerNew:
+        """Post-1527 shape: exclusion in get_devices + the new accessor."""
+
+        metadata = {}
+
+        def get_devices(self):
+            return [_Entry("04:111111")]
+
+        def get_annotation_entries(self):
+            return [_Entry("01:145038_02")]
+
+    class _Coord:
+        discovery_manager = _ManagerNew()
+
+    entries = scan_entries(_Coord())
+    ids = {e["device_id"] for e in entries}
+    assert ids == {"04:111111", "01:145038_02"}
+
+
+def test_scan_entries_old_ramses_cc_without_accessor():
+    """Pre-1527 shape: carriers already in get_devices(), no accessor."""
+    from custom_components.ramses_extras.features.ramses_rf_ui.cc import (
+        scan_entries,
+    )
+
+    class _Entry:
+        def __init__(self, dev_id):
+            self.dev_id = dev_id
+
+        def to_dict(self):
+            return {"device_id": self.dev_id}
+
+    class _ManagerOld:
+        metadata = {}
+
+        def get_devices(self):
+            return [_Entry("04:111111"), _Entry("01:145038_02")]
+
+    class _Coord:
+        discovery_manager = _ManagerOld()
+
+    entries = scan_entries(_Coord())
+    ids = {e["device_id"] for e in entries}
+    # Both present, and no duplicates from a phantom second source.
+    assert sorted(ids) == ["01:145038_02", "04:111111"]
+    assert len(entries) == 2
