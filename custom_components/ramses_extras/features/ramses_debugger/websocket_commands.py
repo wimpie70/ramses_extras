@@ -156,7 +156,9 @@ async def _resolve_log(
         return cast(LogSnapshot, logs[file_id])
 
     base = get_configured_log_path(hass)
-    path = await hass.async_add_executor_job(resolve_log_file_id, base, file_id)
+    path: Path | None = await hass.async_add_executor_job(
+        resolve_log_file_id, base, file_id
+    )
     if path is None:
         connection.send_error(
             msg["id"],
