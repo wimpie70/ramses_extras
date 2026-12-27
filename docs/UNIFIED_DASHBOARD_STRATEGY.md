@@ -277,9 +277,9 @@ still open.
 | 2e | [ ] Translations/i18n for the panel — decide the machinery early, before strings accumulate | open | — | — | — |
 | 2f | [x] Ventilation control interaction — enrich Airflow & comfort (CO2 bound-device fallback, comfort temp `param_75`, filter remaining/dirty, override timer) and make Areas & control operational: dehumidify/CO2/temp control toggles + active badges + key knobs (RH min/max, CO2 threshold, desired speed). Scope grown in review: trigger-aware area highlighting (overrun slots + status-entity trigger attrs), area enable/disable toggles (admin-gated `set_area_enabled` WS), disabled areas greyed in edit mode, panel survives config-entry reloads. Deep 2411/params editing deliberately stays in the `<hvac-fan-card>` zoom — no duplicate maintenance. Non-admin read-only rendering deferred to 2c | W | 2a | #425 | #432 (M) |
 
-| 2g | [ ] Overview landing page — T's vision (issue-425 discussion): overview dash as default landing, one mini-block per activated component, last-used view remembered per device (browser-local storage, not server state), card dash on phone / tabs on desktop. Ventilation block adapts to fan count: single fan shows mini-stats (speed, indoor temp/humidity, CO2); multiple fans collapse to count + worst-case rollup. Gateways get their own always-present block (count + health rollup) | open (design with T) | 2a | #425 | — |
-| 2h | [ ] Debugger as own tab — warning/error count badge on the tab. Constraint: inactive tabs are silent (no traffic), so the badge needs a cheap always-on counter — backend counts warn/error lines and exposes the tally in the lightweight tree payload the panel already fetches | W | 2a | — | — |
-| 2i | [ ] Settings grouping — adopt T's RF-settings grouping structure in the gear view; pairs with 2g since both touch how the panel composes sections | open | 2a | — | — |
+| 2g | [ ] Overview landing page — T's vision (issue-425 discussion): overview dash as default landing, one mini-block per activated component, last-used view remembered per device (browser-local storage, not server state), card dash on phone / tabs on desktop. Ventilation block adapts to fan count: single fan shows mini-stats (speed, indoor temp/humidity, CO2); multiple fans collapse to count + worst-case rollup. Gateways get their own always-present block (count + health rollup) | T | 2a | #425 | #434 (open) — first iteration: single sidebar entry + config tick instead of two entries (documented deviation), multi-fan worst-case rollup as proposed |
+| 2h | [ ] Debugger as own tab — warning/error count badge on the tab. Constraint: inactive tabs are silent (no traffic), so the badge needs a cheap always-on counter — backend counts warn/error lines and exposes the tally in the lightweight tree payload the panel already fetches | W | 2a | — | #434 (open) — partial: debugger box with error/warning counts + component page; tab-badge still open; diagnostics + raw log download split to issue 438 |
+| 2i | [ ] Settings grouping — adopt T's RF-settings grouping structure in the gear view; pairs with 2g since both touch how the panel composes sections | T | 2a | — | #434 (open) — gear exposes feature on/off + per-feature settings via the existing options flow; presentation upgrade beyond the options-flow copy in issue 437 |
 | 2j | [ ] Promote the unified UI — after the vision rows land: readmes/wiki adjustments, deprecate the standalone-cards-as-primary-entry framing | open | 2g, 2h | — | — |
 
 ### Phase 3 — unified configuration
@@ -305,3 +305,9 @@ Runs parallel to all phases, mostly waiting on upstream:
 Deliberately unspecified: 0.28.0 just shipped and deserves a quiet
 stabilization window. Phase 1 is the natural content of the next minor
 release whenever it's ready — no dates, order matters more than speed.
+
+**Before the next release ships: production validation** (carried out of
+issue 425 step 5c) — deploy current master to the production HA instance
+and validate the full device mix there, including the faked REM + DIS
+setup. Everything else in 0.28+ was validated on dev hardware; prod is
+the one environment that has not seen the panel work.

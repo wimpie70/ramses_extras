@@ -83,6 +83,11 @@ globalThis.HTMLElement = class MockHTMLElement {
   }
 };
 
+// jsdom has the dialog element, but cannot open one.
+window.HTMLDialogElement.prototype.showModal ??= function showModal() {
+  this.setAttribute('open', '');
+};
+
 // Suppress console warnings in tests unless explicitly testing them
 const originalWarn = console.warn;
 const originalError = console.error;
