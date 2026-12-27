@@ -3815,6 +3815,7 @@ export class RamsesRfUiPanel extends HTMLElement {
                     phoneColumns: this._phoneColumns,
                     phoneColumnsToggle: true,
                     gateways: false,
+                    ventilation: false,
                   },
                 )
               : vent

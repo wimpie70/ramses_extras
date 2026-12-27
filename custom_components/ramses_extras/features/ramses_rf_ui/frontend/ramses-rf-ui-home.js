@@ -2725,6 +2725,37 @@ const phoneColumnsToggle = (opts) => {
       aria-label="Zones per row on a phone">Zones per row ${btn(1)}${btn(2)}</div>`;
 };
 
+/**
+ * A compact ventilation line for the dashboard card: the fan with its
+ * speed and scheme, and under it its remotes and sensors as plain
+ * device rows.  Deliberately passive — the card has no zoom, toggle
+ * or edit bindings, so it must not render the panel's fanCard.
+ */
+const fanLine = (hass, fan) => {
+  const states = statesOf(hass, fan.entities);
+  const speed = fanSpeedState(hass, fan);
+  const bits = [];
+  if (speed) bits.push(esc(speed.state));
+  if (fan.scheme)
+    bits.push(`<span class="chip" title="Ventilation scheme">${esc(fan.scheme)}</span>`);
+  return `<li ${deviceTarget(hass, states)} class="${states.length ? "click" : ""}">
+      <span class="dtype ${fan.weak_signal ? "weak" : ""}" ${
+        fan.weak_signal ? `title="Weak signal: ${esc(fan.weak_signal)}"` : ""
+      }>${esc(fan.type || "FAN")}</span>
+      ${nameAndId(hass, fan)}
+      <span class="spacer"></span>
+      <span class="dev-tail"><span class="vals">${bits.join(" · ") || NONE}</span></span>
+    </li>${
+      (fan.remotes ?? []).map((r) => deviceRow(hass, r)).join("") +
+      (fan.sensors ?? []).map((s) => deviceRow(hass, s)).join("")
+    }`;
+};
+
+const ventilationSection = (hass, fans) => `<section class="system">
+    <div class="system-head"><div class="system-name">Ventilation</div></div>
+    <ul class="devs system-devs">${fans.map((f) => fanLine(hass, f)).join("")}</ul>
+  </section>`;
+
 export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
   if (error) return `<div class="error">${esc(error)}</div>`;
   if (!hass || !Array.isArray(tree?.systems)) {
@@ -2776,6 +2807,10 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
             : '<li class="muted">None</li>'
         }</ul>
       </section>`);
+  }
+  const fans = tree.ventilation ?? [];
+  if (fans.length && pick === "all" && opts.ventilation !== false) {
+    parts.push(ventilationSection(hass, fans));
   }
   const gateways = tree.gateways ?? [];
   if (gateways.length && pick === "all" && opts.gateways !== false) {
