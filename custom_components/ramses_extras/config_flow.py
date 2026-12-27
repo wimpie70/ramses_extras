@@ -1476,38 +1476,6 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         return str(result)
 
     # Add handler for dynamic feature menu items
-    async def async_step_feature_default(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle default configuration via feature-specific helper.
-
-        This method stays as the Home Assistant entrypoint but delegates the
-        actual form building to the feature's own config_flow helper so that
-        the default feature can serve as an example for other features.
-        """
-        _LOGGER.debug("async_step_feature_default called")
-
-        # CRITICAL FIX: Set the selected feature before calling the default config flow
-        # This ensures that async_step_feature_config can properly route the flow
-        self._selected_feature = "default"
-        _LOGGER.debug("Set _selected_feature to: %s", self._selected_feature)
-
-        try:
-            from .features.default import config_flow as default_config_flow
-
-            _LOGGER.debug("Importing default config flow module")
-            result = await default_config_flow.async_step_default_config(
-                self, user_input
-            )
-            _LOGGER.debug("Default config flow completed")
-            return cast("ConfigFlowResult", result)
-
-        except Exception as e:
-            _LOGGER.error("Error in async_step_feature_default: %s", e)
-            _LOGGER.debug("Full traceback: %s", traceback.format_exc())
-            # Fallback to main menu if there's an error
-            return await self.async_step_main_menu()
-
     async def async_step_feature_humidity_control(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

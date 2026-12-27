@@ -42,7 +42,6 @@
         "menu_options": {
           "enable_features": "Functies In/Ausschakelen",
           "advanced_settings": "Geavanceerde Instellingen",
-          "feature_default": "Feature: Default",
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
           "feature_hello_world": "Feature: Hello World",
@@ -63,7 +62,8 @@
         "description": "{info}",
         "data": {
           "ramses_rf_ui_sidebar": "Toon het zijbalkpaneel",
-          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan"
+          "ramses_rf_ui_card": "Bied de dashboardkaart en het dashboard aan",
+          "ramses_rf_ui_extras": "Toon alle onderdelen in het zijbalkpaneel: overzicht, verwarming, ventilatie, gateways en debugger (eerste versie)"
         }
       },
       "advanced_settings": {

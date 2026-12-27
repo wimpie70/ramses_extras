@@ -4,10 +4,15 @@ This module provides comprehensive tests for the default feature sensor platform
 combining focused unit tests with platform-level integration testing.
 """
 
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.config_entries import SOURCE_USER, ConfigEntry
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from custom_components.ramses_extras.const import DOMAIN, EVENT_DEVICES_UPDATED
 from custom_components.ramses_extras.features.default.const import (
     DEFAULT_SENSOR_CONFIGS,
     ENTITY_PATTERNS,
@@ -21,146 +26,116 @@ from custom_components.ramses_extras.features.default.platforms.sensor import (
 )
 
 
+class HvacVentilator:
+    """A fan, named like the class ramses_rf gives it."""
+
+    def __init__(self, device_id: str) -> None:
+        self.id = device_id
+
+
+class TrvActuator(HvacVentilator):
+    """A radiator valve."""
+
+
+FAN = HvacVentilator("32:153289")
+VALVE = TrvActuator("04:056053")
+FAN_SENSORS = [
+    "fan_control_mode_32_153289",
+    "indoor_absolute_humidity_32_153289",
+    "outdoor_absolute_humidity_32_153289",
+]
+
+
+def _add_entry(hass, domain: str) -> ConfigEntry:
+    """Add an empty config entry to Home Assistant."""
+    entry = ConfigEntry(
+        data={},
+        discovery_keys=MappingProxyType({}),
+        domain=domain,
+        minor_version=1,
+        options={},
+        source=SOURCE_USER,
+        subentries_data=None,
+        title=domain,
+        unique_id=None,
+        version=1,
+    )
+    hass.config_entries._entries[entry.entry_id] = entry
+    return entry
+
+
 class TestDefaultSensorPlatform:
-    """Test cases for default feature sensor platform integration."""
-
-    @pytest.fixture(autouse=True)
-    def _patch_dispatcher(self):
-        """Patch async_dispatcher_connect for all tests in this class."""
-        with patch(
-            "custom_components.ramses_extras.features.default.platforms.sensor.async_dispatcher_connect",  # noqa: E501
-            return_value=MagicMock(),
-        ):
-            yield
+    """Every fan has its sensors, no other device has them."""
 
     @pytest.fixture
-    def hass(self):
-        """Create a mock Home Assistant instance."""
-        hass = MagicMock(spec=dict)  # Use dict spec to avoid MagicMock issues
-        hass.data = {
-            "ramses_extras": {
-                "devices": ["32:153289", "37:126776"],
-                "entity_manager": MagicMock(),
-            }
-        }
-        hass.states = MagicMock()
-        hass.async_create_task = MagicMock()
-        return hass
+    def config_entry(self, hass):
+        """Return a config entry in which no fan was ever picked."""
+        entry = _add_entry(hass, DOMAIN)
+        hass.data[DOMAIN] = {"config_entry": entry}
+        return entry
 
     @pytest.fixture
-    def config_entry(self):
-        """Create a mock config entry."""
-        config_entry = MagicMock(spec=dict)
-        config_entry.data = {
-            "device_feature_matrix": {
-                "32:153289": {"default": True},
-                "37:126776": {"default": False},
-            }
-        }
-        config_entry.options = {}
-        config_entry.async_on_unload = MagicMock()
-        return config_entry
+    def ramses_devices(self, hass):
+        """Return the devices ramses_cc knows, by ID; empty until it is ready."""
+        known: dict[str, HvacVentilator] = {}
+        entry = _add_entry(hass, "ramses_cc")
+        entry.runtime_data = SimpleNamespace(get_device=known.get)
+        return known
 
-    @pytest.fixture
-    def async_add_entities(self):
-        """Create a mock async_add_entities callback."""
-        return MagicMock()
+    @staticmethod
+    async def _setup(hass, config_entry) -> list[str]:
+        """Set up the platform, return the list its sensors are added to."""
+        added: list[str] = []
 
-    async def test_async_setup_entry_creates_sensors_for_enabled_devices(
-        self, hass, config_entry, async_add_entities
+        def add_entities(entities, update_before_add=False) -> None:
+            added.extend(entity.unique_id for entity in entities)
+
+        await async_setup_entry(hass, config_entry, add_entities)
+        return added
+
+    @pytest.mark.parametrize(
+        "matrix",
+        [{}, {"32:153289": {"default": False}}, {"04:056053": {"default": True}}],
+    )
+    async def test_only_fans_have_sensors(
+        self, hass, config_entry, ramses_devices, matrix
     ):
-        """Test that async_setup_entry creates sensors for enabled devices.
+        """What was picked for the default feature before makes no difference."""
+        hass.config_entries.async_update_entry(
+            config_entry, data={"device_feature_matrix": matrix}
+        )
+        ramses_devices.update({FAN.id: FAN, VALVE.id: VALVE})
+        hass.data[DOMAIN]["devices"] = [FAN, VALVE]
 
-        Verifies that when a device is enabled for the default feature,
-        sensors are created and added to Home Assistant.
-        """
-        # Mock the entity manager to return device enablement status
-        mock_entity_manager = MagicMock()
-        # Mock the device enablement check to return True for first device,
-        # False for second
-        mock_entity_manager.device_feature_matrix.is_device_enabled_for_feature.side_effect = [  # noqa: E501
-            True,
-            False,
-        ]
-        hass.data["ramses_extras"]["entity_manager"] = mock_entity_manager
+        assert sorted(await self._setup(hass, config_entry)) == FAN_SENSORS
 
-        # Mock create_default_sensor to return test sensors
-        with patch(
-            "custom_components.ramses_extras.features.default.platforms.sensor.create_default_sensor",  # noqa: E501
-            new_callable=AsyncMock,
-        ) as mock_create_sensor:
-            mock_create_sensor.return_value = [MagicMock(), MagicMock()]  # 2 sensors
-
-            await async_setup_entry(hass, config_entry, async_add_entities)
-
-            # Verify create_default_sensor was called for enabled device
-            assert mock_create_sensor.call_count >= 1
-            # Check that at least one call was with the correct device ID
-            device_ids_called = [
-                call[0][1] for call in mock_create_sensor.call_args_list
-            ]
-            assert "32:153289" in device_ids_called
-
-            # Verify sensors were added
-            async_add_entities.assert_called_once()
-            args, kwargs = async_add_entities.call_args
-            assert len(args[0]) == 2  # 2 sensors created
-            assert args[1] is True  # update_before_add
-
-    async def test_async_setup_entry_skips_disabled_devices(
-        self, hass, config_entry, async_add_entities
+    async def test_fan_found_later_has_sensors_once(
+        self, hass, config_entry, ramses_devices
     ):
-        """Test that async_setup_entry skips disabled devices."""
-        # Mock the entity manager to return device enablement status
-        mock_entity_manager = MagicMock()
-        # Mock the device enablement check to return False for both devices
-        mock_entity_manager.device_feature_matrix.is_device_enabled_for_feature.return_value = False  # noqa: E501
-        hass.data["ramses_extras"]["entity_manager"] = mock_entity_manager
+        """A fan found after the start is added without a restart, one time."""
+        ramses_devices[VALVE.id] = VALVE
+        hass.data[DOMAIN]["devices"] = [VALVE]
+        added = await self._setup(hass, config_entry)
+        assert added == []
 
-        with patch(
-            "custom_components.ramses_extras.features.default.platforms.sensor.create_default_sensor",  # noqa: E501
-            new_callable=AsyncMock,
-        ) as mock_create_sensor:
-            await async_setup_entry(hass, config_entry, async_add_entities)
+        ramses_devices[FAN.id] = FAN
+        hass.data[DOMAIN]["devices"] = [VALVE, FAN]
+        async_dispatcher_send(hass, EVENT_DEVICES_UPDATED)
+        async_dispatcher_send(hass, EVENT_DEVICES_UPDATED)
+        await hass.async_block_till_done()
 
-            # Verify create_default_sensor was not called
-            mock_create_sensor.assert_not_called()
+        assert sorted(added) == FAN_SENSORS
 
-            # Verify async_add_entities was called with empty list
-            async_add_entities.assert_called_once()
-            args, kwargs = async_add_entities.call_args
-            assert len(args[0]) == 0  # No sensors created
-            assert args[1] is True  # update_before_add
-
-    async def test_async_setup_entry_handles_missing_entity_manager(
-        self, hass, config_entry, async_add_entities
+    async def test_fan_keeps_sensors_while_ramses_cc_is_not_ready(
+        self, hass, config_entry, ramses_devices
     ):
-        """Test that async_setup_entry handles missing entity manager gracefully."""
-        # Remove entity manager from hass data
-        hass.data["ramses_extras"]["entity_manager"] = None
+        """Only the IDs are known then, so what the fan had before decides."""
+        er.async_get(hass).async_get_or_create(
+            "sensor", DOMAIN, "fan_control_mode_32_153289"
+        )
+        hass.data[DOMAIN]["devices"] = [FAN.id, VALVE.id]
 
-        with patch(
-            "custom_components.ramses_extras.framework.helpers.entity.simple_entity_manager.SimpleEntityManager"  # noqa: E501
-        ) as mock_manager_class:
-            mock_manager = MagicMock()
-            mock_manager_class.return_value = mock_manager
-            # Mock the device enablement check to return True for both devices
-            mock_manager.device_feature_matrix.is_device_enabled_for_feature.return_value = True  # noqa: E501
-
-            with patch(
-                "custom_components.ramses_extras.features.default.platforms.sensor.create_default_sensor",  # noqa: E501
-                new_callable=AsyncMock,
-            ) as mock_create_sensor:
-                mock_create_sensor.return_value = [MagicMock()]
-
-                await async_setup_entry(hass, config_entry, async_add_entities)
-
-                # Verify SimpleEntityManager was created
-                mock_manager_class.assert_called_once_with(hass)
-                # Verify create_default_sensor was called for both devices
-                assert mock_create_sensor.call_count == 2
-                # Verify sensors were added
-                async_add_entities.assert_called()
+        assert sorted(await self._setup(hass, config_entry)) == FAN_SENSORS
 
 
 class TestDefaultHumiditySensor:

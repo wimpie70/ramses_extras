@@ -65,10 +65,9 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "feature_module": "features.default",
         "handler": "handle_hvac_ventilator",
         "default_enabled": True,
-        # Use FAN slug to match ventilation devices, in line with the
-        # main menu specification.
         "allowed_device_slugs": ["FAN"],
-        "has_device_config": True,
+        # Every fan has its entities, so there is nothing to pick.
+        "has_device_config": False,
     },
     "humidity_control": {
         "name": "Humidity Control",

@@ -1,7 +1,7 @@
 """Default feature sensor platform.
 
 This module provides the sensor platform implementation for the default feature,
-creating base humidity sensors for all devices with automatic calculation logic.
+creating base humidity sensors for every fan with automatic calculation logic.
 
 The sensors support both direct humidity readings and calculated absolute humidity
 values based on temperature and relative humidity measurements.
@@ -14,6 +14,7 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback as ha_callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
@@ -35,6 +36,8 @@ from custom_components.ramses_extras.framework.helpers.config.model import (
 )
 from custom_components.ramses_extras.framework.helpers.device.core import (
     extract_device_id_as_string,
+    find_ramses_device,
+    get_device_type,
 )
 from custom_components.ramses_extras.framework.helpers.entity import (
     iter_ramses_cc_entity_ids,
@@ -75,29 +78,22 @@ def _get_area_sensors_config(
     return [item for item in area_sensors if isinstance(item, dict)]
 
 
-def _get_entity_manager(hass: HomeAssistant, config_entry: ConfigEntry) -> Any:
-    """Get or create the entity manager for device feature matrix checks.
+def _is_fan(hass: HomeAssistant, device_id: str) -> bool:
+    """Return whether a device is a fan.
+
+    While ramses_cc is not ready, only the ID of a device is known.  Then a
+    fan is a device that had these sensors before, so it keeps them.
 
     :param hass: Home Assistant instance
-    :param config_entry: Configuration entry for matrix state restore
-    :return: Entity manager instance
+    :param device_id: Device ID, with a colon or an underscore
+    :return: Whether the device is a fan
     """
-    entity_manager = hass.data.get("ramses_extras", {}).get("entity_manager")
-    if entity_manager is None:
-        # Create a temporary entity manager for device enablement checking
-        # This ensures we respect the device_feature_matrix even during startup
-        from custom_components.ramses_extras.framework.helpers.entity.simple_entity_manager import (  # noqa: E501
-            SimpleEntityManager,
-        )
-
-        entity_manager = SimpleEntityManager(hass)
-
-        # Restore matrix state from config entry if available
-        matrix_state = config_entry.data.get("device_feature_matrix", {})
-        if matrix_state:
-            entity_manager.restore_device_feature_matrix_state(matrix_state)
-            _LOGGER.debug("Restored matrix state with %s devices", len(matrix_state))
-    return entity_manager
+    device = find_ramses_device(hass, device_id.replace("_", ":"))
+    if device is not None:
+        return get_device_type(device) == "HvacVentilator"
+    unique_id = f"fan_control_mode_{device_id.replace(':', '_')}"
+    registry = er.async_get(hass)
+    return registry.async_get_entity_id("sensor", DOMAIN, unique_id) is not None
 
 
 def _clear_stale_deleted_entities(hass: HomeAssistant, devices: list[Any]) -> None:
@@ -139,9 +135,9 @@ async def async_setup_entry(
     """Set up default feature sensor platform.
 
     This function is called by Home Assistant when the sensor platform
-    is initialized. It creates sensor entities for all devices that have
-    the default feature enabled.  It also listens for newly discovered
-    devices and creates sensors for them without requiring a restart.
+    is initialized. It creates sensor entities for every fan.  It also
+    listens for newly discovered devices and creates sensors for them
+    without requiring a restart.
 
     :param hass: Home Assistant instance
     :type hass: HomeAssistant
@@ -149,10 +145,6 @@ async def async_setup_entry(
     :type config_entry: ConfigEntry
     :param async_add_entities: Callback to add entities to Home Assistant
     :type async_add_entities: AddEntitiesCallback
-
-    .. note::
-        This function respects the device_feature_matrix to only create
-        sensors for devices that have the default feature enabled.
     """
     _LOGGER.debug("Setting up default feature sensor")
 
@@ -166,26 +158,19 @@ async def async_setup_entry(
 
     _clear_stale_deleted_entities(hass, devices)
 
-    entity_manager = _get_entity_manager(hass, config_entry)
-
     # Track which devices we've already created sensors for, so the
     # EVENT_DEVICES_UPDATED listener only creates sensors for NEW devices.
     created_device_ids: set[str] = set()
 
     async def _create_for_device(device_id: Any) -> list[SensorEntity]:
-        """Create sensors for a single device if enabled for default feature.
+        """Create sensors for a single device if it is a fan.
 
         :param device_id: Device object or ID string
         :return: List of created sensor entities (empty if skipped)
         """
         device_id_str = extract_device_id_as_string(device_id)
-        if not entity_manager.device_feature_matrix.is_device_enabled_for_feature(
-            device_id_str, "default"
-        ):
-            _LOGGER.debug(
-                "Skipping disabled device for default feature: %s",
-                device_id_str,
-            )
+        if not _is_fan(hass, device_id_str):
+            _LOGGER.debug("No default sensors, not a fan: %s", device_id_str)
             return []
         device_sensor = await create_default_sensor(hass, device_id, config_entry)
         _LOGGER.debug(
