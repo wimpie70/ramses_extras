@@ -940,6 +940,12 @@ describe('The features that are off', () => {
     await wait();
   };
 
+  const onlyTheTick = (title = 'More features') => {
+    expect(words(more())).toBe(`${title} Show examples`);
+    expect(tick().checked).toBe(false);
+    expect(examples()).toEqual([]);
+  };
+
   beforeEach(() => {
     Object.assign(tree, { ventilation: [], debugger: null });
     setFeatures();
@@ -1040,12 +1046,18 @@ describe('The features that are off', () => {
     expect(tick().checked).toBe(true);
 
     await setTick(false);
-    expect(more()).toBeNull();
+    onlyTheTick();
     expect(boxes().length).toBe(3);
-    // Also the next time, and a new one that is off.
+    // The tick has them back, also with the tree read again in between.
+    await later();
+    onlyTheTick();
+    await setTick(true);
+    expect(examples().length).toBe(9);
+    expect(tick().checked).toBe(true);
+    // It is the one of the settings, and there the next time.
+    await setTick(false);
     await open();
-    expect(more()).toBeNull();
-    // The settings bring them back.
+    onlyTheTick();
     await click(gear());
     expect(tick().checked).toBe(false);
     await setTick(true);
@@ -1076,7 +1088,7 @@ describe('The features that are off', () => {
     expect($('.overview').classList.contains('alone')).toBe(!shows.length);
     expect(examples().length).toBe(left);
     await setTick(false);
-    expect(more()).toBeNull();
+    onlyTheTick(shows.length ? 'More features' : 'There is more to see');
     // With nothing at all the page says again what can be done.
     tree = nothing;
     await later();
@@ -1086,6 +1098,10 @@ describe('The features that are off', () => {
 
   test('are not there when all are on', async () => {
     setFeatures(...Object.keys(NAMES));
+    await open();
+    expect(more()).toBeNull();
+    // Nor a tick for what is not there.
+    window.localStorage.setItem('ramses_cc.examples', '0');
     await open();
     expect(more()).toBeNull();
   });

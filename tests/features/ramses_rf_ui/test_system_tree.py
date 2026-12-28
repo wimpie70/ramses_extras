@@ -498,7 +498,7 @@ def test_the_login_of_a_gateway_port_is_masked(
     pool = [{"hgi_id": "18:109940", "port_name": port, "connected": True}]
 
     # Act
-    tree = build_system_tree({}, [], {}, pool_status=pool, with_port=True)
+    tree = build_system_tree({}, [], {}, pool_status=pool)
 
     # Assert: nothing of the login, also where the address is shown
     assert tree["gateways"][0]["pool"]["port_name"] == shown
@@ -523,7 +523,7 @@ def test_the_login_of_a_gateway_port_is_masked(
         ("spy://x", None, None),
     ],
 )
-def test_a_gateway_has_its_connection_and_no_address(
+def test_a_gateway_has_its_connection(
     port: str | None, preferred: str | None, connection: str | None
 ) -> None:
     # Arrange
@@ -536,8 +536,6 @@ def test_a_gateway_has_its_connection_and_no_address(
     # Assert
     (gwy,) = tree["gateways"]
     assert gwy["transport"] == connection
-    assert "port_name" not in gwy["pool"]
-    assert port is None or port not in str(tree)
 
 
 @pytest.mark.parametrize("usb_first", [True, False])

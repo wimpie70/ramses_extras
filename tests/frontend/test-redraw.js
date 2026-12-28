@@ -199,6 +199,48 @@ describe('Drawer', () => {
   });
 });
 
+test('the card and the dashboard work with only what every user gets', async () => {
+  // DASHBOARD_PARTS in websocket_commands.py. The gateways are for administrators.
+  const parts = ['other_devices', 'systems', 'ventilation'];
+  const whole = {
+    ...makeTree(),
+    gateways: [{ id: '18:000001', entities: [], pool: { connected: true } }],
+    other_devices: [{ id: '04:000009', type: 'TRV', entities: [] }],
+    ventilation: [],
+  };
+  const read = new Set();
+  const few = new Proxy(Object.fromEntries(parts.map((part) => [part, whole[part]])), {
+    get: (tree, name) => {
+      // A promise looks for `then` in what it is given.
+      if (typeof name === 'string' && name !== 'then') read.add(name);
+      return tree[name];
+    },
+  });
+  const homeOf = (admin) => ({
+    ...makeHass({ 'systems/tree': () => (admin ? whole : few) }),
+    user: { is_admin: admin },
+  });
+  const sections = (root) =>
+    [...root.querySelectorAll('.system-name')].map((el) => el.textContent.trim());
+  const Strategy = customElements.get('ll-strategy-dashboard-ramses-rf-ui');
+
+  const mine = await open(openCard, homeOf(true));
+  expect(sections(mine.root)).toEqual(['House', 'Other devices', 'Gateways']);
+
+  // The cards on a page share what they load, and a page has one user.
+  mine.card.disconnectedCallback();
+  await jest.advanceTimersByTimeAsync(3600000);
+  const theirs = await open(openCard, homeOf(false));
+  expect(sections(theirs.root)).toEqual(['House', 'Other devices']);
+  expect(theirs.root.querySelectorAll('.zone')).toHaveLength(3);
+  expect(errors(theirs.root)).toEqual([]);
+  expect([...read].sort()).toEqual(['gateways', ...parts]);
+
+  read.clear();
+  expect((await Strategy.generate({}, homeOf(false))).views).toHaveLength(1);
+  expect([...read]).toEqual(['systems']);
+});
+
 describe.each([
   ['panel', openPanel, 'panel'],
   ['card', openCard, 'card'],

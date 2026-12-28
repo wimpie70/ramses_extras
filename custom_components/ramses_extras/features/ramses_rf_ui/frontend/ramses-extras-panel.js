@@ -974,26 +974,34 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     // They can be hidden once there is something else to see.
     const canHide = some || on.length > 0;
     const off = features.filter((f) => !f.enabled);
-    if (!off.length || (canHide && !this._examples)) return "";
+    if (!off.length) return "";
+    const hidden = canHide && !this._examples;
     const order = Object.keys(EXAMPLES);
     const place = ({ id }) => (id in EXAMPLES ? order.indexOf(id) : order.length);
     off.sort((a, b) => place(a) - place(b));
+    // Hidden: only the tick is left, to have them back.
     return `<section class="more">
           <div class="more-head"><h2>${
             some ? "More features" : "There is more to see"
           }</h2>${
             canHide
-              ? '<label><input type="checkbox" id="examples" checked> Show examples</label>'
+              ? `<label><input type="checkbox" id="examples" ${
+                  hidden ? "" : "checked"
+                }> Show examples</label>`
               : ""
-          }</div>
+          }</div>${
+            hidden
+              ? ""
+              : `
           <p>${
             some
               ? ""
               : "Please turn on a feature to enjoy the full beauty of this page. "
           }These are examples, with made-up values.${
-            canHide ? " Untick to hide them; the settings have the same tick." : ""
+            canHide ? " Untick to hide them." : ""
           } <button class="link" id="choose-features">All features</button></p>
-          <div class="examples">${off.map((f) => this._example(f)).join("")}</div>
+          <div class="examples">${off.map((f) => this._example(f)).join("")}</div>`
+          }
         </section>`;
   }
 

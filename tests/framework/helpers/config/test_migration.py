@@ -6,6 +6,7 @@ from custom_components.ramses_extras.framework.helpers.config.migration import (
     get_migrated_feature_section,
     migrate_enabled_features,
     migrate_feature_section,
+    migrate_heating_options,
     migrate_remote_binding_section,
     migrate_sensor_control_section,
     migrate_to_canonical_config,
@@ -93,6 +94,54 @@ def test_migrate_enabled_features(
     # Once is enough.
     if result is not None:
         assert migrate_enabled_features({"enabled_features": result}, options) is None
+
+
+OLD = {"default": True, "ramses_rf_ui": True}
+NO_CARD = {"ramses_rf_ui_card": False}
+
+
+@pytest.mark.parametrize(
+    ("features", "options", "dashboard"),
+    [
+        # From before: that switch was for the card and the dashboard.
+        (OLD, NO_CARD, False),
+        ({"default": True, "ramses_rf_ui": False}, NO_CARD, False),
+        (["ramses_rf_ui"], NO_CARD, False),
+        ({}, {**NO_CARD, "ramses_extras": {"enabled_features": OLD}}, False),
+        ({}, NO_CARD, False),
+        # It was on.
+        (OLD, {}, None),
+        (OLD, {"ramses_rf_ui_card": True}, None),
+        # The dashboard was chosen by itself.
+        (OLD, {**NO_CARD, "heating_control_dashboard": True}, None),
+        (OLD, {**NO_CARD, "heating_control_dashboard": False}, None),
+        # After the update only the card was turned off: the settings save
+        # what is changed, so the dashboard is not in the options.
+        ({**ALWAYS, "heating_control": True}, NO_CARD, None),
+        ({**ALWAYS, "heating_control": False}, NO_CARD, None),
+        (
+            {},
+            {
+                **NO_CARD,
+                "ramses_extras": {"enabled_features": {"heating_control": True}},
+            },
+            None,
+        ),
+    ],
+)
+def test_migrate_heating_options(
+    features: object, options: dict[str, object], dashboard: bool | None
+) -> None:
+    stored = deepcopy(options)
+
+    result = migrate_heating_options({"enabled_features": features}, options)
+
+    assert options == stored
+    if dashboard is None:
+        assert result is None
+    else:
+        # The rest of the options stays.
+        assert result == {**options, "heating_control_dashboard": dashboard}
 
 
 def test_migrate_sensor_control_section_legacy_shape() -> None:

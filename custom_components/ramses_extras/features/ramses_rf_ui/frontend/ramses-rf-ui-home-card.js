@@ -174,7 +174,8 @@ export class RamsesRfUiHomeCard extends HTMLElement {
         ? tree.systems.filter((s) => s.id === controller)
         : tree.systems,
       ventilation: vent ? tree.ventilation : [],
-      gateways: rest ? tree.gateways : [],
+      // Home Assistant gives them only to administrators.
+      gateways: (rest && tree.gateways) || [],
       other_devices: rest ? tree.other_devices : [],
     };
   }

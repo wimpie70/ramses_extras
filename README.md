@@ -537,9 +537,10 @@ settings of the panel, or in _Ramses Extras → Configure_. The heating is the f
 The overview has a faint example of each feature that is off: what it looks like, with
 made-up values, and a button to turn it on. Heating Control then asks what you want to
 see of it. The Device Simulator opens the settings instead, as it asks for a confirmation.
-Once a feature is on or there is a fan, **Show examples** hides them all when unticked.
-The settings have the same tick, and it is kept in the browser. The boxes of what is on
-have the same kind of picture faint behind them: only to look at, also with made-up values.
+Once a feature is on or there is a fan, **Show examples** hides them all when unticked,
+and the tick stays on the overview to have them back. The settings have the same tick, and
+it is kept in the browser. The boxes of what is on have the same kind of picture faint
+behind them: only to look at, also with made-up values.
 
 Heating Control has three switches of its own: the Heating page of the panel, the card
 for Home Assistant dashboards, and the Home Assistant dashboard. All three are on as long
@@ -548,7 +549,13 @@ Control while it is ticked, and **Turn on** on the overview asks for them. Chang
 without a restart; load a page that is open in the browser again after one.
 
 In older versions the RAMSES RF UI was a feature that could be off: who had it on has
-Heating Control on after the update, for the others it is off.
+Heating Control on after the update, for the others it is off. The card and the dashboard
+had one switch together then: if it was off, both are off after the update.
+
+The panel is only for Home Assistant administrators. Anyone can see the card and the
+dashboard, but the gateways on them are only there for administrators. Other users do not
+get them from Home Assistant either, nor what only the panel uses, such as the list of
+features.
 
 A standard `ramses_cc` is all it needs; Devices uses its passive device scan
 (`ramses_cc` _Advanced features_).

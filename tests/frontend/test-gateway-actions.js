@@ -264,6 +264,10 @@ describe('Gateways card connection', () => {
     card._tree = tree;
 
     expect(card._visibleTree().gateways).toEqual(shown ? tree.gateways : []);
+    // Who is not an administrator gets a tree without them.
+    const { gateways: _gateways, ...others } = tree;
+    card._tree = others;
+    expect(card._visibleTree().gateways).toEqual([]);
   });
 
   test('is connecting on the card while ramses_cc reloads', () => {

@@ -96,8 +96,8 @@ _Node = dict[str, Any]
 def _without_login(port_name: Any) -> Any:
     """Return a gateway's port with the login of its URL masked.
 
-    An MQTT port can be ``mqtt://user:password@host``, and every user of
-    a dashboard gets the tree.  All up to the last ``@`` goes, so also a
+    An MQTT port can be ``mqtt://user:password@host``, and the panel shows
+    and keeps the tree.  All up to the last ``@`` goes, so also a
     password that is not a valid part of a URL.
     """
     if not isinstance(port_name, str):
@@ -105,12 +105,10 @@ def _without_login(port_name: Any) -> Any:
     return _URL_LOGIN.sub("://***@", port_name)
 
 
-def _pool_node(status: Mapping[str, Any], with_port: bool) -> _Node:
+def _pool_node(status: Mapping[str, Any]) -> _Node:
     """Return what the interface shows of a gateway's pool status."""
     node = {key: status.get(key) for key in POOL_STATUS_KEYS}
-    port_name = node.pop("port_name")
-    if with_port:
-        node["port_name"] = _without_login(port_name)
+    node["port_name"] = _without_login(node["port_name"])
     return node
 
 
@@ -282,7 +280,6 @@ def build_system_tree(
     zone_hints: Mapping[str, tuple[str, str]] | None = None,
     include_runtime: bool = False,
     runtime_zones: Iterable[Any] = (),
-    with_port: bool = False,
     feeds: Mapping[str, Mapping[str, Any]] | None = None,
     were_faked: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -309,9 +306,6 @@ def build_system_tree(
     :param runtime_zones: The ramses_rf zones known at runtime; only
         used with ``include_runtime``.
     :type runtime_zones: Iterable[Any]
-    :param with_port: Also give the port or address of each gateway,
-        without its login.
-    :type with_port: bool
     :param feeds: What each faked sensor sends, by device id (see
         ``faking.py``).
     :type feeds: Mapping[str, Mapping[str, Any]] | None
@@ -471,7 +465,7 @@ def build_system_tree(
                 "entities": _entity_ids(gwy_id, entities),
                 "active": gwy_id == active_hgi,
                 "transport": _connection(status, traits.get(SZ_PREFERRED_TYPE)),
-                "pool": _pool_node(status, with_port) if status else None,
+                "pool": _pool_node(status) if status else None,
             }
         )
 

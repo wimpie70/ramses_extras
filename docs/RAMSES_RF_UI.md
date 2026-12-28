@@ -118,7 +118,8 @@ have them too.
 
 > [!NOTE]
 > In older versions the RAMSES RF UI was a feature that could be off. If you had it
-> on, Heating Control is on after the update. If not, it is off.
+> on, Heating Control is on after the update. If not, it is off. The card and the
+> dashboard had one switch together then. If it was off, both are off after the update.
 
 What it needs:
 
@@ -201,8 +202,8 @@ Else they are below the boxes:
 - **Needs a fan** is there while no fan is found: you can turn the feature on, but it has
   nothing to show yet.
 - **Show examples** hides them all when you untick it, once a feature is on or there is a
-  fan. It is kept in this browser, and the settings have the same tick to bring them
-  back. With nothing on the examples are always there.
+  fan. The tick stays there to bring them back. The settings have the same one, and it is
+  kept in this browser. With nothing on the examples are always there.
 - **All features** opens the list of features in the settings.
 
 ### The components
@@ -241,8 +242,8 @@ its line, with:
   reloads) or **not connected** (red);
 - packets received and the time of the last one;
 - its port or MQTT address (a user name and password in it show as `***`). The
-  dashboard card shows just the badge, and Home Assistant users who are not
-  administrators do not get the address at all;
+  dashboard card shows just the badge, and only to Home Assistant administrators:
+  other users do not get the gateways at all;
 - **OK** or **problem**: its status sensor. **OK** beats green, like a
   heart, when the gateway receives a packet (at most once a second). This only
   reads the counter `ramses_cc` already keeps: it sends nothing and opens no
@@ -1188,7 +1189,8 @@ controller_buttons: true # optional, default true
 <a href="ramses-rf-ui/card.png"><img src="ramses-rf-ui/card.png" width="800"/></a>
 
 The card shows the controllers, zones, devices and hot water, the controller
-picker (with more than one controller), _Gateways_ and _Other devices_. It takes the full
+picker (with more than one controller), _Other devices_, and for Home Assistant
+administrators _Gateways_. It takes the full
 width of its section, and refreshes its data every 60 s; temperatures,
 demand and modes update live.
 
@@ -1204,13 +1206,16 @@ the panel, are used by the card too.
 
 Any user who can see the dashboard:
 
-- sees the controllers, zones, devices and their readings, and the gateways
-  with a badge for how each is connected, not its address;
+- sees the controllers, zones, devices and their readings;
 - can change a controller's **Mode** and **Preset** (they call the Home
   Assistant climate services, as a thermostat card does);
 - clicking a zone opens its climate entity; clicking a device opens its Home
   Assistant device page for users allowed to change Home Assistant settings,
   and the device's entity details for everyone else.
+
+_Gateways_ is only there for Home Assistant administrators, with a badge for how each is
+connected, not its address. Home Assistant does not send the gateways to other users,
+nor what only the panel uses, such as the list of features.
 
 ### Examples
 
@@ -1249,7 +1254,8 @@ A ready-made dashboard, built from your system (strategy
 ### Its views
 
 - **Home** (the RAMSES RF logo tab): the card for all controllers, with
-  _Gateways_ and _Other devices_. It has no controller picker: the tabs do that.
+  _Other devices_, and for Home Assistant administrators _Gateways_. It has no
+  controller picker: the tabs do that.
 - With more than one controller, **one view per controller**, named after it:
   the card with only that controller.
 

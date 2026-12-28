@@ -1058,15 +1058,32 @@ async def test_async_remove_entry_fallback_entry_id(hass):
     mock_device_reg.async_remove_device.assert_called_once_with("dev1")
 
 
+@pytest.mark.parametrize(
+    ("options", "changed"),
+    [
+        ({}, {}),
+        # From before the dashboard had a switch of its own: saved in one go
+        (
+            {"ramses_rf_ui_card": False, "other": 1},
+            {
+                "options": {
+                    "ramses_rf_ui_card": False,
+                    "other": 1,
+                    "heating_control_dashboard": False,
+                }
+            },
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_async_setup_entry_runs_core_steps(hass):
+async def test_async_setup_entry_runs_core_steps(hass, options, changed):
     """Ensure async_setup_entry runs the expected setup phases."""
     from custom_components.ramses_extras.framework.setup.entry import async_setup_entry
 
     entry = MagicMock()
     entry.entry_id = "test_entry"
     entry.data = {"enabled_features": {}}
-    entry.options = {}
+    entry.options = options
     entry.add_update_listener = MagicMock(return_value="listener_unsub")
     entry.async_on_unload = MagicMock()
 
@@ -1130,6 +1147,7 @@ async def test_async_setup_entry_runs_core_steps(hass):
                 "ramses_rf_ui": True,
             }
         },
+        **changed,
     )
 
 
