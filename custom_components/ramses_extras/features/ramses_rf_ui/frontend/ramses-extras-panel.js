@@ -1232,7 +1232,7 @@ const STYLE = `${EXAMPLE_STYLE}
     --size: 0.65;
     position: absolute; inset: calc(60px / var(--size)) 0 0; zoom: var(--size);
     display: flex; flex-direction: column; align-items: center;
-    overflow: hidden; opacity: 0.2; border-radius: 0 0 12px 12px;
+    overflow: hidden; opacity: 0.1; border-radius: 0 0 12px 12px;
   }
   .behind > * {
     flex: none; width: 350px; margin: auto 0 0; padding-bottom: 14px;
