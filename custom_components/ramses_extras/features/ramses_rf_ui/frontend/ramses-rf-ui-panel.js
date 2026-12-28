@@ -1,4 +1,4 @@
-/* global URL, localStorage, confirm, Event, history, location */
+/* global URL, ResizeObserver, localStorage, confirm, Event, history, location */
 /**
  * RAMSES RF UI panel for Home Assistant (Ramses Extras feature ramses_rf_ui):
  * what is in its components, the heating, the ventilation, the devices and the
@@ -154,9 +154,9 @@ const NEEDS_A_CHANGE = new Set([
 /**
  * The options of ramses_cc, as SettingsView shows them. `endsInMenu` is for
  * an integration that goes back to its menu after a save, `drop` for what
- * its menu says before the name of each section, `bare` for a step without
- * its introduction, and without a name for a list when that is all it has,
- * `asks` for a step that is followed by one that only asks whether to go on.
+ * its menu says before the name of each section, `page` for what makes the
+ * sections that are not a form, and `actions` for the buttons below those:
+ * what they send to the step of that section, and their text.
  */
 const CC_SETTINGS = {
   domain: DOMAIN,
@@ -572,24 +572,6 @@ const asCheckboxes = (field) => {
   return { ...field, selector: { select: { ...select, mode: "list" } } };
 };
 
-/** The choices of a field, each as `{value, label}`. */
-const choicesOf = ({ selector }) =>
-  (selector?.select?.options ?? []).map((o) =>
-    typeof o === "string" ? { value: o, label: o } : o,
-  );
-
-/**
- * The checkboxes a section belongs to: those with one of its name. It is
- * shown below that one, while it is ticked.
- */
-const ownerOf = (section, schema) =>
-  section.type === "expandable" &&
-  schema.find(
-    (field) =>
-      field.selector?.select?.multiple &&
-      choicesOf(field).some(({ value }) => value === section.name),
-  );
-
 /**
  * The options flow of one or more integrations, run inside the panel.
  *
@@ -610,6 +592,9 @@ export class SettingsView {
    *   `back` to the list, `saved` a section or cleared the cache.
    * @param {object[]} sources The integrations, as CC_SETTINGS.
    * @param {string|null} only The one section to show, without the list.
+   *
+   * A source can have sections with a page of their own: `page` makes what
+   * loads, draws and saves those. The others are forms of its options flow.
    */
   constructor(on, sources, only = null) {
     this._on = on;
@@ -650,12 +635,33 @@ export class SettingsView {
     this._waiting = false;
     // Whether the open flow was closed because the panel went away.
     this._closed = false;
+    // The sections with a page of their own, and those with unsaved changes.
+    this._pageSource = sources.find((s) => s.page);
+    this._page = this._pageSource?.page({
+      changed: () => this._markUnsaved(),
+      saved: () => this._pageSaved(),
+    });
+    this._marked = "";
+    // How high the open section is, to keep it next to the list: see the styles.
+    this._size =
+      window.ResizeObserver &&
+      new ResizeObserver(([{ target }]) => {
+        this.el.style.setProperty("--section", `${target.offsetHeight}px`);
+        // The fields of a form come a bit after it.
+        if (Date.now() - this._pickedAt < 1000) this._toStart(target);
+      });
+    // When a section was picked in the list, and is there. Not when something is
+    // done in it since: then it is the user who scrolls.
+    this._pickedAt = 0;
+    for (const type of ["pointerdown", "keydown", "wheel"])
+      this.el.addEventListener(type, () => (this._pickedAt = 0), { passive: true });
   }
 
   set hass(hass) {
     // HA can set an empty hass before the real one: keep the last one.
     if (!hass) return;
     this._hass = hass;
+    if (this._page) this._page.hass = hass;
     // Not while another tab is open: show() makes the forms anew.
     for (const form of this._forms) if (form.isConnected) form.hass = hass;
     if (this._waiting) {
@@ -668,21 +674,53 @@ export class SettingsView {
   set facts(facts) {
     if (JSON.stringify(facts) === JSON.stringify(this._facts)) return;
     this._facts = facts;
+    this._drawNav();
+  }
+
+  _drawNav() {
     this._nav?.replaceWith((this._nav = this._renderNav()));
+  }
+
+  /** In the list: the sections with something that is not saved yet. */
+  _markUnsaved() {
+    const marked = [...this._page.unsaved].join();
+    if (marked === this._marked) return;
+    this._marked = marked;
+    this._drawNav();
+  }
+
+  /** What is on can be other sections now. */
+  _pageSaved() {
+    this._on.saved();
+    this._listSections(this._pageMenu, this._pageSource);
+    this._marked = "";
+    const { id } = this._section;
+    if (this._sections.some((s) => s.id === id)) this._drawNav();
+    else
+      this._selectSection(
+        this._sections.find((s) => s.source === this._pageSource),
+      );
+  }
+
+  get _pageMenu() {
+    return { step_id: "main_menu", menu_options: this._page.menu };
+  }
+
+  /** Whether a section, or a step, has a page of its own. */
+  _hasPage({ source, id }) {
+    return source === this._pageSource && Boolean(this._page?.has(id));
   }
 
   /** Whether something is changed and not saved. */
   get dirty() {
     return Boolean(
-      this._step?.type === "form" &&
-        this._step.data_schema?.some((field) => this._isChanged(field)),
+      this._page?.dirty ||
+        (this._step?.type === "form" &&
+          this._step.data_schema?.some((field) => this._isChanged(field))),
     );
   }
 
-  _isChanged(field) {
-    const { name, selector } = field;
-    const owner = ownerOf(field, this._step.data_schema);
-    if (owner && !this._data[owner.name]?.includes(name)) return false;
+  _isChanged({ name, selector }) {
     // Checkboxes: one turned off and on again is not a change.
     const value = (data) =>
       JSON.stringify(
@@ -693,7 +731,12 @@ export class SettingsView {
 
   /** Whether leaving would lose something: not while it is being saved. */
   get unsaved() {
-    return this.dirty && !this._busy;
+    return this.dirty && !this._busy && !this._page?.busy;
+  }
+
+  /** Whether what is changed is still there when only the list is shown. */
+  get keeps() {
+    return Boolean(this._page?.dirty);
   }
 
   /** On a phone: whether the section is shown, not the list. */
@@ -707,11 +750,16 @@ export class SettingsView {
    */
   leave(go) {
     if (!this.unsaved) {
+      this._page?.rest();
       go();
       return;
     }
     this.el.querySelector("dialog")?.remove();
-    const { save } = this._bar;
+    // A page of its own can have changes of more than one section.
+    const page = this._page?.dirty ? this._page : null;
+    const save = page
+      ? { textContent: "Save", className: "act accept" }
+      : this._bar.save;
     const answer = (textContent, className, then) => {
       const button = this._el("button", { className, textContent });
       button.addEventListener("click", () => {
@@ -725,12 +773,16 @@ export class SettingsView {
       { className: "ask" },
       this._el("h2", { textContent: "Save the changes?" }),
       this._el("p", {
-        textContent: `Changed in ${this._heading}, but not saved yet:`,
+        textContent: page
+          ? "Changed, but not saved yet:"
+          : `Changed in ${this._heading}, but not saved yet:`,
       }),
       this._el(
         "ul",
         {},
-        ...this._changes().map((textContent) => this._el("li", { textContent })),
+        ...(page ? page.changes() : this._changes()).map((textContent) =>
+          this._el("li", { textContent }),
+        ),
       ),
       this._el(
         "div",
@@ -738,6 +790,7 @@ export class SettingsView {
         answer("Keep editing", "act", () => {}),
         answer("Discard", "act discard", () => {
           this._data = this._loaded;
+          page?.discard();
           go();
         }),
         answer(save.textContent, save.className, () => this._saveAnd(go)),
@@ -749,38 +802,21 @@ export class SettingsView {
     ask.showModal();
   }
 
-  /** What is changed: the names, and of checkboxes which ones. */
+  /** The names of what is changed. */
   _changes() {
     const { data_schema, step_id } = this._step;
     return data_schema
       .filter((field) => this._isChanged(field))
-      .flatMap((field) => {
-        const { name, selector } = field;
-        const [was, now] = [this._loaded, this._data].map((d) => d[name] ?? []);
-        if (ownerOf(field, data_schema))
-          return field.schema
-            .filter((part) => was[part.name] !== now[part.name])
-            .map(
-              (part) =>
-                `${this._partName(step_id, name, part)}: ${now[part.name] ? "on" : "off"}`,
-            );
-        if (!selector?.select?.multiple) return [this._nameOf(step_id, field)];
-        return choicesOf(field)
-          .filter(({ value }) => was.includes(value) !== now.includes(value))
-          .map(
-            ({ value, label }) =>
-              `${label.split(" - ")[0]}: ${now.includes(value) ? "on" : "off"}`,
-          );
-      });
+      .map((field) => this._nameOf(step_id, field));
   }
 
   /** Save, then `go`: not when it is refused, or has another step to fill in. */
   async _saveAnd(go) {
-    const sure = this._source.asks?.[this._step.step_id];
+    if (this._page?.dirty) {
+      if (await this._page.save()) this.leave(go);
+      return;
+    }
     await this._submit(this._data);
-    // It asks what was just answered.
-    if (sure && this._step?.step_id === sure && !this._step.data_schema?.length)
-      await this._submit({});
     const done = this._saved || (!this._step && !this._message?.error);
     if (done && !this.dirty) go();
   }
@@ -878,9 +914,9 @@ export class SettingsView {
     });
   }
 
-  _t(key, placeholders) {
+  _t(key, placeholders, domain = this._source.domain) {
     const out = this._hass?.localize(
-      `component.${this._source.domain}.options.${key}`,
+      `component.${domain}.options.${key}`,
       placeholders ?? {},
     );
     return out || "";
@@ -932,7 +968,7 @@ export class SettingsView {
       }
       const root = await this._loadSections(last);
       const section = this._sections.find((s) => s.source === last);
-      if (root.type === "menu") await this._openSection(section, root);
+      if (!root || root.type === "menu") await this._openSection(section, root);
       else {
         this._section = section;
         this._trail = [];
@@ -942,7 +978,10 @@ export class SettingsView {
     });
   }
 
-  /** Start the flow of an integration, and list its sections. */
+  /**
+   * List the sections of an integration. Gives the first step of its flow,
+   * that is open then; null when it has pages of its own, and is not started.
+   */
   async _loadSections(source) {
     const { domain, name } = source;
     await this._hass.loadBackendTranslation?.("options", domain);
@@ -950,28 +989,25 @@ export class SettingsView {
     const entry = await this._entryOf(source);
     if (!entry) throw new Error(`No ${name} config entry found.`);
     this._entryIds.set(source, entry.entry_id);
-    if (!(await ensureHaElements())) {
-      throw new Error(
-        "Home Assistant's form element could not be loaded. Open " +
-          "Settings → Devices & services once, then come back.",
-      );
-    }
-    const root = await this._startFlow(source);
-    if (root.type === "menu") this._listSections(root);
+    let root = null;
+    if (source === this._pageSource) {
+      await this._page.load();
+      this._listSections(this._pageMenu, source);
+    } else root = await this._startFlow(source);
+    if (root?.type === "menu") this._listSections(root, source);
     // Not a menu: show the single step as the only section.
-    else
+    else if (root)
       this._sections.push({ id: root.step_id, label: this._title(root), source });
     if (!this._sections.some((s) => s.source === source))
       throw new Error(`${name} does not have these settings now.`);
     return root;
   }
 
-  /** The sections of the integration of the open flow, from its menu. */
-  _listSections(menu) {
-    const source = this._source;
+  /** The sections of an integration, from the menu of its flow. */
+  _listSections(menu, source) {
     this._sections = [
       ...this._sections.filter((s) => s.source !== source),
-      ...this._menuOptions(menu)
+      ...this._menuOptions(menu, source.domain)
         .filter(({ id }) => !this._only || id === this._only)
         .map(({ id, label }) => ({
           id,
@@ -989,13 +1025,13 @@ export class SettingsView {
     return entries?.find((e) => e.state === "loaded") ?? entries?.[0];
   }
 
-  _menuOptions(step) {
+  _menuOptions(step, domain) {
     const opts = step.menu_options ?? [];
     const ids = Array.isArray(opts) ? opts : Object.keys(opts);
     return ids.map((id) => ({
       id,
       label:
-        this._t(`step.${step.step_id}.menu_options.${id}`) ||
+        this._t(`step.${step.step_id}.menu_options.${id}`, {}, domain) ||
         (Array.isArray(opts) ? id : opts[id]) ||
         id,
     }));
@@ -1017,6 +1053,12 @@ export class SettingsView {
 
   async _startFlow(source) {
     await this._deleteFlow();
+    if (!(await ensureHaElements())) {
+      throw new Error(
+        "Home Assistant's form element could not be loaded. Open " +
+          "Settings → Devices & services once, then come back.",
+      );
+    }
     this._source = source;
     const step = await this._hass.callApi(
       "POST",
@@ -1039,13 +1081,19 @@ export class SettingsView {
     );
   }
 
-  /** Open a section: a fresh flow, straight to that menu option. */
+  /** Open a section: its page, or a fresh flow straight to that menu option. */
   async _openSection(section, root) {
     if (!section) return;
     const other = section !== this._section;
     this._section = section;
     this._trail = [];
     this._step = null;
+    if (this._hasPage(section)) {
+      await this._deleteFlow();
+      this._source = section.source;
+      this._step = { type: "page", step_id: section.id };
+      return;
+    }
     // The same one again, as after a save: it stays until the new one is here.
     if (other) this._render();
     if (!root) await this._startFlow(section.source);
@@ -1054,10 +1102,26 @@ export class SettingsView {
     await this._applyStep(await this._post({ next_step_id: section.id }));
   }
 
+  /** A button of a page: it opens another step of the flow. */
+  _openAction(action) {
+    this.leave(() => {
+      this._message = null;
+      this._saved = false;
+      this._run(async () => {
+        const { id, label, source } = this._section;
+        await this._startFlow(source);
+        this._modified = (await this._entryOf(source))?.modified_at;
+        await this._post({ next_step_id: id });
+        this._trail = [{ step_id: id, title: label }];
+        await this._applyStep(await this._post({ action }));
+      });
+    });
+  }
+
   /** A section picked in the list. */
   _pickSection(section) {
     if (this._busy) return;
-    const open = () => {
+    const open = async () => {
       this.showSection(true);
       this._on.opened();
       // After a save the list is a new one, maybe without this section.
@@ -1065,17 +1129,28 @@ export class SettingsView {
         ({ id, source }) => id === section.id && source === section.source,
       );
       // Back to what is not saved yet.
-      if (now && !(now === this._section && this.dirty)) this._selectSection(now);
+      if (now && !(now === this._section && this.dirty))
+        await this._selectSection(now);
+      this._pickedAt = Date.now();
     };
-    if (section === this._section) open();
+    // What is changed in one page stays there while another one is opened.
+    const pages = [section, this._section].every((s) => s && this._hasPage(s));
+    if (section === this._section || pages) open();
     else this.leave(open);
   }
 
-  _selectSection(section) {
+  async _selectSection(section) {
     if (this._busy) return;
     this._message = null;
     this._saved = false;
-    this._run(() => this._openSection(section));
+    await this._run(() => this._openSection(section));
+  }
+
+  /** Show how a section begins: one that is too long to stay in view. */
+  _toStart(main) {
+    const { scrollMarginTop } = window.getComputedStyle(this.el);
+    if (main.getBoundingClientRect().top + 1 < parseFloat(scrollMarginTop))
+      this.el.scrollIntoView();
   }
 
   /**
@@ -1087,7 +1162,8 @@ export class SettingsView {
     // The menu instead of the section: do not keep asking for it.
     if (!this._step) throw new Error("This section could not be opened.");
     const { id, source } = this._section;
-    this._listSections(menu);
+    if (source === this._pageSource) await this._page.load();
+    this._listSections(menu ?? this._pageMenu, source);
     const now = (await this._entryOf(source))?.modified_at;
     if (now !== this._modified) {
       this._saved = true;
@@ -1109,6 +1185,11 @@ export class SettingsView {
   async _applyStep(step) {
     if (this._source.endsInMenu && step.step_id === this._menuId) {
       await this._backAtMenu(step);
+      return;
+    }
+    // Back at a section that has a page of its own.
+    if (this._hasPage({ source: this._source, id: step.step_id })) {
+      await this._backAtMenu(null);
       return;
     }
     if (step.type === "create_entry") {
@@ -1204,6 +1285,9 @@ export class SettingsView {
             textContent: badge,
           })
         : null,
+      this._hasPage(section) && this._page.unsaved.has(id)
+        ? this._el("span", { className: "nav-dot", title: "Not saved yet" })
+        : null,
       this._el("span", { className: "nav-next", innerHTML: outline(NEXT_PATH) }),
     );
     item.addEventListener("click", () => this._pickSection(section));
@@ -1251,16 +1335,8 @@ export class SettingsView {
 
   _renderForm(step, body) {
     this._forms = [];
-    const schema = step.data_schema ?? [];
-    for (const field of schema) {
-      if (ownerOf(field, schema)) continue;
-      const sections = schema.filter((other) => ownerOf(other, schema) === field);
-      body.append(
-        sections.length
-          ? this._renderChoices(step, field, sections)
-          : this._renderField(step, field),
-      );
-    }
+    for (const field of step.data_schema ?? [])
+      body.append(this._renderField(step, field));
 
     const note = this._el("span", {});
     note.setAttribute("role", "status");
@@ -1297,7 +1373,7 @@ export class SettingsView {
     reset.hidden = !dirty;
     save.disabled =
       this._busy ||
-      (!dirty && this._source.needsAChange.has(this._step.step_id));
+      (!dirty && this._source.needsAChange?.has(this._step.step_id));
   }
 
   /**
@@ -1367,120 +1443,12 @@ export class SettingsView {
       name.append(info);
       text.append(this._el("div", { className: "help", textContent: help }));
     }
-    // A list of checkboxes on its own needs no name; one switch does.
-    if (!this._isBare(step) || step.data_schema.length > 1 || !field.selector)
-      row.append(text);
-    row.append(form);
+    row.append(text, form);
     return row;
-  }
-
-  /** Checkboxes: those of `ticked()` are on, `change` gets the new ones. */
-  _checkboxes(name, options, ticked, change) {
-    const form = document.createElement("ha-form");
-    form.computeLabel = () => "";
-    form.hass = this._hass;
-    form.disabled = this._busy;
-    const show = () => {
-      form.data = { [name]: ticked() };
-    };
-    show();
-    form.schema = [
-      { name, selector: { select: { options, multiple: true, mode: "list" } } },
-    ];
-    form.addEventListener("value-changed", (e) => {
-      this._data = { ...this._data, ...change(e.detail.value[name] ?? []) };
-      show();
-      this._updateBar();
-    });
-    this._forms.push(form);
-    return form;
-  }
-
-  /**
-   * Checkboxes, some with a section below them: what to show of a feature.
-   * Home Assistant draws a list as a whole, so it is cut after each of those.
-   */
-  _renderChoices(step, field, sections) {
-    const { name } = field;
-    const sectionOf = (choice) => sections.find((s) => s.name === choice.value);
-    const all = () => this._data[name] ?? [];
-    const row = this._el("div", { className: "field choices" });
-    row.setAttribute("role", "group");
-    row.setAttribute("aria-label", this._nameOf(step.step_id, field));
-
-    const lists = [[]];
-    for (const choice of choicesOf(field)) {
-      lists.at(-1).push(choice);
-      if (sectionOf(choice)) lists.push([]);
-    }
-    for (const choices of lists.filter((list) => list.length)) {
-      const here = (value) => choices.some((choice) => choice.value === value);
-      const last = choices.at(-1);
-      const section = sectionOf(last);
-      const parts = section && this._renderParts(step, section);
-      if (parts) parts.hidden = !all().includes(last.value);
-      row.append(
-        this._checkboxes(
-          name,
-          choices,
-          () => all().filter(here),
-          (ticked) => {
-            const others = all().filter((value) => !here(value));
-            return { [name]: [...others, ...ticked] };
-          },
-        ),
-      );
-      if (!parts) continue;
-      row.lastChild.addEventListener("value-changed", () => {
-        const opens = parts.hidden && all().includes(last.value);
-        parts.hidden = !all().includes(last.value);
-        // Not behind the bar with the buttons.
-        if (opens) parts.scrollIntoView({ block: "nearest" });
-      });
-      row.append(parts);
-    }
-    return row;
-  }
-
-  /** What to show of a feature: a checkbox for each. */
-  _renderParts(step, { name, schema }) {
-    const now = () => this._data[name] ?? {};
-    const parts = this._el(
-      "div",
-      { className: "choice-parts" },
-      this._checkboxes(
-        name,
-        schema.map((part) => ({
-          value: part.name,
-          label: this._partName(step.step_id, name, part),
-        })),
-        () => schema.map((part) => part.name).filter((part) => now()[part]),
-        (ticked) => ({
-          [name]: Object.fromEntries(
-            schema.map((part) => [part.name, ticked.includes(part.name)]),
-          ),
-        }),
-      ),
-    );
-    parts.setAttribute("role", "group");
-    parts.setAttribute(
-      "aria-label",
-      this._t(`step.${step.step_id}.sections.${name}.name`) || name,
-    );
-    return parts;
-  }
-
-  /** The name of a field in a section. */
-  _partName(stepId, section, { name }) {
-    return this._t(`step.${stepId}.sections.${section}.data.${name}`) || name;
   }
 
   _nameOf(stepId, { name, description }) {
     return this._t(`step.${stepId}.data.${name}`) || description?.label || name;
-  }
-
-  _isBare(step) {
-    return Boolean(this._source.bare?.has(step.step_id));
   }
 
   _errorText(step, code) {
@@ -1567,12 +1535,17 @@ export class SettingsView {
       return main;
     }
 
-    const description =
-      !this._isBare(step) &&
-      this._t(
-        `step.${step.step_id}.description`,
-        step.description_placeholders,
-      );
+    if (step.type === "page") {
+      card.append(this._page.render(step.step_id));
+      const actions = this._source.actions?.[step.step_id];
+      if (actions) card.append(this._renderActions(actions));
+      return main;
+    }
+
+    const description = this._t(
+      `step.${step.step_id}.description`,
+      step.description_placeholders,
+    );
     if (description) {
       let desc;
       if (customElements.get("ha-markdown")) {
@@ -1604,11 +1577,28 @@ export class SettingsView {
     return main;
   }
 
+  _renderActions(actions) {
+    const row = this._el("div", { className: "section-actions" });
+    for (const [action, textContent] of actions) {
+      const button = this._el("button", {
+        className: "act",
+        textContent,
+        disabled: this._busy,
+      });
+      button.addEventListener("click", () => this._openAction(action));
+      row.append(button);
+    }
+    return row;
+  }
+
   _render() {
     this._nav = this._only ? null : this._renderNav();
+    const main = this._renderMain();
     this.el.replaceChildren(
-      ...[this._nav, this._renderMain()].filter(Boolean),
+      ...[this._nav, main, this._page?.bar].filter(Boolean),
     );
+    this._size?.disconnect();
+    this._size?.observe(main);
     this.el.classList.toggle("only", Boolean(this._only));
     this._showPart();
   }
@@ -1927,7 +1917,8 @@ export class RamsesRfUiPanel extends HTMLElement {
     if (!TABS.includes(tab)) return;
     const other = tab !== this._tab;
     const section = Boolean(event.state?.[SECTION_STATE]);
-    if (this._unsaved && (other || (this._settings.inSection && !section))) {
+    const toList = this._settings.inSection && !section && !this._settings.keeps;
+    if (this._unsaved && (other || toList)) {
       // Gone already: put the settings back, and ask.
       this._putBack(tab);
       this._leave(() => history.back());
@@ -4732,6 +4723,18 @@ ${HOME_STYLE}
     border: 1px solid var(--divider-color);
   }
   .settings-main { container-type: inline-size; }
+  /* It stays in view next to a longer list. One that is higher than the screen
+     does so with its end, above the bar with what is changed. */
+  @media (min-width: 761px) {
+    .settings-main {
+      position: sticky;
+      top: min(
+        8px + var(--gateway-bar, 0px),
+        100vh - var(--section, 0px) - var(--below, 8px)
+      );
+    }
+    .settings:has(> .unsaved:not([hidden])) { --below: 150px; }
+  }
   .settings-main .card { padding: 0 16px 16px; }
   .settings-head { display: flex; align-items: center; gap: 12px; min-height: 60px; }
   .settings-head h2 { font-size: 19px; font-weight: 400; margin: 0; }
@@ -4742,10 +4745,6 @@ ${HOME_STYLE}
     border-top: 1px solid var(--divider-color);
   }
   .field.beside { flex-direction: row; align-items: center; gap: 20px; }
-  /* Below its checkbox, as far in as the name of that one. */
-  .field.choices { gap: 0; }
-  .choice-parts { padding-inline-start: 32px; scroll-margin-bottom: 72px; }
-  .choice-parts[hidden] { display: none; }
   .field-text { flex: 1; min-width: 0; }
   .field-name { display: flex; align-items: center; gap: 4px; }
   .field-name span { min-width: 0; overflow-wrap: anywhere; }

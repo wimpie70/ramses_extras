@@ -85,6 +85,21 @@
           "log_level": "Log level (backend)"
         }
       },
+      "advanced_yaml_export": {
+        "title": "Configuratie exporteren naar YAML",
+        "data": {
+          "yaml_preview": "Je configuratie, om te kopiëren",
+          "action": "Wat te doen"
+        }
+      },
+      "advanced_yaml_import": {
+        "title": "Configuratie importeren uit YAML",
+        "description": "{info}",
+        "data": {
+          "yaml_content": "De configuratie om te importeren",
+          "action": "Wat te doen"
+        }
+      },
       "feature_config": {
         "title": "Functie Configuratie",
         "description": "{info}",

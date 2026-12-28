@@ -32,6 +32,9 @@ const load = (name) =>
 const { RamsesRfUiPanel, SettingsView, problems } = await load(
   "ramses-rf-ui-panel.js"
 );
+const { DESCRIBED_STYLE, DescribedSettings } = await load(
+  "ramses-extras-settings.js"
+);
 const {
   RELOAD_MS,
   airValue,
@@ -214,14 +217,15 @@ const EXTRAS_SETTINGS = {
   // A piece of a puzzle, for the other features.
   icon:
     "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
-  needsAChange: new Set([
-    "features",
-    "feature_heating_control",
-    "feature_ramses_debugger",
-  ]),
   endsInMenu: true,
-  bare: new Set(["features", "feature_heating_control"]),
-  asks: { features: "confirm" },
+  // Those that are described by their feature, as sentences.
+  page: (on) => new DescribedSettings(on),
+  actions: {
+    advanced_settings: [
+      ["export_yaml", "Export config to YAML"],
+      ["import_yaml", "Import config from YAML"],
+    ],
+  },
   // "Feature: Ramses Debugger" is in a list of only those.
   drop: /^[^:]+: /,
 };
@@ -1186,7 +1190,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 }
 
-const STYLE = `${EXAMPLE_STYLE}
+const STYLE = `${EXAMPLE_STYLE}${DESCRIBED_STYLE}
   #to-overview { display: grid; place-items: center; }
   .parts { padding-bottom: 0; }
   .parts .tab {

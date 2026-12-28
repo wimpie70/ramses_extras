@@ -34,6 +34,9 @@
 - ``ramses_extras/ramses_rf_ui/faked/forget``: do not offer that.
 - ``ramses_extras/ramses_rf_ui/faked/power_cycled``: the controller of a
   missing one was power cycled, so do not ask for it any more.
+- ``ramses_extras/ramses_rf_ui/settings``: the settings of Ramses Extras, as
+  the features describe them (see ``settings_page.py``).
+- ``ramses_extras/ramses_rf_ui/settings/save``: save what is changed in them.
 
 All read the coordinator of the loaded ramses_cc config entry.  Actions
 on devices (accept, discard, enable, ...) are not duplicated: the panel
@@ -116,6 +119,7 @@ from .health import (
     async_resolve_weak_signal,
 )
 from .layout import get_layout, sort_devices, sort_zones
+from .settings_page import SettingsRefusedError, async_describe, async_save
 from .system_tree import (
     build_system_tree,
     is_faked,
@@ -165,6 +169,8 @@ WS_FAKED_SOURCE: Final = "ramses_extras/ramses_rf_ui/faked/source"
 WS_FAKED_RESTORE: Final = "ramses_extras/ramses_rf_ui/faked/restore"
 WS_FAKED_FORGET: Final = "ramses_extras/ramses_rf_ui/faked/forget"
 WS_FAKED_POWER_CYCLED: Final = "ramses_extras/ramses_rf_ui/faked/power_cycled"
+WS_SETTINGS: Final = "ramses_extras/ramses_rf_ui/settings"
+WS_SETTINGS_SAVE: Final = "ramses_extras/ramses_rf_ui/settings/save"
 
 # How often to look whether a gateway received packets, while a page asks.
 PACKET_CHECK: Final = timedelta(seconds=1)
@@ -1701,3 +1707,77 @@ def _ordered(schema: dict[str, Any]) -> dict[str, Any]:
     if ORDER_SCHEMA is None:
         return schema
     return dict(ORDER_SCHEMA(schema))
+
+
+def _extras_entry(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> ConfigEntry | None:
+    """Return the config entry of Ramses Extras, or say that there is none."""
+    entries = hass.config_entries.async_entries(EXTRAS_DOMAIN)
+    if entries:
+        return entries[0]
+    connection.send_error(
+        msg["id"], websocket_api.ERR_NOT_FOUND, "Ramses Extras is not set up."
+    )
+    return None
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): WS_SETTINGS})
+@websocket_api.async_response
+async def ws_settings(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the settings of Ramses Extras, as their features describe them.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if entry := _extras_entry(hass, connection, msg):
+        connection.send_result(msg["id"], await async_describe(hass, entry))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_SETTINGS_SAVE,
+        probatio.Optional("features", default=dict): {str: bool},
+        probatio.Optional("options", default=dict): {str: object},
+        probatio.Optional("understood", default=dict): {str: bool},
+    }
+)
+@websocket_api.async_response
+async def ws_settings_save(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save what is changed in the settings of Ramses Extras.
+
+    Sends the settings as they are then. When something is not allowed nothing
+    is saved, and ``errors`` says why for each.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message: ``features`` and ``options`` to change,
+        and the features whose warning was ``understood``.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (entry := _extras_entry(hass, connection, msg)) is None:
+        return
+    try:
+        await async_save(
+            hass, entry, msg["features"], msg["options"], msg["understood"]
+        )
+    except SettingsRefusedError as err:
+        connection.send_result(msg["id"], {"errors": err.errors})
+        return
+    connection.send_result(msg["id"], await async_describe(hass, entry))

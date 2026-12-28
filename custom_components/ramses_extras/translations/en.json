@@ -85,6 +85,21 @@
           "log_level": "Log level (backend)"
         }
       },
+      "advanced_yaml_export": {
+        "title": "Export config to YAML",
+        "data": {
+          "yaml_preview": "Your configuration, to copy",
+          "action": "What to do"
+        }
+      },
+      "advanced_yaml_import": {
+        "title": "Import config from YAML",
+        "description": "{info}",
+        "data": {
+          "yaml_content": "The configuration to import",
+          "action": "What to do"
+        }
+      },
       "feature_heating_control": {
         "title": "Heating Control",
         "description": "{info}",

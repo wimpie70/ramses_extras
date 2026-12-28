@@ -4,11 +4,16 @@
  * the page it opens on.
  */
 
+import { readFileSync } from 'fs';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
+const DESCRIBED = readFileSync(
+  new URL('../features/ramses_rf_ui/settings_page.json', import.meta.url),
+  'utf8'
+);
 const [CTL, CTL2, FAN, FAN2, FAN3] = [
   '01:145038',
   '01:223344',
@@ -158,6 +163,7 @@ const open = async ({ hash = '' } = {}) => {
     ),
     callWS: jest.fn(async ({ type }) => {
       if (type === 'config_entries/get') return [{ entry_id: 'cc', state: 'loaded' }];
+      if (type === `${WS}/settings`) return JSON.parse(DESCRIBED);
       if (down) throw down;
       return JSON.parse(JSON.stringify(type === `${WS}/systems/tree` ? tree : scan));
     }),
@@ -2004,20 +2010,22 @@ describe('The gateways', () => {
   });
 
   test('what else stays in view goes below them', async () => {
-    let resized;
-    const watched = [];
+    // The settings have one of their own.
+    const made = [];
     window.ResizeObserver = class {
-      constructor(fn) {
-        resized = fn;
+      constructor(resized) {
+        Object.assign(this, { resized, watched: [] });
+        made.push(this);
       }
       observe(el) {
-        watched.push(el);
+        this.watched.push(el);
       }
       disconnect() {
-        watched.length = 0;
+        this.watched.length = 0;
       }
     };
     await open();
+    const { watched, resized } = made.find((one) => one.watched.length);
     expect(watched.length).toBe(1);
     expect(watched[0] === bar()).toBe(true);
     // Another one is drawn: that one counts.

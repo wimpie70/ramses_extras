@@ -406,6 +406,31 @@ class TestRamsesExtrasOptionsFlowHandler:
         assert log_key in schema.schema
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("options", "shown"),
+        [
+            ({}, ("info", "info")),
+            # Before it had levels it was on or off
+            ({"debug_mode": True}, ("debug", "info")),
+            ({"debug_mode": True, "frontend_log_level": "error"}, ("error", "info")),
+            ({"debug_mode": False, "log_level": "warning"}, ("info", "warning")),
+        ],
+    )
+    async def test_advanced_settings_shows_what_is_stored(self, hass, options, shown):
+        # Arrange
+        entry = MagicMock(data={CONF_ENABLED_FEATURES: {}}, options=options)
+        options_flow = RamsesExtrasOptionsFlowHandler(entry)
+        options_flow.hass = hass
+
+        # Act
+        with patch.object(options_flow, "_refresh_config_entry"):
+            result = await options_flow.async_step_advanced_settings(None)
+
+        # Assert
+        defaults = {str(key): key.default() for key in result["data_schema"].schema}
+        assert (defaults["frontend_log_level"], defaults["log_level"]) == shown
+
+    @pytest.mark.asyncio
     async def test_feature_ramses_debugger_step(self, hass):
         mock_config_entry = MagicMock()
         mock_config_entry.data = {
