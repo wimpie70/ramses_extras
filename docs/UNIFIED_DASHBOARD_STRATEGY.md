@@ -1,11 +1,14 @@
-# Unified Dashboard Strategy (WORKING DRAFT)
+# Unified Dashboard Strategy
 
-Status: **draft for iteration** — updated: 2026-12-25 18:10.
+Status: **living roadmap** — updated: 2026-12-28, after the unified
+panel shell landed in PR 442.
 Started 2026-12-25, after the arrival of
-Tchirana's rf_ui PR stack. Nothing here is decided yet; checkboxes track
-agreed/executed steps as they happen. This document lives in the repo so
-contributors (especially Tchirana) can comment on direction before writing
-code, and so the reasoning does not get buried across issue threads.
+Tchirana's rf_ui PR stack. The first unified-dashboard milestone is now
+merged; checkboxes track agreed/executed steps as they happen, and the
+unchecked items remain open for discussion. This document lives in the
+repo so contributors (especially Tchirana) can comment on direction before
+writing code, and so the reasoning does not get buried across issue
+threads.
 
 ## Vision
 
@@ -91,21 +94,19 @@ model — this strategy refines its "config flow is the main way" into
 
 ## Workstreams
 
-### A. rf_ui foundation — land what exists (in flight)
+### A. rf_ui foundation — landed
 
-The review/merge queue as of 2026-12-25:
+The December review/merge queue has landed:
 
-- PR 417 — faked room/DHW sensors (foundation of the stack)
+- PR 417 — faked room/DHW sensors (foundation of the stack), merged
   https://github.com/wimpie70/ramses_extras/pull/417
-  - note: must merge with a merge commit, not squash (stacking)
-- PR 419 — power-cycle heads-up for lost faked sensors
-  https://github.com/wimpie70/ramses_extras/pull/419 (after 417)
-- PR 420 — accept-controller fix
-  https://github.com/wimpie70/ramses_extras/pull/420 (after 419)
-- PR 421 — panel refresh interval
-  https://github.com/wimpie70/ramses_extras/pull/421 (anytime)
-- issue 416 — four ventilation/device fixes (on Tchirana's fork,
-  not yet a PR)
+- PR 419 — power-cycle heads-up for lost faked sensors, merged
+  https://github.com/wimpie70/ramses_extras/pull/419
+- PR 420 — accept-controller fix, merged
+  https://github.com/wimpie70/ramses_extras/pull/420
+- PR 421 — panel refresh interval, merged
+  https://github.com/wimpie70/ramses_extras/pull/421
+- issue 416 — four ventilation/device fixes, closed by PR 429
   https://github.com/wimpie70/ramses_extras/issues/416
 
 Known hard limitation to document/user-guide: **faked sensors only work
@@ -115,17 +116,27 @@ documented in PR 417 itself.
 
 ### B. The unified dashboard
 
-- **HVAC tab in the panel** — first proposed in issue 416: one card
-  per fan with its remotes/sensors, readings the heat home leaves out.
-  Only shows when ventilation devices exist. This is the natural first
-  expansion of the panel beyond heat.
+Landed in PR 442: the unified panel is the only Ramses Extras sidebar
+panel and is always present for administrators. The old RAMSES RF UI
+feature switch is gone; Heating Control is the optional feature, with
+independent switches for its panel page, dashboard card and ready-made
+dashboard. The overview carries feature examples and embedded settings,
+and the dashboard card/strategy share the same heating view code.
+Non-administrators can use the dashboard card/dashboard, but receive only
+the reduced tree those views need.
+
+- **HVAC tab in the panel** — landed: one card per fan with its
+  remotes/sensors, readings the heat home leaves out. It only shows when
+  ventilation devices exist. This was the first expansion of the panel
+  beyond heat.
 - **Config-space constructs in the topology view** — areas, virtual
   sensors, DIY valves should appear in the device tree even though they
   are not in the ramses schema (the tree already merges non-schema
   annotations — `manual` markers, ownership — the pattern exists).
-- **Admin levels** — the panel is `require_admin` today end-to-end.
-  Think through what a non-admin view should be (read-only? per-tab?).
-  Open question, no design yet.
+- **Admin levels** — the first boundary landed in PR 442: the panel is
+  `require_admin`; cards/dashboards remain available to normal users but
+  without gateways or panel-only tree data. Open question: is that the
+  final boundary, or should a richer non-admin/read-only panel exist?
 - **JS-config migration path** — inventory of what is configured
   where today (config flow / feature yaml / panel), then move one
   feature as the pilot. Candidate order TBD — pick something small and
@@ -153,16 +164,18 @@ documented in PR 417 itself.
   loading, drawing or polling in hidden browser tabs or on the
   settings tab, catch-up on return, configurable interval) — what
   remains for later is the push-over-poll direction.
-- Decide how dashboard views and standalone cards share code
-  (embed same web components? duplicated? — one source of truth
-  preferred).
+- Dashboard views and standalone cards share code where practical —
+  answered for heating in PR 442 by one shared home-card implementation
+  plus a thin dashboard-view subclass. Apply the same pattern feature by
+  feature rather than maintaining parallel renderers.
 
 Feature placement in the dashboard, as currently envisioned: the
 **ramses_debugger** belongs in it (a natural tab — debugging belongs
 next to the system view); the **floorplan helper** joins at a later
 stage (work in progress, its own direction); the **device simulator**
-stays separate — it is a development/testing tool, not part of a user
-dashboard.
+should get its own lazily mounted tab when enabled. It is a development
+and testing tool, but precisely because it changes gateway communication,
+users must remain aware that it is active.
 
 ### C. HVAC-side faking (mostly upstream-dependent)
 
@@ -227,15 +240,14 @@ But I'm always open for new ideas and also on input on the roadmap.
 
 ## Open questions (unassigned)
 
-1. Admin levels: what should non-admin users see/do in the dashboard?
+1. Admin levels: is the landed boundary — admin-only panel, reduced
+   non-admin cards/dashboards — sufficient, or do we need a richer
+   read-only panel for normal users?
 2. Which feature pilots the JS-config migration?
-3. Should the dashboard eventually be the *only* panel extras registers,
-   with feature cards reachable inside it — or do feature panels stay
-   separate entries?
-4. How do fan parameter settings (2411 params / fan config) fit —
+3. How do fan parameter settings (2411 params / fan config) fit —
    appliance settings are a third concern next to topology and control:
    a per-device settings view in the dashboard?
-5. Translations: the dashboard needs i18n — English-only is not an
+4. Translations: the dashboard needs i18n — English-only is not an
    option for a community that is largely Dutch. How do panel strings
    get translated (HA translation machinery does not cover custom panel
    JS), and who maintains them? Much harder to retrofit, so decide
@@ -270,16 +282,19 @@ still open.
 
 | step | task | owner | depends on | issue | PR |
 |---|---|---|---|---|---|
-| 2a | [x] Ventilation + Gateways tabs — split `Home` into `Heat`, `Ventilation` (block overview + responsive `<hvac-fan-card>` zoom when card enabled), and bus-wide `Gateways` | W | 1d | #416, #425 | #429 (M) — merged with 426's settings-gear; adds inline fan-cards view toggle. Open: compose with T's overview-page vision |
-| 2b | [ ] Push-over-poll refresh model — backend invalidation / entity subscriptions (visibility-aware polling lands in 421) | open | 1c | — | — |
-| 2c | [ ] Admin levels — decide what non-admin users see; panel is admin-only end-to-end today | open (design first) | — | — | — |
+| 2a | [x] Ventilation + Gateways tabs — split `Home` into `Heat`, `Ventilation` (block overview + responsive `<hvac-fan-card>` zoom when card enabled), and bus-wide `Gateways` | W | 1d | #416, #425 | #429 (M) — merged with 426's settings-gear; adds inline fan-cards view toggle, later composed into T's unified overview |
+| 2b | [ ] Push-over-poll refresh model — backend invalidation / entity subscriptions (visibility-aware polling lands in 421). Parked for now: the first extras-only slice is schema invalidation from HA config-entry change signals; full discovery push needs an upstream ramses_cc signal/API (ramses-rf/ramses_cc issue 1519); keep slow polling as fallback | open | 1c | — | — |
+| 2c | [ ] Admin levels — first boundary landed in PR 442 (admin-only panel, reduced non-admin card/dashboard tree); decide whether a richer non-admin/read-only panel is still needed | open (design first) | — | — | #442 (M) — partial answer |
 | 2d | [ ] Config-space constructs in topology view — areas, virtual sensors, DIY valves next to schema devices | open | — | — | — |
 | 2e | [ ] Translations/i18n for the panel — decide the machinery early, before strings accumulate | open | — | — | — |
 | 2f | [x] Ventilation control interaction — enrich Airflow & comfort (CO2 bound-device fallback, comfort temp `param_75`, filter remaining/dirty, override timer) and make Areas & control operational: dehumidify/CO2/temp control toggles + active badges + key knobs (RH min/max, CO2 threshold, desired speed). Scope grown in review: trigger-aware area highlighting (overrun slots + status-entity trigger attrs), area enable/disable toggles (admin-gated `set_area_enabled` WS), disabled areas greyed in edit mode, panel survives config-entry reloads. Deep 2411/params editing deliberately stays in the `<hvac-fan-card>` zoom — no duplicate maintenance. Non-admin read-only rendering deferred to 2c | W | 2a | #425 | #432 (M) |
-| 2g | [x] Overview landing page — T's vision (issue-425 discussion): overview dash as default landing, one mini-block per activated component, last-used view remembered per device (browser-local storage, not server state), card dash on phone / tabs on desktop. Ventilation block adapts to fan count: single fan shows mini-stats (speed, indoor temp/humidity, CO2); multiple fans collapse to count + worst-case rollup. Gateways get their own always-present block (count + health rollup) | T | 2a | #425 | #434 (M) — implemented behind a config tick: single sidebar entry instead of two entries (documented deviation), multi-fan worst-case rollup as proposed |
+| 2g | [x] Overview landing page — T's vision (issue-425 discussion): overview dash as default landing, one mini-block per activated component, last-used view remembered per device (browser-local storage, not server state), card dash on phone / tabs on desktop. Ventilation block adapts to fan count: single fan shows mini-stats (speed, indoor temp/humidity, CO2); multiple fans collapse to count + worst-case rollup. Gateways get their own always-present block (count + health rollup) | T | 2a | #425 | #434 (M), #442 (M) — first iteration behind a config tick, then the unified panel became the only always-on panel; multi-fan worst-case rollup as proposed |
 | 2h | [x] Debugger as own tab — warning/error count badge on the tab. Constraint: inactive tabs are silent (no traffic), so the badge needs a cheap always-on counter — backend counts warn/error lines and exposes the tally in the lightweight tree payload the panel already fetches | W | 2a | — | #434 (M) — overview box carries the error/warning counts at zero traffic cost (fulfils the badge intent); Log tab reads from the Supervisor on HA OS via #441; diagnostics + raw log download split to issue 438 |
-| 2i | [ ] Settings grouping — adopt T's RF-settings grouping structure in the gear view; pairs with 2g since both touch how the panel composes sections | T | 2a | — | #434 (M) — gear exposes feature on/off + per-feature settings via the existing options flow; presentation upgrade beyond the options-flow copy in issue 437 |
-| 2j | [ ] Promote the unified UI — after the vision rows land: readmes/wiki adjustments, deprecate the standalone-cards-as-primary-entry framing | open | 2g, 2h | — | — |
+| 2i | [ ] Settings grouping — adopt T's RF-settings grouping structure in the gear view; pairs with 2g since both touch how the panel composes sections | T | 2a | — | #442 (M) — gear exposes feature on/off + per-feature settings via the embedded options flow, including Heating Control's page/card/dashboard switches; presentation upgrade beyond the options-flow copy remains issue 437 |
+| 2j | [ ] Promote the unified UI — after the vision rows land: readmes/wiki adjustments, deprecate the standalone-cards-as-primary-entry framing | T | 2g, 2h, 2k | — | #442 (M) — README and user documentation landed with the implementation; release notes, wiki and forum promotion remain |
+| 2k | [x] Unified always-on panel shell — one admin-only `ramses-rf` panel; RAMSES RF UI itself always on; Heating Control optional with independent page/card/dashboard switches; overview examples + embedded settings; split dynamically loaded card/dashboard modules; reduced non-admin tree | T | 2g, 2h | — | #442 (M) — merged 2026-12-28; validated in ha-sim with R180 lifecycle coverage |
+| 2l | [ ] Device Simulator tab — lazily mount the existing simulator card in the unified panel when the feature is enabled, so users remain aware that simulation changes gateway communication | T | 2k | — | — |
+| 2m | [ ] Heating migration maintenance — keep the upward `heating_control_dashboard` compatibility migration for several releases (not only the next one) and wire the existing pre-migration config backup around it for consistency | W | 2k | — | — |
 
 ### Phase 3 — unified configuration
 
@@ -301,12 +316,13 @@ Runs parallel to all phases, mostly waiting on upstream:
 
 ### Release anchoring
 
-Deliberately unspecified: 0.28.0 just shipped and deserves a quiet
-stabilization window. Phase 1 is the natural content of the next minor
-release whenever it's ready — no dates, order matters more than speed.
+0.28.0 shipped before the unified panel shell. The next release will be
+the first one with PR 442 in it, so it deserves a careful stabilization
+window — no dates, order matters more than speed.
 
 **Before the next release ships: production validation** (carried out of
 issue 425 step 5c) — deploy current master to the production HA instance
 and validate the full device mix there, including the faked REM + DIS
-setup. Everything else in 0.28+ was validated on dev hardware; prod is
-the one environment that has not seen the panel work.
+setup and the unified panel upgrade/migration path. Everything else in
+0.28+ was validated on dev hardware; prod is the one environment that has
+not seen the panel work.
