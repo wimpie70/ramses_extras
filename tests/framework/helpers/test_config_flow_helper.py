@@ -116,6 +116,17 @@ class TestConfigFlowHelper:
             schema = helper.get_feature_selection_schema({})
             assert "features" in schema.schema
 
+    def test_what_is_always_on_is_no_choice(self, hass, config_entry):
+        """A choice that is not offered would be refused when it is saved."""
+        helper = ConfigFlowHelper(hass, config_entry)
+        schema = helper.get_feature_selection_schema(
+            {"default": True, "ramses_rf_ui": True, "heating_control": True}
+        )
+        ((key, chooser),) = schema.schema.items()
+        assert key.default() == ["heating_control"]
+        offered = {option["value"] for option in chooser.config["options"]}
+        assert not offered & {"default", "ramses_rf_ui"}
+
     def test_build_feature_info_text_with_default_and_desc(self, hass, config_entry):
         """Test building info text with default feature and description."""
         helper = ConfigFlowHelper(hass, config_entry)

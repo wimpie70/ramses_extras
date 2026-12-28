@@ -1058,18 +1058,36 @@ async def test_async_remove_entry_fallback_entry_id(hass):
     mock_device_reg.async_remove_device.assert_called_once_with("dev1")
 
 
+@pytest.mark.parametrize(
+    ("options", "changed"),
+    [
+        ({}, {}),
+        # From before the dashboard had a switch of its own: saved in one go
+        (
+            {"ramses_rf_ui_card": False, "other": 1},
+            {
+                "options": {
+                    "ramses_rf_ui_card": False,
+                    "other": 1,
+                    "heating_control_dashboard": False,
+                }
+            },
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_async_setup_entry_runs_core_steps(hass):
+async def test_async_setup_entry_runs_core_steps(hass, options, changed):
     """Ensure async_setup_entry runs the expected setup phases."""
     from custom_components.ramses_extras.framework.setup.entry import async_setup_entry
 
     entry = MagicMock()
     entry.entry_id = "test_entry"
     entry.data = {"enabled_features": {}}
-    entry.options = {}
+    entry.options = options
     entry.add_update_listener = MagicMock(return_value="listener_unsub")
     entry.async_on_unload = MagicMock()
 
+    hass.config_entries.async_update_entry = MagicMock()
     hass.config_entries.async_forward_entry_setups = AsyncMock()
 
     extras_registry_mock = MagicMock()
@@ -1119,6 +1137,18 @@ async def test_async_setup_entry_runs_core_steps(hass):
     mock_async_setup_platforms.assert_awaited_once_with(hass)
     mock_validate_entities.assert_awaited_once_with(hass, entry)
     hass.config_entries.async_forward_entry_setups.assert_awaited_once()
+    # Stored once, before anything reads it
+    hass.config_entries.async_update_entry.assert_called_once_with(
+        entry,
+        data={
+            "enabled_features": {
+                "heating_control": False,
+                "default": True,
+                "ramses_rf_ui": True,
+            }
+        },
+        **changed,
+    )
 
 
 @pytest.mark.asyncio
@@ -1133,6 +1163,7 @@ async def test_entity_registry_create_triggers_device_refresh(hass):
     entry.add_update_listener = MagicMock(return_value="listener_unsub")
     entry.async_on_unload = MagicMock()
 
+    hass.config_entries.async_update_entry = MagicMock()
     hass.config_entries.async_forward_entry_setups = AsyncMock()
 
     extras_registry_mock = MagicMock()

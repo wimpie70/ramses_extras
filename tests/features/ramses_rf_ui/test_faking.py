@@ -1456,7 +1456,7 @@ async def test_nothing_changes_while_the_sending_is_off(run: Any) -> None:
     await run(house.hass, conn, MESSAGE)
 
     # Assert
-    assert conn.errors == [("not_loaded", "The RAMSES RF UI is off")]
+    assert conn.errors == [("not_loaded", "Ramses Extras is still starting")]
     assert not conn.results
     assert house.schema == _schema()
 

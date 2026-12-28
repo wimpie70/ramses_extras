@@ -5,6 +5,7 @@ import builtins
 import json
 import logging
 import shutil
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -31,6 +32,9 @@ from custom_components.ramses_extras.const import (
     AVAILABLE_FEATURES,
     CONF_ENABLED_FEATURES,
     DOMAIN,
+)
+from custom_components.ramses_extras.framework.helpers.config.migration import (
+    migrate_enabled_features,
 )
 
 
@@ -65,6 +69,15 @@ class TestRamsesExtrasConfigFlow:
             result = await flow.async_step_user()
             assert result["type"] == "create_entry"
             assert result["title"] == "Ramses Extras"
+            # The page is there from the start, with nothing turned on in it
+            features = result["data"][CONF_ENABLED_FEATURES]
+            assert set(features) == set(AVAILABLE_FEATURES)
+            assert {name for name, on in features.items() if on} == {
+                "default",
+                "ramses_rf_ui",
+            }
+            # And it stays like that when it is set up
+            assert migrate_enabled_features(result["data"], {}) is None
 
     def test_async_get_options_flow(self):
         """Test getting options flow handler."""
@@ -108,6 +121,209 @@ class TestRamsesExtrasOptionsFlowHandler:
             # Every fan has the default entities, there is nothing to pick
             assert "feature_default" not in result["menu_options"]
             assert "feature_sensor_control" in result["menu_options"]
+
+    @pytest.mark.asyncio
+    async def test_main_menu_has_the_heating_only_when_it_is_on(self, hass):
+        """Nothing is to be set of the page itself, which is always on."""
+        for on in (True, False):
+            entry = MagicMock()
+            entry.data = {
+                CONF_ENABLED_FEATURES: {
+                    "default": True,
+                    "ramses_rf_ui": True,
+                    "heating_control": on,
+                }
+            }
+            entry.options = {}
+            flow = RamsesExtrasOptionsFlowHandler(entry)
+            flow.hass = hass
+            with patch.object(flow, "_refresh_config_entry"):
+                result = await flow.async_step_main_menu()
+
+            menu = result["menu_options"]
+            assert ("feature_heating_control" in menu) is on
+            assert "feature_ramses_rf_ui" not in menu
+            info = result["description_placeholders"]["info"]
+            assert f"have {int(on)} features enabled" in info
+
+    @pytest.mark.asyncio
+    async def test_the_features_to_choose_from(self, hass):
+        """The heating can be turned off, the page cannot."""
+        always_on = {"default": True, "ramses_rf_ui": True}
+        entry = MagicMock()
+        entry.data = {CONF_ENABLED_FEATURES: {**always_on, "heating_control": True}}
+        entry.options = {}
+        flow = RamsesExtrasOptionsFlowHandler(entry)
+        flow.hass = hass
+        with patch.object(flow, "_refresh_config_entry"):
+            form = await flow.async_step_features()
+            ((key, chooser), _) = form["data_schema"].schema.items()
+            offered = {option["value"] for option in chooser.config["options"]}
+            assert offered == set(AVAILABLE_FEATURES) - set(always_on)
+            assert key.default() == ["heating_control"]
+            text = form["description_placeholders"]["info"]
+            assert "**Heating Control**" in text
+            assert "RAMSES RF UI" not in text
+
+            # Everything off: what is always on stays
+            result = await flow.async_step_features({"features": []})
+        assert result["step_id"] == "confirm"
+        info = result["description_placeholders"]["info"]
+        assert "- Heating Control (heating_control): DISABLED" in info
+        assert "ramses_rf_ui" not in info
+        staged = flow._pending_data["enabled_features_new"]
+        assert {name for name, on in staged.items() if on} == set(always_on)
+
+    @staticmethod
+    def _turning_on(hass, *on, **options):
+        """Return a flow, and the entry with these features on."""
+        entry = MagicMock()
+        entry.data = {
+            CONF_ENABLED_FEATURES: {"default": True, **dict.fromkeys(on, True)}
+        }
+        entry.options = options
+        flow = RamsesExtrasOptionsFlowHandler(entry)
+        flow.hass = hass
+        return flow, entry
+
+    @staticmethod
+    @contextmanager
+    def _saving(flow):
+        """Let the flow save; gives the mock that gets it."""
+        with (
+            patch.object(flow, "_refresh_config_entry"),
+            patch.object(flow.hass.config_entries, "async_update_entry") as update,
+            patch(
+                "custom_components.ramses_extras.config_flow._manage_cards_config_flow"
+            ),
+        ):
+            yield update
+
+    @pytest.mark.asyncio
+    async def test_the_list_has_what_to_show_of_the_heating(self, hass):
+        """In a section with the name of the feature, as it was saved."""
+        for on in ([], ["heating_control"]):
+            flow, _ = self._turning_on(hass, *on, ramses_rf_ui_card=False)
+            with patch.object(flow, "_refresh_config_entry"):
+                form = await flow.async_step_features()
+            fields = {
+                str(key): value for key, value in form["data_schema"].schema.items()
+            }
+            assert list(fields) == ["features", "heating_control"]
+            ticks = fields["heating_control"]({})
+            # The page, the card, the dashboard: on, unless it was turned off
+            assert list(ticks.items()) == [
+                ("heating_control_page", True),
+                ("ramses_rf_ui_card", False),
+                ("heating_control_dashboard", True),
+            ]
+            # It may be left out, as by a tool that only sends the features
+            assert form["data_schema"]({"features": []}) == {"features": []}
+
+    @pytest.mark.asyncio
+    async def test_what_is_ticked_is_saved_with_the_feature(self, hass):
+        """Not before it is confirmed, and next to the other options."""
+        flow, _ = self._turning_on(hass, other=1, ramses_rf_ui_card=False)
+        ticks = {
+            "heating_control_page": False,
+            "ramses_rf_ui_card": True,
+            "heating_control_dashboard": True,
+        }
+        with self._saving(flow) as update:
+            confirm = await flow.async_step_features(
+                {"features": ["heating_control"], "heating_control": ticks}
+            )
+            assert confirm["step_id"] == "confirm"
+            update.assert_not_called()
+            info = confirm["description_placeholders"]["info"]
+            # Only what changes, also on a new install
+            assert "RAMSES RF UI (" not in info
+            assert (
+                "- Heating Control (heating_control): ENABLED\n"
+                "- Heating Control, page in the RAMSES RF UI: DISABLED\n"
+                "- Heating Control, card for Home Assistant dashboards: ENABLED\n\n"
+            ) in info
+            await flow.async_step_confirm({})
+        saved = update.call_args.kwargs
+        assert saved["data"][CONF_ENABLED_FEATURES]["heating_control"] is True
+        options = saved["options"]
+        assert options["other"] == 1
+        assert options["heating_control_page"] is False
+        assert options["ramses_rf_ui_card"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_tick_alone_is_saved_too(self, hass):
+        """Of a feature that was on already; the features stay as they are."""
+        flow, entry = self._turning_on(hass, "heating_control", other=1)
+        with self._saving(flow) as update:
+            # The first time all features are written down
+            await flow.async_step_features({"features": ["heating_control"]})
+            await flow.async_step_confirm({})
+            entry.data = update.call_args.kwargs["data"]
+            update.reset_mock()
+
+            # As it was, and left out: nothing to save
+            for sent in (
+                {"heating_control": {"heating_control_dashboard": True}},
+                {},
+            ):
+                confirm = await flow.async_step_features(
+                    {"features": ["heating_control"], **sent}
+                )
+                info = confirm["description_placeholders"]["info"]
+                assert "Feature changes" not in info
+                await flow.async_step_confirm({})
+                update.assert_not_called()
+
+            confirm = await flow.async_step_features(
+                {
+                    "features": ["heating_control"],
+                    "heating_control": {"heating_control_dashboard": False},
+                }
+            )
+            info = confirm["description_placeholders"]["info"]
+            line = "- Heating Control, dashboard in Home Assistant: DISABLED"
+            assert f"Feature changes:\n{line}\n\n" in info
+            await flow.async_step_confirm({})
+        saved = update.call_args.kwargs
+        assert saved["data"] == entry.data
+        assert saved["options"]["heating_control_dashboard"] is False
+        assert saved["options"]["other"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_tick_for_what_is_off_is_not_saved(self, hass):
+        """The dialog of Home Assistant sends the ticks also then."""
+        flow, _ = self._turning_on(hass)
+        off = {"heating_control": {"heating_control_page": False}}
+        with self._saving(flow) as update:
+            # Also not when it was on in a list sent before
+            await flow.async_step_features({"features": ["heating_control"], **off})
+            confirm = await flow.async_step_features(
+                {"features": ["hvac_fan_card"], **off}
+            )
+            info = confirm["description_placeholders"]["info"]
+            assert "Heating Control, page" not in info
+            await flow.async_step_confirm({})
+        assert "heating_control_page" not in update.call_args.kwargs["options"]
+
+    @pytest.mark.asyncio
+    async def test_the_ticks_are_kept_over_the_warning_of_the_simulator(self, hass):
+        """Both turned on: what was ticked is saved after the warning."""
+        flow, _ = self._turning_on(hass)
+        with self._saving(flow) as update:
+            warning = await flow.async_step_features(
+                {
+                    "features": ["device_simulator", "heating_control"],
+                    "heating_control": {"heating_control_page": False},
+                }
+            )
+            assert warning["step_id"] == "device_simulator_warning"
+            confirm = await flow.async_step_device_simulator_warning(
+                {"acknowledge": True, "action": "continue"}
+            )
+            assert confirm["step_id"] == "confirm"
+            await flow.async_step_confirm({})
+        assert update.call_args.kwargs["options"]["heating_control_page"] is False
 
     @pytest.mark.asyncio
     async def test_features_step(self, hass):

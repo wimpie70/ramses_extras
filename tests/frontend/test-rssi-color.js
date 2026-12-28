@@ -5,11 +5,11 @@
 
 import { describe, expect, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 /** The RSSI cell of a device with this signal. */
 const cell = (rssi) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   panel._tab = 'devices';
   panel._hass = { states: {}, devices: {}, entities: {} };

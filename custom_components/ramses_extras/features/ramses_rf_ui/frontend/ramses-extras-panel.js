@@ -1,19 +1,23 @@
 /* global URL, ResizeObserver, localStorage, history */
 /**
- * Ramses Extras panel for Home Assistant (feature ramses_rf_ui): all
- * components in one place, the first version of issue 425.
+ * The panel of Ramses Extras for Home Assistant (feature ramses_rf_ui): all
+ * components in one place. Home Assistant creates <ramses-extras-panel> and
+ * sets `hass`, `narrow` and `panel` on it.
  *
- * It is the panel of ramses-rf-ui-panel.js with an overview before it: a
- * box for each component. On a big screen each component also has a tab,
- * and the overview names all zones. The gateways are in a bar there, on every
- * page and always in view.
+ * It opens on an overview, with a box for each component. On a big screen each
+ * component also has a tab, and the overview names all zones. The gateways are
+ * in a bar there, on every page and always in view.
  * On a phone or a tablet the boxes are the way around, with an arrow back.
  * The gateways have a box there too: a bar would take too much of the screen.
  * The bar or the page of that box is the place for all that is done with them.
- * What opens in a component is drawn by that panel, as it is there.
- * It takes the place of that panel in the sidebar when it is switched on.
+ * What opens in the heating or the ventilation, the device lists and the
+ * settings are drawn by the class of ramses-rf-ui-panel.js.
  *
- * The overview and the bar are drawn from what that panel loads anyway.
+ * The page itself has no switch; the heating and the debugger do. The heating
+ * can also be on without its page here, for just its card or dashboard. The
+ * devices are those of all components: they are always there.
+ *
+ * The overview and the bar are drawn from what that class loads anyway.
  *
  * The debugger has the cards of the Ramses Debugger feature, when that is
  * on. Only the card that is open is on the page: the others are silent.
@@ -25,9 +29,13 @@ const load = (name) =>
     new URL(`./${name}${new URL(import.meta.url).search}`, import.meta.url)
       .href
   );
-const { RamsesRfUiPanel, SettingsView } = await load("ramses-rf-ui-panel.js");
+const { RamsesRfUiPanel, SettingsView, problems } = await load(
+  "ramses-rf-ui-panel.js"
+);
 const {
+  RELOAD_MS,
   airValue,
+  errorText,
   esc,
   fanAirState,
   fanSpeedState,
@@ -39,11 +47,15 @@ const {
   isHeating,
   label,
   missingCount,
+  perRowSwitch,
   readings,
   statesOf,
   systemName,
   zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
+const { BEHIND, EXAMPLES, EXAMPLE_STYLE } = await load(
+  "ramses-extras-examples.js"
+);
 
 const isGateway = (d) => d.device_id.startsWith("18:");
 
@@ -52,6 +64,10 @@ const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 // Kept in this browser: each device opens the way its user likes.
 // What the page opens on: a tab, or LAST_USED for the one used last.
 const OPEN_ON_KEY = `${DOMAIN}.open_on`;
+const EXAMPLES_KEY = `${DOMAIN}.examples`;
+const PER_ROW_KEY = `${DOMAIN}.cards_per_row`;
+// Auto: as many as fit, which is one on a phone in portrait.
+const PER_ROW = ["Auto", "1", "2", "3"];
 const LAST_TAB_KEY = `${DOMAIN}.last_tab`;
 const LAST_USED = "last";
 
@@ -91,6 +107,11 @@ const PARTS = {
     color: "#26c6da",
     icon: "M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h8",
   },
+  devices: {
+    name: "Devices",
+    color: "#ffb74d",
+    icon: "M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01",
+  },
   gateways: {
     name: "Gateways",
     color: "#78909c",
@@ -114,41 +135,60 @@ const DEBUG_PAGES = {
 const DEBUG_SETTINGS = "debugger-settings";
 
 const FAN_ICON = PARTS.ventilation.icon;
+const FEATURES_ICON = "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01";
 const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
-// RAMSES RF UI is the name of this whole page. In its settings the feature of
-// that name is the heating, next to Humidity Control and the others.
-const HEATING = "Heating Control";
 
-/** A step of the options of Ramses Extras, with that name for the feature. */
-const withHeating = (step) => {
-  const info = step.description_placeholders?.info;
-  const rename = (option) =>
-    option.value === "ramses_rf_ui"
-      ? {
-          ...option,
-          label:
-            `${HEATING} - Heating and its dashboard card. ` +
-            "Turned off, this whole page is gone too (temporary, until the " +
-            "transition to the general UI is complete)",
-        }
-      : option;
-  return {
-    ...step,
-    ...(info && {
-      description_placeholders: {
-        ...step.description_placeholders,
-        info: info.replaceAll("RAMSES RF UI", HEATING),
-      },
-    }),
-    ...(step.step_id === "features" && {
-      data_schema: step.data_schema.map((field) => {
-        const select = field.selector?.select;
-        if (!select) return field;
-        const options = select.options.map(rename);
-        return { ...field, selector: { select: { ...select, options } } };
-      }),
-    }),
-  };
+// What the overview is about: without any of these there is little to see.
+const COMPONENTS = ["heating", "ventilation", "debugger"];
+
+/** The icon of a feature: that of its settings. */
+const featureIcon = (id) =>
+  EXTRAS_SETTINGS.groups[0][1][`feature_${id}`] ?? EXTRAS_SETTINGS.icon;
+
+/**
+ * Turn on a feature of Ramses Extras, as is done in its settings: added to
+ * the list of those that are on, and confirmed. `choose` gets the switches of
+ * what it shows, when it has those: [{name, label, on}], and gives what was
+ * chosen, or null. False when something else is asked, null when `choose`
+ * gave that: then nothing has changed.
+ */
+const turnOn = async (hass, feature, choose) => {
+  const { domain, name } = EXTRAS_SETTINGS;
+  const [entry] = await hass.callWS({ type: "config_entries/get", domain });
+  if (!entry) throw new Error(`No ${name} config entry found.`);
+  const flow = "config/config_entries/options/flow";
+  const { flow_id } = await hass.callApi("POST", flow, {
+    handler: entry.entry_id,
+    show_advanced_options: true,
+  });
+  const send = (body) => hass.callApi("POST", `${flow}/${flow_id}`, body);
+  try {
+    const form = await send({ next_step_id: "features" });
+    const list = form.data_schema?.find((field) => field.name === "features");
+    if (!list) return false;
+    const body = { features: [...new Set([...list.default, feature])] };
+    // What can be shown of it: a section with the name of the feature.
+    const parts = form.data_schema.find((field) => field.name === feature);
+    if (parts) {
+      await hass.loadBackendTranslation?.("options", domain);
+      const texts = `component.${domain}.options.step.features.sections.${feature}`;
+      const chosen = await choose(
+        parts.schema.map((field) => ({
+          name: field.name,
+          label: hass.localize(`${texts}.data.${field.name}`) || field.name,
+          on: field.default,
+        })),
+      );
+      if (!chosen) return null;
+      body[feature] = chosen;
+    }
+    if ((await send(body)).step_id !== "confirm") return false;
+    await send({});
+    return true;
+  } finally {
+    // Not kept open; it may already be gone.
+    hass.callApi("DELETE", `${flow}/${flow_id}`).catch(() => {});
+  }
 };
 
 /** The options of Ramses Extras, for the settings: see CC_SETTINGS. */
@@ -159,9 +199,9 @@ const EXTRAS_SETTINGS = {
     [
       "Ramses Extras",
       {
-        features: "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01",
+        features: FEATURES_ICON,
         advanced_settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-        feature_ramses_rf_ui: PARTS.heating.icon,
+        feature_heating_control: PARTS.heating.icon,
         feature_ramses_debugger: PARTS.debugger.icon,
         feature_hvac_fan_card: FAN_ICON,
         feature_sensor_control: FAN_ICON,
@@ -176,13 +216,11 @@ const EXTRAS_SETTINGS = {
     "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
   needsAChange: new Set([
     "features",
-    "feature_ramses_rf_ui",
+    "feature_heating_control",
     "feature_ramses_debugger",
   ]),
   endsInMenu: true,
-  names: { feature_ramses_rf_ui: HEATING },
-  asShown: withHeating,
-  bare: new Set(["features", "feature_ramses_rf_ui"]),
+  bare: new Set(["features", "feature_heating_control"]),
   asks: { features: "confirm" },
   // "Feature: Ramses Debugger" is in a list of only those.
   drop: /^[^:]+: /,
@@ -364,8 +402,15 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       new ResizeObserver(([{ target }]) =>
         this.style.setProperty("--gateway-bar", `${target.offsetHeight}px`),
       );
-    // Where the gear goes back to when it closes the settings.
-    this._beforeSettings = "overview";
+    // Cards per row of the overview.
+    this._perRow = localStorage.getItem(PER_ROW_KEY);
+    if (!PER_ROW.includes(this._perRow)) this._perRow = PER_ROW[0];
+    // Whether the features that are off have an example on the overview.
+    this._examples = localStorage.getItem(EXAMPLES_KEY) !== "0";
+    // The feature that is being turned on, and since when.
+    this._turningOn = null;
+    // The dialog that asks what to show of it: {name, parts, answer}.
+    this._choosing = null;
     this._screen = window.matchMedia?.(SMALL_SCREEN);
     this._onScreen = () => this._render();
     // The cards of the debugger that were opened, by tab, and the loading
@@ -401,10 +446,6 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return super._css + STYLE;
   }
 
-  get _homeName() {
-    return "Overview";
-  }
-
   get _settingsSources() {
     return [EXTRAS_SETTINGS, ...super._settingsSources];
   }
@@ -438,25 +479,23 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    // Nobody can answer it any more.
+    if (this._choosing) this._noDialog();
     this._debugSettings.close();
     this._screen?.removeEventListener("change", this._onScreen);
   }
 
-  /**
-   * The parts that are shown, each with its tabs. The device lists are of
-   * all components: they are in the first one.
-   */
+  /** The parts that are shown, each with its tabs. */
   _parts() {
     const tabs = super._visibleTabs();
-    const lists = ["devices", "health"];
-    const heating = tabs.includes("home");
-    const parts = [{ id: "overview", tabs: ["overview"] }];
-    if (heating) parts.push({ id: "heating", tabs: ["home", ...lists] });
+    // The devices come first: they are of all components, and always there.
+    const parts = [
+      { id: "overview", tabs: ["overview"] },
+      { id: "devices", tabs: ["devices"] },
+    ];
+    if (tabs.includes("home")) parts.push({ id: "heating", tabs: ["home"] });
     if (tabs.includes("ventilation"))
-      parts.push({
-        id: "ventilation",
-        tabs: ["ventilation", ...(heating ? [] : lists)],
-      });
+      parts.push({ id: "ventilation", tabs: ["ventilation"] });
     if (this._small) parts.push({ id: "gateways", tabs: ["gateways"] });
     // Only when the user turned the debugger on.
     if (this._tree?.debugger)
@@ -476,15 +515,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return this._parts().flatMap((part) => part.tabs);
   }
 
-  _barTabs() {
-    return this._part()?.tabs ?? [];
-  }
-
   /**
    * Back to the overview that a part was opened from is a step back, not
    * one more: the Back button of a phone then leaves the panel.
    */
-  _setTab(tab) {
+  _setTab(tab, section) {
     const from = this._tab;
     // In the debugger the gear is for the debugger.
     if (tab === "settings" && this._part()?.id === "debugger")
@@ -493,7 +528,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       history.back();
       return;
     }
-    super._setTab(tab);
+    super._setTab(tab, section);
     if (tab !== from)
       history.replaceState(
         { ...history.state, [FROM_OVERVIEW]: from === "overview" },
@@ -501,8 +536,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       );
   }
 
-  _showTab(tab) {
-    super._showTab(tab);
+  _showTab(tab, section) {
+    super._showTab(tab, section);
     this._remember();
   }
 
@@ -539,7 +574,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       .join("");
   }
 
-  /** The gateways are not on Device management: all is done where they are. */
+  /** The gateways are not on Devices: all is done where they are. */
   _managed() {
     return super._managed().filter((d) => !isGateway(d));
   }
@@ -549,6 +584,16 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return `Accept the gateway (HGI) first, ${
       this._small ? "on the Gateways page" : "in the bar at the top"
     }.`;
+  }
+
+  get _syncPlace() {
+    return this._small
+      ? "on the Gateways page"
+      : "under Actions in the bar at the top";
+  }
+
+  get _devicesPlace() {
+    return this._small ? "on the Devices page" : super._devicesPlace;
   }
 
   /** The gateways the device scan has found. */
@@ -579,9 +624,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         reloading: this._wait.waiting,
         scan: d?.status,
       });
-      return can && d && (all || d.status === "new")
-        ? row + this._gatewayDecide(d)
-        : row;
+      return d ? row + this._gatewayDecide(d, all, can) : row;
     });
     const services = Object.keys(this._hass.services?.[DOMAIN] ?? {});
     return `<ul class="devs">${
@@ -624,16 +667,24 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     )}</section></div>`;
   }
 
-  /** Below its line: a click on that opens the gateway in Home Assistant. */
-  _gatewayDecide(d) {
-    const owner =
-      d.in_schema || d.status === "new"
-        ? `<label>Owner ${this._ownerCell(d, null)}</label>`
-        : "";
-    const acts = this._busy.has(d.device_id)
-      ? "…"
-      : this._actionButtons(d, null);
-    return owner || acts ? `<li class="decide-row">${owner}${acts}</li>` : "";
+  /**
+   * Below its line, as a click on that opens the gateway in Home Assistant:
+   * its health problems, and what can be done with it.
+   */
+  _gatewayDecide(d, all, can) {
+    const isNew = d.status === "new";
+    const parts = [this._problemChips(d)];
+    if (can && (all || isNew)) {
+      if (d.in_schema || isNew)
+        parts.push(`<label>Owner ${this._ownerCell(d, null)}</label>`);
+      parts.push(
+        this._busy.has(d.device_id)
+          ? "…"
+          : this._weakButtons(d) + this._actionButtons(d, null),
+      );
+    }
+    const row = parts.join("");
+    return row ? `<li class="decide-row">${row}</li>` : "";
   }
 
   get _bar() {
@@ -732,9 +783,12 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** The counts in the tab or box of a part. */
   _partBadges(part) {
-    return `${part.tabs.includes("devices") ? this._acceptBadge() : ""}${
-      part.id === "heating" ? missingCount(this._missingFaked().length) : ""
-    }${part.id === "debugger" ? debuggerBadge(this._tree.debugger) : ""}`;
+    if (part.id === "debugger") return debuggerBadge(this._tree.debugger);
+    // To be done in the heating, or on Devices.
+    const missing = ["heating", "devices"].includes(part.id)
+      ? missingCount(this._missingFaked().length)
+      : "";
+    return (part.id === "devices" ? this._acceptBadge() : "") + missing;
   }
 
   /** The gateways, the tabs of the components, and those of what is open. */
@@ -752,7 +806,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
           )
           .join("")}</nav>`;
     if (open?.id === "debugger") return parts + this._debugTabs();
-    return parts + (this._barTabs().length > 1 ? super._renderTabs() : "");
+    return parts;
   }
 
   _debugTabs() {
@@ -772,20 +826,37 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const tree = this._tree;
     let rows;
     if (part.id === "heating") rows = heatingRows(this._hass, tree, this._small);
+    else if (part.id === "devices") rows = this._deviceRows();
     else if (part.id === "ventilation")
       rows = ventilationRows(this._hass, tree.ventilation, this._small);
     else if (part.id === "debugger")
       rows = debuggerRows(this._hass, tree.debugger);
     else {
       rows = gatewayRows(this._hass, tree.gateways ?? [], this._wait.waiting);
-      const isNew = this._scannedGateways().filter((d) => d.status === "new");
+      const scanned = this._scannedGateways();
+      const wrong = scanned.flatMap((d) => problems(d).map(([label]) => label));
+      if (wrong.length)
+        rows.push(["Health", [...new Set(wrong)].join(", "), "warn"]);
+      const isNew = scanned.filter((d) => d.status === "new");
       if (isNew.length) rows.push(["New gateways", String(isNew.length), "new"]);
     }
-    const toAccept = part.tabs.includes("devices") ? this._toAccept() : 0;
-    if (toAccept) rows.push(["New devices", String(toAccept), "new"]);
     const missing = part.id === "heating" ? this._missingFaked().length : 0;
     if (missing)
       rows.push(["Faked sensors not detected", String(missing), "bad"]);
+    return rows;
+  }
+
+  /** The controllers, and what the scan of ramses_cc has found. */
+  _deviceRows() {
+    const rows = [["Controllers", String(this._tree.systems.length)]];
+    if (!this._data) return rows;
+    if (!this._data.scan_enabled) return [...rows, ["The device scan is off"]];
+    const counts = this._counts();
+    rows.push(["Devices found", String(counts.all)]);
+    const toAccept = this._toAccept();
+    if (toAccept) rows.push(["New devices", String(toAccept), "new"]);
+    if (counts.problems)
+      rows.push(["Problems", String(counts.problems), "warn"]);
     return rows;
   }
 
@@ -858,7 +929,12 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const { systems } = this._tree;
     const rows = this._rows(part);
     const bad = rows.some(([, , look]) => look === "bad");
-    return `<button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
+    // The picture has buttons of its own, so it cannot be in the button.
+    return `<div class="box-place">
+        <div class="behind" aria-hidden="true" inert>${BEHIND[part.id](
+          this._hass,
+        )}</div>
+        <button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
           <span class="box-head">${outline(part.icon, part.color)}<span>${
             part.name
           }</span>${outline(NEXT_PATH)}</span>
@@ -874,17 +950,183 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
                 }</span>`,
             )
             .join("")}
-        </button>`;
+        </button></div>`;
   }
 
   _overviewPage() {
     if (this._treeError) return `<div class="error">${esc(this._treeError)}</div>`;
     if (!this._hass || !Array.isArray(this._tree?.systems))
       return `<p class="empty">Loading…</p>`;
-    return `<div class="boxes">${this._parts()
-      .filter((part) => part.id !== "overview")
-      .map((part) => this._box(part))
-      .join("")}</div>`;
+    const parts = this._parts().filter((part) => part.id !== "overview");
+    const some = parts.some((part) => COMPONENTS.includes(part.id));
+    return `<div class="overview ${some ? "" : "alone"} ${
+      this._perRow === PER_ROW[0] ? "" : `per-row per-${this._perRow}`
+    }">${perRowSwitch("Cards", "data-per-row", PER_ROW, this._perRow)}
+        <div class="boxes">${parts.map((part) => this._box(part)).join("")}</div>
+        ${this._moreFeatures(some)}</div>${this._chooseDialog()}`;
+  }
+
+  /** An example of each feature that is off, and how to turn it on. */
+  _moreFeatures(some) {
+    const features = this._tree.features ?? [];
+    const on = features.filter((f) => f.enabled);
+    if (on.some((f) => f.id === this._turningOn?.id)) this._turningOn = null;
+    // They can be hidden once there is something else to see.
+    const canHide = some || on.length > 0;
+    const off = features.filter((f) => !f.enabled);
+    if (!off.length) return "";
+    const hidden = canHide && !this._examples;
+    const order = Object.keys(EXAMPLES);
+    const place = ({ id }) => (id in EXAMPLES ? order.indexOf(id) : order.length);
+    off.sort((a, b) => place(a) - place(b));
+    // Hidden: only the tick is left, to have them back.
+    return `<section class="more">
+          <div class="more-head"><h2>${
+            some ? "More features" : "There is more to see"
+          }</h2>${
+            canHide
+              ? `<label><input type="checkbox" id="examples" ${
+                  hidden ? "" : "checked"
+                }> Show examples</label>`
+              : ""
+          }</div>${
+            hidden
+              ? ""
+              : `
+          <p>${
+            some
+              ? ""
+              : "Please turn on a feature to enjoy the full beauty of this page. "
+          }These are examples, with made-up values.${
+            canHide ? " Untick to hide them." : ""
+          } <button class="link" id="choose-features">All features</button></p>
+          <div class="examples">${off.map((f) => this._example(f)).join("")}</div>`
+          }
+        </section>`;
+  }
+
+  _example({ id, name, description }) {
+    const { page, fan, asks } = EXAMPLES[id] ?? {};
+    // It is there once Ramses Extras has reloaded. Else it can be tried again.
+    const since = Date.now() - (this._turningOn?.at ?? -Infinity);
+    const busy = since < RELOAD_MS ? this._turningOn.id : null;
+    let does = asks ? "Turn on in the settings" : "Turn on";
+    if (busy === id) does = "Turning on…";
+    return `<section class="example" data-example="${esc(id)}">
+            <h3>${outline(featureIcon(id))}<span>${esc(name)}</span></h3>
+            <p>${esc(description)}</p>
+            ${
+              page
+                ? `<div class="example-page" aria-hidden="true" inert>${page(
+                    this._hass,
+                  )}</div>`
+                : ""
+            }
+            <div class="example-foot">${
+              fan && !this._tree.ventilation?.length ? "<span>Needs a fan</span>" : ""
+            }<button class="assign-btn" data-turn-on="${esc(id)}" ${
+              busy ? "disabled" : ""
+            } aria-label="${esc(`${does}: ${name}`)}">${does}</button></div>
+          </section>`;
+  }
+
+  /** Whether there are examples: kept in this browser. */
+  _showExamples(show) {
+    this._examples = show;
+    keep(EXAMPLES_KEY, show ? "1" : "0");
+    this._render();
+  }
+
+  _openDialog() {
+    return super._openDialog() || this._choosing;
+  }
+
+  _noDialog() {
+    super._noDialog();
+    const asked = this._choosing;
+    this._choosing = null;
+    asked?.answer(null);
+  }
+
+  /** What to show of a feature that is being turned on: null to cancel. */
+  _choose(id, parts) {
+    // The page was left before there was an answer.
+    if (this._gone || this._tab !== "overview") return Promise.resolve(null);
+    this._noDialog();
+    const { name } = this._tree.features.find((f) => f.id === id);
+    return new Promise((answer) => {
+      this._choosing = { name, parts, answer };
+      this._render();
+    });
+  }
+
+  _chooseDialog() {
+    if (!this._choosing) return "";
+    const { name, parts } = this._choosing;
+    return `<div class="overlay" data-choose-cancel>
+        <div class="dialog" role="dialog" aria-label="Turn on ${esc(name)}">
+          <h2>Turn on ${esc(name)}</h2>
+          <p class="muted">What do you want to see? You can change this
+            later, in the settings.</p>
+          ${parts
+            .map(
+              ({ name: part, label: text, on }) =>
+                `<label class="tick"><input type="checkbox" data-part="${esc(
+                  part,
+                )}" ${on ? "checked" : ""}>${esc(text)}</label>`,
+            )
+            .join("")}
+          <div class="dialog-actions">
+            <button data-choose-cancel>Cancel</button>
+            <button class="primary" id="chosen">Turn on</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /** The ticks as they are now: turn it on with those. */
+  _chosen() {
+    const { parts, answer } = this._choosing;
+    this._choosing = null;
+    // It starts now, not when it was asked.
+    this._turningOn.at = Date.now();
+    this._render();
+    answer(Object.fromEntries(parts.map(({ name, on }) => [name, on])));
+  }
+
+  _chooseFeatures() {
+    this._setTab("settings", "features");
+    // On a phone Back goes to the list, as when it was picked there.
+    this._sectionOpened();
+  }
+
+  /** A button of an example. */
+  async _turnOn(id) {
+    if (EXAMPLES[id]?.asks) {
+      this._chooseFeatures();
+      return;
+    }
+    this._turningOn = { id, at: Date.now() };
+    this._error = null;
+    this._render();
+    try {
+      const done = await turnOn(this._hass, id, (parts) =>
+        this._choose(id, parts),
+      );
+      if (done) {
+        // The settings have another list of sections now.
+        await this._settings.forget();
+        this._settingsSaved();
+      } else {
+        this._turningOn = null;
+        if (done === false) this._chooseFeatures();
+      }
+    } catch (err) {
+      this._turningOn = null;
+      const { name } = this._tree.features.find((f) => f.id === id);
+      this._error = `${name}: ${err?.body?.message || errorText(err)}`;
+    }
+    this._render();
   }
 
   _settingsPage() {
@@ -895,6 +1137,12 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
           <small class="muted">What you see first. Kept in this browser, so
           each of your devices can have its own.</small></span>
           <select id="open-on">${this._openOnDrawn}</select></label>
+        <label><span>Show examples
+          <small class="muted">On the overview, of the features that are off.
+          Kept in this browser too.</small></span>
+          <input type="checkbox" id="examples" ${
+            this._examples ? "checked" : ""
+          }></label>
       </section>
       ${super._settingsPage()}`;
   }
@@ -908,11 +1156,37 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         this._openOnDrawn = this._openOnOptions();
         keep(OPEN_ON_KEY, this._openOn);
       });
+    this.shadowRoot
+      .getElementById("examples")
+      ?.addEventListener("change", (e) => this._showExamples(e.target.checked));
+    this.shadowRoot
+      .getElementById("choose-features")
+      ?.addEventListener("click", () => this._chooseFeatures());
+    for (const b of this.shadowRoot.querySelectorAll("[data-per-row]"))
+      b.addEventListener("click", () => {
+        this._perRow = b.dataset.perRow;
+        keep(PER_ROW_KEY, this._perRow);
+        this._render();
+      });
+    for (const b of this.shadowRoot.querySelectorAll("[data-turn-on]"))
+      b.addEventListener("click", () => this._turnOn(b.dataset.turnOn));
+    for (const el of this.shadowRoot.querySelectorAll("[data-choose-cancel]"))
+      el.addEventListener("click", (e) => {
+        if (e.target === el) this._closeDialog();
+      });
+    for (const tick of this.shadowRoot.querySelectorAll("[data-part]"))
+      tick.addEventListener("change", () => {
+        const { parts } = this._choosing;
+        parts.find(({ name }) => name === tick.dataset.part).on = tick.checked;
+      });
+    this.shadowRoot
+      .getElementById("chosen")
+      ?.addEventListener("click", () => this._chosen());
     this._mountDebugCard();
   }
 }
 
-const STYLE = `
+const STYLE = `${EXAMPLE_STYLE}
   #to-overview { display: grid; place-items: center; }
   .parts { padding-bottom: 0; }
   .parts .tab {
@@ -951,20 +1225,94 @@ const STYLE = `
   .settings { scroll-margin-top: var(--gateway-bar, 0px); }
   .settings-nav { top: calc(8px + var(--gateway-bar, 0px)); }
   .boxes {
-    display: grid; gap: 16px; align-items: start; max-width: 1400px;
+    display: grid; gap: 16px; max-width: 1400px;
     margin: 0 auto;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   }
+  /* As high as the highest in its row. */
+  .box-place {
+    display: grid; position: relative; min-width: 0;
+    border-radius: var(--ha-card-border-radius, 12px);
+    background: var(--card-background-color);
+  }
+  /* In the free space of the box; in a full one it starts below the title. */
+  .behind {
+    --size: 0.65;
+    position: absolute; inset: calc(60px / var(--size)) 0 0; zoom: var(--size);
+    display: flex; flex-direction: column; align-items: center;
+    overflow: hidden; opacity: 0.1; border-radius: 0 0 12px 12px;
+  }
+  .behind > * {
+    flex: none; width: 350px; margin: auto 0 0; padding-bottom: 14px;
+  }
   .box {
     display: flex; flex-direction: column; padding: 4px 16px 8px;
-    min-width: 0; text-align: left; font-size: 15px;
+    position: relative; min-width: 0; text-align: left; font-size: 15px;
     border-radius: var(--ha-card-border-radius, 12px);
-    border: 1px solid var(--divider-color);
-    background: var(--card-background-color);
+    border: 1px solid var(--divider-color); background: none;
     color: var(--primary-text-color);
+    /* Keeps the picture out of the letters. */
+    text-shadow: 0 0 3px var(--card-background-color),
+      0 0 3px var(--card-background-color), 0 0 6px var(--card-background-color);
   }
   .box:hover { border-color: var(--primary-color); }
   .box.bad { border-color: var(--error-color, #db4437); }
+  .overview { max-width: 1400px; margin: 0 auto; }
+  .overview .phone-cols {
+    display: flex; justify-content: flex-end; margin-bottom: 10px;
+  }
+  .overview.alone {
+    display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 20px;
+  }
+  .alone .phone-cols { flex: 1 0 100%; margin: 0; }
+  .alone .boxes { flex: 1 1 280px; margin: 0; }
+  .alone .more { flex: 4 1 min(100%, 480px); margin-top: 0; min-width: 0; }
+  /* The features that are off: the real page, small and faint. */
+  .more { margin-top: 28px; color: var(--secondary-text-color); }
+  .more-head {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+    justify-content: space-between; color: var(--primary-text-color);
+  }
+  .more h2 { margin: 0; font-size: 18px; font-weight: 500; }
+  .more > p { margin: 4px 0 14px; }
+  .more label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .more .link {
+    padding: 0; border: none; background: none; font: inherit;
+    color: var(--primary-color); cursor: pointer;
+  }
+  .more .link:hover { text-decoration: underline; }
+  .examples {
+    display: grid; gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  }
+  .example {
+    display: flex; flex-direction: column; gap: 8px; min-width: 0;
+    padding: 12px 14px; border: 2px dashed var(--divider-color);
+    border-radius: var(--ha-card-border-radius, 12px);
+  }
+  .example h3 {
+    display: flex; align-items: center; gap: 10px; margin: 0;
+    font-size: 15px; font-weight: 500;
+  }
+  .example .outline { width: 20px; height: 20px; flex: none; }
+  .example > p {
+    margin: 0; font-size: 12px; line-height: 1.4; min-height: 2.8em;
+  }
+  .example-page {
+    zoom: 0.55; height: 300px; overflow: hidden; opacity: 0.45;
+    mask-image: linear-gradient(#000 70%, transparent);
+    transition: opacity 0.2s;
+  }
+  .example:hover .example-page { opacity: 0.8; }
+  .example-page .system { margin: 0; }
+  .example-foot {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    margin-top: auto; font-size: 12px;
+  }
+  .example-foot span { margin-right: auto; }
+  .example .assign-btn { flex-shrink: 1; opacity: 0.75; }
+  .example:hover .assign-btn, .example .assign-btn:focus-visible { opacity: 1; }
+  .example .assign-btn:disabled { cursor: progress; }
   .box-head {
     display: flex; align-items: center; gap: 14px; min-height: 56px;
     font-size: 18px; font-weight: 500;
@@ -977,8 +1325,7 @@ const STYLE = `
     display: flex; justify-content: space-between; gap: 12px;
     padding: 9px 0; border-top: 1px solid var(--divider-color);
   }
-  .box-row > span { color: var(--secondary-text-color); }
-  .box-row b { font-weight: 500; text-align: right; }
+  .box-row b { font-weight: 600; text-align: right; }
   .box-row .good { color: var(--success-color, #43a047); }
   .box-row .warn { color: var(--warning-color, #ffa600); }
   .box-row .bad { color: var(--error-color, #db4437); }
@@ -987,8 +1334,8 @@ const STYLE = `
     display: flex; justify-content: space-between; gap: 12px;
     padding: 9px 0 4px; border-top: 1px solid var(--divider-color);
   }
-  .sys-line b { font-weight: 500; min-width: 0; }
-  .sys-line span { flex: none; color: var(--secondary-text-color); }
+  .sys-line b { font-weight: 600; min-width: 0; }
+  .sys-line span { flex: none; }
   .zone-lines {
     display: grid; column-gap: 24px; padding-bottom: 8px;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
@@ -1006,7 +1353,7 @@ const STYLE = `
   .zone-line > span {
     flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .zone-line b { font-weight: 500; }
+  .zone-line b { font-weight: 600; }
   .extras-settings {
     display: flex; flex-direction: column; max-width: 1140px;
     box-sizing: border-box; margin: 0 auto 16px; padding: 4px 16px;
@@ -1017,10 +1364,51 @@ const STYLE = `
   }
   .extras-settings span { flex: 1; padding: 8px 0; }
   .extras-settings small { display: block; font-size: 13px; }
+  .extras-settings input { flex: none; width: 20px; height: 20px; }
   .extras-settings select {
     flex: none; max-width: 50%; padding: 8px; font: inherit; font-size: 15px;
     cursor: pointer; border-radius: 6px; border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: inherit;
+  }
+  /* A number of cards per row that was picked. */
+  .per-1 { --per-row: 1; }
+  .per-2 { --per-row: 2; }
+  .per-3 { --per-row: 3; }
+  .per-row :is(.boxes, .examples) {
+    grid-template-columns: repeat(var(--per-row), minmax(0, 1fr));
+  }
+  /* Without any component the examples are the row, next to the boxes. */
+  @media (min-width: 561px) {
+    .per-row.alone .boxes {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    }
+  }
+  /* A phone in portrait: compact cards when there are two or three. */
+  @media (max-width: 560px) {
+    .alone .boxes { flex-basis: 100%; }
+    .behind { --size: 0.55; }
+    :is(.per-2, .per-3) :is(.boxes, .examples) { gap: 10px; }
+    :is(.per-2, .per-3) .box { padding: 0 10px 4px; font-size: 13px; }
+    :is(.per-2, .per-3) .box-head { gap: 8px; min-height: 46px; font-size: 15px; }
+    :is(.per-2, .per-3) .box-head .outline { width: 20px; height: 20px; }
+    :is(.per-2, .per-3) .box-head .outline:last-child { width: 14px; height: 14px; }
+    :is(.per-2, .per-3) .box-row { flex-wrap: wrap; gap: 0 8px; padding: 7px 0; }
+    :is(.per-2, .per-3) .box-row b { margin-left: auto; }
+    :is(.per-2, .per-3) .example { padding: 10px; }
+    :is(.per-2, .per-3) .example h3 { font-size: 13px; gap: 8px; }
+    :is(.per-2, .per-3) .example-page { zoom: 0.4; }
+    :is(.per-2, .per-3) .behind { --size: 0.48; }
+    :is(.per-2, .per-3) .example-foot { flex-wrap: wrap; }
+    .per-3 :is(.boxes, .examples) { gap: 8px; }
+    .per-3 .box { padding: 0 8px 4px; font-size: 12px; }
+    .per-3 .box-head { gap: 6px; font-size: 13px; }
+    .per-3 .box-head .outline { width: 18px; height: 18px; }
+    .per-3 .box-head .outline:last-child { display: none; }
+    .per-3 .example { padding: 8px; }
+    .per-3 .example h3 { font-size: 12px; gap: 6px; overflow-wrap: anywhere; }
+    .per-3 .example > p { font-size: 11px; }
+    .per-3 .example-page { zoom: 0.28; }
+    .per-3 .behind { --size: 0.33; }
   }
   /* On a phone a section of the settings has the screen to itself. */
   @media (max-width: 760px) {

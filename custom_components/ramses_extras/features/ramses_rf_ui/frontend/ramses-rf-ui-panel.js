@@ -1,9 +1,11 @@
 /* global URL, localStorage, confirm, Event, history, location */
 /**
- * RAMSES RF UI panel for Home Assistant (Ramses Extras feature ramses_rf_ui).
+ * RAMSES RF UI panel for Home Assistant (Ramses Extras feature ramses_rf_ui):
+ * what is in its components, the heating, the ventilation, the devices and the
+ * settings.
  *
- * A plain web component, no build step. Home Assistant creates
- * <ramses-rf-ui-panel> and sets `hass`, `narrow` and `panel` on it.
+ * No page by itself: ramses-extras-panel.js makes one of it, with the overview,
+ * the tabs of the components, the gateways and the debugger. No build step.
  *
  * Data:    the Ramses Extras commands `ramses_extras/ramses_rf_ui/...`
  *          (systems/tree, discovery/devices, health/weak_signal,
@@ -20,7 +22,6 @@ const {
   renderHome,
   renameZoneDialog,
   renderVentilation,
-  renderGateways,
   fanZoomView,
   HOME_STYLE,
   adoptEarlyProps,
@@ -48,7 +49,6 @@ const {
   bindSourcePicker,
   GATEWAY_ACTIONS,
   Drawer,
-  missingCount,
   PacketLights,
   RefreshTurn,
   ReloadWait,
@@ -87,10 +87,10 @@ const WRITE_RETRY_MS = 1500;
 
 const ACCEPT_NOTE = `<div class="note"><strong>Before you accept a device:</strong>
   check that it is detected as bound to the right controller (the Bound
-  to column). If it is not, you will have to change it by hand in the
-  schema. It is better to wait until the schema is detected
-  automatically.</div>`;
-// Material "notifications": the bell of the badge on Device management.
+  to column). If it is not, you will have to change it by hand in
+  ${gear()} → System schema. It is better to wait until the schema is
+  detected automatically.</div>`;
+// Material "notifications": the bell of the badge on Devices.
 const BELL_PATH =
   "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32" +
   "V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 " +
@@ -154,11 +154,9 @@ const NEEDS_A_CHANGE = new Set([
 /**
  * The options of ramses_cc, as SettingsView shows them. `endsInMenu` is for
  * an integration that goes back to its menu after a save, `drop` for what
- * its menu says before the name of each section, `names` for a section that
- * has another name here, `bare` for a step without its introduction, and
- * without a name for its field when it has only one, `asks` for a step that
- * is followed by one that only asks whether to go on, `asShown` for what is
- * changed in a step before it is shown.
+ * its menu says before the name of each section, `bare` for a step without
+ * its introduction, and without a name for a list when that is all it has,
+ * `asks` for a step that is followed by one that only asks whether to go on.
  */
 const CC_SETTINGS = {
   domain: DOMAIN,
@@ -171,7 +169,16 @@ const CC_SETTINGS = {
 // On a screen this narrow the list and the section are one at a time.
 const ONE_AT_A_TIME = "(max-width: 760px)";
 
-const STATUSES = ["all", "new", "accepted", "lost", "discarded", "removed"];
+// The devices to look at: by their status, or those with a health problem.
+const FILTERS = [
+  "all",
+  "new",
+  "problems",
+  "accepted",
+  "lost",
+  "discarded",
+  "removed",
+];
 
 const ACTIONS = {
   accept: {
@@ -258,7 +265,7 @@ const byText = new Intl.Collator(undefined, {
 }).compare;
 
 /** The health problems of a device, as short labels. */
-const problems = (d) => {
+export const problems = (d) => {
   const out = [];
   if (d.status === "lost") out.push(["Lost", "not seen for a long time"]);
   if (d.orphaned) out.push(["Orphaned", d.orphaned]);
@@ -532,6 +539,8 @@ const initialData = (schema) => {
       data[field.name] = suggested;
     } else if (field.default !== undefined) {
       data[field.name] = field.default;
+    } else if (field.type === "expandable") {
+      data[field.name] = initialData(field.schema);
     }
   }
   return data;
@@ -562,6 +571,24 @@ const asCheckboxes = (field) => {
   if (!select?.multiple || select.custom_value) return field;
   return { ...field, selector: { select: { ...select, mode: "list" } } };
 };
+
+/** The choices of a field, each as `{value, label}`. */
+const choicesOf = ({ selector }) =>
+  (selector?.select?.options ?? []).map((o) =>
+    typeof o === "string" ? { value: o, label: o } : o,
+  );
+
+/**
+ * The checkboxes a section belongs to: those with one of its name. It is
+ * shown below that one, while it is ticked.
+ */
+const ownerOf = (section, schema) =>
+  section.type === "expandable" &&
+  schema.find(
+    (field) =>
+      field.selector?.select?.multiple &&
+      choicesOf(field).some(({ value }) => value === section.name),
+  );
 
 /**
  * The options flow of one or more integrations, run inside the panel.
@@ -652,7 +679,10 @@ export class SettingsView {
     );
   }
 
-  _isChanged({ name, selector }) {
+  _isChanged(field) {
+    const { name, selector } = field;
+    const owner = ownerOf(field, this._step.data_schema);
+    if (owner && !this._data[owner.name]?.includes(name)) return false;
     // Checkboxes: one turned off and on again is not a change.
     const value = (data) =>
       JSON.stringify(
@@ -726,10 +756,16 @@ export class SettingsView {
       .filter((field) => this._isChanged(field))
       .flatMap((field) => {
         const { name, selector } = field;
-        if (!selector?.select?.multiple) return [this._nameOf(step_id, field)];
         const [was, now] = [this._loaded, this._data].map((d) => d[name] ?? []);
-        return selector.select.options
-          .map((o) => (typeof o === "string" ? { value: o, label: o } : o))
+        if (ownerOf(field, data_schema))
+          return field.schema
+            .filter((part) => was[part.name] !== now[part.name])
+            .map(
+              (part) =>
+                `${this._partName(step_id, name, part)}: ${now[part.name] ? "on" : "off"}`,
+            );
+        if (!selector?.select?.multiple) return [this._nameOf(step_id, field)];
+        return choicesOf(field)
           .filter(({ value }) => was.includes(value) !== now.includes(value))
           .map(
             ({ value, label }) =>
@@ -759,16 +795,21 @@ export class SettingsView {
       this.el.scrollIntoView();
   }
 
-  /** Opened from a page of this integration: start with its settings. */
-  startWith(domain) {
-    this._wanted = domain;
+  /**
+   * Opened from a page of this integration: start with its settings, and
+   * with this section of them when there is one.
+   */
+  startWith(domain, id = null) {
+    this._wanted = domain ? { domain, id } : null;
   }
 
   /** The section to go to for that, or null to stay where we are. */
-  _elsewhere(domain) {
-    if (!domain || this.dirty || this._section?.source.domain === domain)
-      return null;
-    return this._sections.find((s) => s.source.domain === domain) ?? null;
+  _elsewhere(wanted) {
+    if (!wanted || this.dirty) return null;
+    const fits = (s) =>
+      s.source.domain === wanted.domain && (!wanted.id || s.id === wanted.id);
+    if (this._section && fits(this._section)) return null;
+    return this._sections.find(fits) ?? null;
   }
 
   _showPart() {
@@ -797,7 +838,7 @@ export class SettingsView {
       return;
     }
     this._started = true;
-    await this._init(wanted ?? this._sources[0].domain);
+    await this._init(wanted?.domain ?? this._sources[0].domain);
     // Failed to load: try again the next time the tab is shown.
     if (!this._sections.length || this._incomplete) this._started = false;
   }
@@ -805,6 +846,13 @@ export class SettingsView {
   /** Called when the panel goes away: close any open flow. */
   async close() {
     this._closed ||= Boolean(this._flowId);
+    await this._deleteFlow();
+  }
+
+  /** Something else was changed: load it all when it is opened again. */
+  async forget() {
+    this._started = false;
+    this._closed = false;
     await this._deleteFlow();
   }
 
@@ -927,9 +975,7 @@ export class SettingsView {
         .filter(({ id }) => !this._only || id === this._only)
         .map(({ id, label }) => ({
           id,
-          label:
-            source.names?.[id] ??
-            (source.drop ? label.replace(source.drop, "") : label),
+          label: source.drop ? label.replace(source.drop, "") : label,
           source,
         })),
     ];
@@ -1089,7 +1135,7 @@ export class SettingsView {
       this._step?.step_id === step.step_id &&
       Object.keys(step.errors ?? {}).length > 0;
     this._flowId = step.flow_id ?? this._flowId;
-    this._step = this._source.asShown?.(step) ?? step;
+    this._step = step;
     if (step.type === "form") {
       this._data = initialData(step.data_schema);
       if (!refused) this._loaded = this._data;
@@ -1205,8 +1251,16 @@ export class SettingsView {
 
   _renderForm(step, body) {
     this._forms = [];
-    for (const field of step.data_schema ?? [])
-      body.append(this._renderField(step, field));
+    const schema = step.data_schema ?? [];
+    for (const field of schema) {
+      if (ownerOf(field, schema)) continue;
+      const sections = schema.filter((other) => ownerOf(other, schema) === field);
+      body.append(
+        sections.length
+          ? this._renderChoices(step, field, sections)
+          : this._renderField(step, field),
+      );
+    }
 
     const note = this._el("span", {});
     note.setAttribute("role", "status");
@@ -1313,9 +1367,112 @@ export class SettingsView {
       name.append(info);
       text.append(this._el("div", { className: "help", textContent: help }));
     }
-    if (!this._isBare(step) || step.data_schema.length > 1) row.append(text);
+    // A list of checkboxes on its own needs no name; one switch does.
+    if (!this._isBare(step) || step.data_schema.length > 1 || !field.selector)
+      row.append(text);
     row.append(form);
     return row;
+  }
+
+  /** Checkboxes: those of `ticked()` are on, `change` gets the new ones. */
+  _checkboxes(name, options, ticked, change) {
+    const form = document.createElement("ha-form");
+    form.computeLabel = () => "";
+    form.hass = this._hass;
+    form.disabled = this._busy;
+    const show = () => {
+      form.data = { [name]: ticked() };
+    };
+    show();
+    form.schema = [
+      { name, selector: { select: { options, multiple: true, mode: "list" } } },
+    ];
+    form.addEventListener("value-changed", (e) => {
+      this._data = { ...this._data, ...change(e.detail.value[name] ?? []) };
+      show();
+      this._updateBar();
+    });
+    this._forms.push(form);
+    return form;
+  }
+
+  /**
+   * Checkboxes, some with a section below them: what to show of a feature.
+   * Home Assistant draws a list as a whole, so it is cut after each of those.
+   */
+  _renderChoices(step, field, sections) {
+    const { name } = field;
+    const sectionOf = (choice) => sections.find((s) => s.name === choice.value);
+    const all = () => this._data[name] ?? [];
+    const row = this._el("div", { className: "field choices" });
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", this._nameOf(step.step_id, field));
+
+    const lists = [[]];
+    for (const choice of choicesOf(field)) {
+      lists.at(-1).push(choice);
+      if (sectionOf(choice)) lists.push([]);
+    }
+    for (const choices of lists.filter((list) => list.length)) {
+      const here = (value) => choices.some((choice) => choice.value === value);
+      const last = choices.at(-1);
+      const section = sectionOf(last);
+      const parts = section && this._renderParts(step, section);
+      if (parts) parts.hidden = !all().includes(last.value);
+      row.append(
+        this._checkboxes(
+          name,
+          choices,
+          () => all().filter(here),
+          (ticked) => {
+            const others = all().filter((value) => !here(value));
+            return { [name]: [...others, ...ticked] };
+          },
+        ),
+      );
+      if (!parts) continue;
+      row.lastChild.addEventListener("value-changed", () => {
+        const opens = parts.hidden && all().includes(last.value);
+        parts.hidden = !all().includes(last.value);
+        // Not behind the bar with the buttons.
+        if (opens) parts.scrollIntoView({ block: "nearest" });
+      });
+      row.append(parts);
+    }
+    return row;
+  }
+
+  /** What to show of a feature: a checkbox for each. */
+  _renderParts(step, { name, schema }) {
+    const now = () => this._data[name] ?? {};
+    const parts = this._el(
+      "div",
+      { className: "choice-parts" },
+      this._checkboxes(
+        name,
+        schema.map((part) => ({
+          value: part.name,
+          label: this._partName(step.step_id, name, part),
+        })),
+        () => schema.map((part) => part.name).filter((part) => now()[part]),
+        (ticked) => ({
+          [name]: Object.fromEntries(
+            schema.map((part) => [part.name, ticked.includes(part.name)]),
+          ),
+        }),
+      ),
+    );
+    parts.setAttribute("role", "group");
+    parts.setAttribute(
+      "aria-label",
+      this._t(`step.${step.step_id}.sections.${name}.name`) || name,
+    );
+    return parts;
+  }
+
+  /** The name of a field in a section. */
+  _partName(stepId, section, { name }) {
+    return this._t(`step.${stepId}.sections.${section}.data.${name}`) || name;
   }
 
   _nameOf(stepId, { name, description }) {
@@ -1476,8 +1633,8 @@ const writeCachedTree = (tree) => {
   }
 };
 
-// The overview and the debugger (log, traffic, packet-log) are only in the
-// panel of all components, ramses-extras-panel.js.
+// All pages. The overview, the gateways and the debugger (log, traffic,
+// packet-log) are drawn by ramses-extras-panel.js.
 const TABS = [
   "overview",
   "log",
@@ -1487,12 +1644,11 @@ const TABS = [
   "ventilation",
   "gateways",
   "devices",
-  "health",
   "settings",
   "debugger-settings",
 ];
-// The settings are no tab in the bar: the gear opens them. Those of only the
-// debugger are for the panel of all components too.
+// The settings are no tab in the bar: the gear opens them, in the debugger only
+// those of the debugger.
 const SETTINGS_TABS = ["settings", "debugger-settings"];
 // The tabs that draw the systems tree (the others draw the device list).
 const TREE_TABS = ["overview", "home", "ventilation", "gateways"];
@@ -1534,19 +1690,25 @@ function writeDismissed(key, ids) {
   }
 }
 
+/**
+ * The class that the panel extends. It has to have:
+ * - _renderTabs(): what is above every page.
+ * - _ownPage(notes): a page that is not of this class, or null. It gets what
+ *   there is to tell above a page.
+ * - _gatewayFirst: why something waits for a gateway.
+ */
 export class RamsesRfUiPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._hass = null;
     this._narrow = false;
-    this._tab = "home";
+    this._tab = "overview";
     // Last known tree, so Home draws at once; refreshed in the background.
     this._tree = readCachedTree();
     this._treeError = null;
     this._queued = false;
     this._drawer = new Drawer(this._css);
-    this._drawnTab = null;
     this._lights = new PacketLights(this.shadowRoot);
     this._turn = new RefreshTurn();
     this._wait = new ReloadWait();
@@ -1596,7 +1758,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     // The controller whose zones are being ordered, and a note to show.
     this._arrange = null;
     this._treeNote = null;
-    // The buttons of the Gateways card: the one running, and its result.
+    // The buttons of the gateways: the one running, and its result.
     this._gatewayAction = { busy: null, note: null, error: null };
     this._timer = null;
     // Chosen in this browser.
@@ -1614,7 +1776,7 @@ export class RamsesRfUiPanel extends HTMLElement {
       this._settingsSources,
     );
     // The tab the settings were opened from: closing them returns to it.
-    this._beforeSettings = "home";
+    this._beforeSettings = "overview";
     // When a section was saved: what the list says of it is loaded again.
     this._settingsSavedAt = -Infinity;
     this._onPop = (e) => this._popTab(e);
@@ -1684,22 +1846,18 @@ export class RamsesRfUiPanel extends HTMLElement {
     else go();
   }
 
-  /** The name of the tab with the controllers. */
-  get _homeName() {
-    return "Home";
-  }
-
   /**
    * Open a tab and give it its own browser history entry, so Back
-   * returns to the tab before instead of leaving the panel.
+   * returns to the tab before instead of leaving the panel. The settings
+   * can be opened on one of their sections.
    */
-  _setTab(tab) {
+  _setTab(tab, section = null) {
     if (tab === this._tab) {
       // The gear again: close the settings.
       if (this._inSettings) this._setTab(this._beforeSettings);
       return;
     }
-    this._showTab(tab);
+    this._showTab(tab, section);
     history.pushState(
       { ...history.state, [TAB_STATE]: tab, [SECTION_STATE]: false },
       "",
@@ -1709,7 +1867,7 @@ export class RamsesRfUiPanel extends HTMLElement {
   }
 
   /** Another tab: without the dialog and the errors of the one before. */
-  _showTab(tab) {
+  _showTab(tab, section = null) {
     const before = this._tab;
     this._tab = tab;
     this._noDialog();
@@ -1719,9 +1877,9 @@ export class RamsesRfUiPanel extends HTMLElement {
     const fromSettings = SETTINGS_TABS.includes(before);
     if (this._inSettings && !fromSettings) this._beforeSettings = before;
     if (tab === "settings") {
-      this._settings.startWith(this._settingsOf(before));
-      // Start with the list, or with what is not saved yet.
-      this._settings.showSection(this._settings.dirty);
+      this._settings.startWith(this._settingsOf(before), section);
+      // Start with the list, or with the section, or what is not saved yet.
+      this._settings.showSection(Boolean(section) || this._settings.dirty);
     }
     // Nothing was loaded meanwhile.
     if (fromSettings) this._loadAnew();
@@ -1747,7 +1905,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._pollSoon();
   }
 
-  /** The tabs shown for the systems tree as it is now known. */
+  /** The tabs of the systems tree, as it is now known. */
   _visibleTabs() {
     const systems = this._tree?.systems;
     const fans = this._tree?.ventilation ?? [];
@@ -1755,18 +1913,12 @@ export class RamsesRfUiPanel extends HTMLElement {
     // it has no heating systems, and there is a fan to show instead.
     const ventOnly =
       Array.isArray(systems) && systems.length === 0 && fans.length > 0;
+    // The heating is a feature that can be off, and so can its page.
+    const heating = !ventOnly && this._tree?.heating_enabled !== false;
     return [
-      ...(ventOnly ? [] : ["home"]),
+      ...(heating ? ["home"] : []),
       ...(fans.length ? ["ventilation"] : []),
-      "gateways",
-      "devices",
-      "health",
     ];
-  }
-
-  /** The tabs in the tab bar: here all that are shown. */
-  _barTabs() {
-    return this._visibleTabs();
   }
 
   /** Back or Forward between two tab entries of this panel. */
@@ -1815,10 +1967,7 @@ export class RamsesRfUiPanel extends HTMLElement {
       this._load();
     } else if (TREE_TABS.includes(this._tab)) this._queueRefresh();
     // A device renamed in HA: show the new name.
-    else if (
-      (this._tab === "devices" || this._tab === "health") &&
-      hass.devices !== before?.devices
-    )
+    else if (this._tab === "devices" && hass.devices !== before?.devices)
       this._refresh();
   }
 
@@ -3241,9 +3390,6 @@ export class RamsesRfUiPanel extends HTMLElement {
     const id = esc(g.id);
     const owner = esc(g.owner);
     const all = (this._data.adoptable_owners ?? []).includes(g.owner);
-    const unlisted =
-      this._tab === "devices" &&
-      !(this._data.devices ?? []).some((d) => d.device_id === g.id);
     // Each button is explained where it is offered, and only there.
     const button = (attr, text) =>
       `<button class="act" ${attr}="${id}" data-name="${owner}">${text}</button>`;
@@ -3268,11 +3414,6 @@ export class RamsesRfUiPanel extends HTMLElement {
           ? ` Other devices have the owner "${owner}" too, and none has
               "${esc(root)}": if they are yours, use "${owner}" for the whole
               schema.`
-          : ""
-      }${
-        unlisted
-          ? ` It is not in the list below, because the list only has devices
-              the scan has heard.`
           : ""
       }</div>
       ${buttons.length ? `<div class="acts">${buttons.join("")}</div>` : ""}
@@ -3378,17 +3519,16 @@ export class RamsesRfUiPanel extends HTMLElement {
   }
 
   _devices() {
-    const all =
-      this._tab === "devices" ? this._managed() : (this._data?.devices ?? []);
     const q = this._search.trim().toLowerCase();
-    return all.filter((d) => {
-      if (this._tab === "health" && problems(d).length === 0) return false;
-      if (this._tab === "devices" && this._filter !== "all")
-        if (d.status !== this._filter) return false;
+    return this._managed().filter((d) => {
+      if (this._filter === "problems") {
+        if (!problems(d).length) return false;
+      } else if (this._filter !== "all" && d.status !== this._filter)
+        return false;
       if (!q) return true;
       return [
         d.device_id,
-        this._nameOf(d.device_id),
+        this._nameOf(d.device_id) || d.name,
         d.likely_type,
         boundTo(d).id,
         d.was_faked,
@@ -3400,9 +3540,9 @@ export class RamsesRfUiPanel extends HTMLElement {
   }
 
   /**
-   * The order on Device management and Health: the new devices first, as
-   * they wait for Accept, then the others, both by type and by name. One
-   * without a type or a name comes after those with one.
+   * The order on Devices: the new ones first, as they wait for Accept, then
+   * the others, both by type and by name. One without a type or a name comes
+   * after those with one.
    */
   _inOrder(devices) {
     const text = (a, b) => !a - !b || byText(a, b);
@@ -3420,20 +3560,16 @@ export class RamsesRfUiPanel extends HTMLElement {
       .map(({ d }) => d);
   }
 
-  /** Why something waits for a gateway. */
-  get _gatewayFirst() {
-    return "Accept the gateway (HGI) first.";
-  }
-
-  /** The devices of Device management. */
+  /** The devices of the page Devices. */
   _managed() {
     return this._data?.devices ?? [];
   }
 
   _counts() {
-    const counts = { all: 0 };
+    const counts = { all: 0, problems: 0 };
     for (const d of this._managed()) {
       counts.all += 1;
+      if (problems(d).length) counts.problems += 1;
       counts[d.status] = (counts[d.status] || 0) + 1;
     }
     return counts;
@@ -3452,7 +3588,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     ).length;
   }
 
-  /** The badge on Device management: the new devices, or nothing. */
+  /** The badge on Devices: the new ones, or nothing. */
   _acceptBadge() {
     const n = this._toAccept();
     if (!n) return "";
@@ -3523,6 +3659,16 @@ export class RamsesRfUiPanel extends HTMLElement {
     writeDismissed(LOST_DISMISSED_KEY, this._lostDismissed);
   }
 
+  /** Where Sync topology is: a heads-up can be read elsewhere. */
+  get _syncPlace() {
+    return "on the gateway (HGI)";
+  }
+
+  /** Where the list of the devices is, when it is not the open one. */
+  get _devicesPlace() {
+    return "in the Devices tab";
+  }
+
   /** The alert for lost faked sensors, or nothing without one. */
   _lostFakedNote() {
     const lost = this._lostFaked().filter((s) => !this._lostDismissed.has(s.id));
@@ -3539,8 +3685,10 @@ export class RamsesRfUiPanel extends HTMLElement {
       <strong>Faked sensor lost</strong><ul>${list}</ul>
       Not in the system schema, and not reported for a month: nothing sends
       its temperature. If the controller still has it, press <b>Sync
-      topology</b> on the gateway (HGI): once it is reported, you can restore
-      it. Else use <b>Forget</b> in Device management.</div>
+      topology</b> ${this._syncPlace}: once it is reported, you can restore
+      it. Else use <b>Forget</b>${
+        this._tab === "devices" ? "" : ` ${this._devicesPlace}`
+      }.</div>
       <button class="act" data-dismiss-lost-note
         title="Hide this. The sensor is not forgotten.">Dismiss</button>
     </div>`;
@@ -3573,8 +3721,11 @@ export class RamsesRfUiPanel extends HTMLElement {
       ${missing.length > 1 ? "sensors" : "sensor"} detected again:</strong>
       <ul>${list}</ul>
       The zone is back in the system schema, but the sensor is not. It usually
-      is detected after a power cycle: then use <b>Restore faked</b>. If the
-      controller no longer has it, use <b>Forget</b>.</div>
+      is detected after a power cycle: then use <b>Restore faked</b> ${
+        this._tab === "devices"
+          ? "on its line"
+          : "in its zone or under Other devices"
+      }. If the controller no longer has it, use <b>Forget</b> above.</div>
       <button class="act" data-power-cycled="${esc(ctl)}" ${
         this._busy.has(ctl) ? "disabled" : ""
       }>I have power cycled my controller</button>
@@ -3635,7 +3786,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     return `<div class="note heads-up"><div><strong>Owner saved, status not updated
       yet:</strong> <span class="mono">${ids.map(esc).join(", ")}</span>.
       ramses_cc corrects the status in two steps: removed → new → accepted.
-      Press <b>Sync topology</b> on the gateway (HGI) <b>twice</b>, or wait
+      Press <b>Sync topology</b> ${this._syncPlace} <b>twice</b>, or wait
       about 10 minutes. <b>Do not press Accept or Discard</b> meanwhile:
       Accept can move the device to another zone, and Discard removes it
       from the schema.<br>In some cases the status is never corrected, for
@@ -3723,6 +3874,31 @@ export class RamsesRfUiPanel extends HTMLElement {
       .join("");
   }
 
+  /** Its health problems, but those in `not`. */
+  _problemChips(d, not = []) {
+    return problems(d)
+      .filter(([label]) => !not.includes(label))
+      .map(
+        ([label, detail]) =>
+          `<span class="chip warn" title="${esc(detail)}">${esc(label)}</span>`,
+      )
+      .join("");
+  }
+
+  /** What can be done about a warning for a weak signal. */
+  _weakButtons(d) {
+    if (!weakSignal(d)) return "";
+    const off = this._busy.has(d.device_id) ? "disabled" : "";
+    return Object.entries(WEAK_ACTIONS)
+      .map(
+        ([a, def]) =>
+          `<button class="act weak" data-weak="${a}" data-id="${esc(
+            d.device_id,
+          )}" title="${esc(def.title)}" ${off}>${def.label}</button>`,
+      )
+      .join("");
+  }
+
   _renderRow(d) {
     const busy = this._busy.has(d.device_id);
     // Accepting is in order: gateway, controller, heating devices.
@@ -3763,28 +3939,8 @@ export class RamsesRfUiPanel extends HTMLElement {
               it does. To take it off the list: ${gear()} → Clear cache → Clear
               discovery state.</div>`
           : "";
-    const weakButtons =
-      this._tab === "health" && weakSignal(d)
-        ? Object.entries(WEAK_ACTIONS)
-            .map(
-              ([a, def]) =>
-                `<button class="act weak" data-weak="${a}" data-id="${esc(
-                  d.device_id,
-                )}" title="${esc(def.title)}" ${busy ? "disabled" : ""}>${def.label}</button>`,
-            )
-            .join("")
-        : "";
-    // "Lost" is already shown as the status chip.
-    const health = problems(d)
-      .filter(([label]) => label !== "Lost")
-      .map(
-        ([label, detail]) =>
-          `<span class="chip warn" title="${esc(detail)}">${esc(label)}</span>`,
-      )
-      .join("");
     const name = this._nameOf(d.device_id) || d.name;
-    const note =
-      this._tab === "devices" ? this._powerCycleNote(d.device_id) : "";
+    const note = this._powerCycleNote(d.device_id);
     return `
       <tr ${note ? 'class="noted"' : ""}>
         <td>${
@@ -3805,8 +3961,11 @@ export class RamsesRfUiPanel extends HTMLElement {
               ? ""
               : '<span class="chip off">disabled</span>'
           }
-          ${fakedMark(this._hass, dev, false)}
-          ${health}
+          ${fakedMark(this._hass, dev, true)}
+          ${
+            // "Lost" is already shown as the status chip.
+            this._problemChips(d, ["Lost"])
+          }
           ${decide}</td>
         ${boundCell(d)}
         <td>${this._ownerCell(d, block)}</td>
@@ -3815,12 +3974,29 @@ export class RamsesRfUiPanel extends HTMLElement {
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
         <td class="actions">${
-          busy ? (waits ? "" : "…") : weakButtons + (waits ? "" : buttons)
+          busy
+            ? waits
+              ? ""
+              : "…"
+            : this._weakButtons(d) + (waits ? "" : buttons)
         }</td>
       </tr>${note ? `<tr><td class="row-note" colspan="8">${note}</td></tr>` : ""}`;
   }
 
-  /** The devices of the Device management or Health tab. */
+  /** Which devices to look at, and the search box. */
+  _renderFilters() {
+    const counts = this._counts();
+    return `<div class="filters">${FILTERS.map(
+      (s) =>
+        `<button class="filter ${
+          this._filter === s ? "on" : ""
+        }" data-filter="${s}">${s} <span>${counts[s] || 0}</span></button>`,
+    ).join("")}
+      <input id="search" type="search" placeholder="Search name, id, type…"
+        value="${esc(this._search)}"></div>`;
+  }
+
+  /** The devices the scan found, as filtered. */
   _renderList() {
     if (!this._data)
       return this._loadError ? "" : `<p class="empty">Loading…</p>`;
@@ -3830,7 +4006,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     const devices = this._inOrder(this._devices());
     if (!devices.length)
       return `<p class="empty">${
-        this._tab === "health" ? "No health problems. 🎉" : "No devices."
+        this._filter === "problems" ? "No health problems. 🎉" : "No devices."
       }</p>`;
     return `
         <div class="table-wrap"><table>
@@ -3869,19 +4045,6 @@ export class RamsesRfUiPanel extends HTMLElement {
   }
 
 
-  /**
-   * The count in the corner of the Gateways tab: the gateways that are
-   * not connected. Nothing for none.
-   */
-  _gatewayBadge() {
-    const n = (this._tree?.gateways ?? []).filter(
-      (g) => g.pool && !g.pool.connected,
-    ).length;
-    if (!n) return "";
-    const text = `${n} gateway${n === 1 ? "" : "s"} not connected`;
-    return `<span class="missing-count" role="img" title="${text}" aria-label="${text}">${n}</span>`;
-  }
-
   /** The start of the header: the menu button and the title. */
   _renderTitle() {
     return `${
@@ -3895,50 +4058,6 @@ export class RamsesRfUiPanel extends HTMLElement {
   /** The page of the settings: its content is put in the slot. */
   _settingsPage() {
     return '<div id="settings-slot"></div>';
-  }
-
-  /**
-   * A page that only a panel based on this one has, or null. It gets what
-   * there is to tell above a page.
-   */
-  _ownPage() {
-    return null;
-  }
-
-  /** The tabs with their counts, and the search box of a list. */
-  _renderTabs() {
-    const tab = this._tab;
-    const counts = this._counts();
-    const healthCount = (this._data?.devices ?? []).filter(
-      (d) => problems(d).length,
-    ).length;
-    const missing = missingCount(this._missingFaked().length);
-    const listTab = tab === "devices" || tab === "health";
-    const gateways = this._tree?.gateways ?? [];
-    const barTabs = this._barTabs();
-    const tabBtn = (id, inner) =>
-      barTabs.includes(id)
-        ? `<button class="tab ${
-            tab === id ? "on" : ""
-          }" data-tab="${id}">${inner}</button>`
-        : "";
-    return `<nav>
-    ${tabBtn("home", `${this._homeName}${missing}`)}
-    ${tabBtn("ventilation", "Ventilation")}
-    ${tabBtn("gateways", `Gateways <span>${gateways.length}</span>${this._gatewayBadge()}`)}
-    ${tabBtn(
-      "devices",
-      `Device management <span>${counts.all}</span>${this._acceptBadge()}${missing}`,
-    )}
-    ${tabBtn("health", `Health <span>${healthCount}</span>`)}
-    <span class="spacer"></span>
-    ${
-      !listTab
-        ? ""
-        : `<input id="search" type="search" placeholder="Search name, id, type…"
-      value="${esc(this._search)}">`
-    }
-</nav>`;
   }
 
   _bindTabs(el) {
@@ -3956,7 +4075,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     // Not before there is a tree: a link can be to the ventilation.
     const visibleTabs = this._visibleTabs();
     if (
-      (this._tree || this._tab === "overview") &&
+      this._tree &&
       this._tab !== "settings" &&
       !visibleTabs.includes(this._tab)
     )
@@ -3964,21 +4083,10 @@ export class RamsesRfUiPanel extends HTMLElement {
     // A fan that is no longer in the tree cannot stay zoomed in.
     if (this._zoomFan && this._tree && !this._zoomedFan()) this._dropZoom();
 
-    const counts = this._counts();
     const settings = this._inSettings;
     const home = this._tab === "home";
     const vent = this._tab === "ventilation";
-    const gws = this._tab === "gateways";
     const treeTab = TREE_TABS.includes(this._tab);
-    const filters =
-      this._tab === "devices"
-        ? `<div class="filters">${STATUSES.map(
-            (s) =>
-              `<button class="filter ${
-                this._filter === s ? "on" : ""
-              }" data-filter="${s}">${s} <span>${counts[s] || 0}</span></button>`,
-          ).join("")}</div>`
-        : "";
 
     const errors = [this._treeNote, treeTab ? null : this._loadError, this._error]
       .filter(Boolean)
@@ -4047,40 +4155,25 @@ export class RamsesRfUiPanel extends HTMLElement {
                 ? waiting +
                   errors +
                   this._ventilationBody()
-                : gws
-                  ? waiting +
-                    errors +
-                    renderGateways(this._hass, this._tree, this._treeError, {
-                      editable: Boolean(this._hass?.user?.is_admin),
-                      reloading: this._wait.waiting,
-                      gatewayActions: {
-                        ...this._gatewayAction,
-                        services: Object.keys(
-                          this._hass?.services?.[DOMAIN] ?? {},
-                        ),
-                      },
-                    })
-                  : `${waiting}${this._foreignNotice()}${this._lostFakedNote()}${this._ownerFixedNote()}${
-                      this._tab === "devices" ? this._strangersNote() : ""
-                    }${
-                      this._tab === "devices" && counts.new > 0 ? ACCEPT_NOTE : ""
+                : `${waiting}${this._foreignNotice()}${this._lostFakedNote()}${this._ownerFixedNote()}${this._strangersNote()}${
+                      this._counts().new ? ACCEPT_NOTE : ""
                     }
         ${errors}
-        ${filters}
+        ${this._renderFilters()}
         ${this._renderList()}
         ${this._faked ? fakedDialog(this._hass, this._tree, this._faked) : ""}`
         }
         ${this._renameZone ? renameZoneDialog(this._tree, this._renameZone) : ""}
       </main>`;
     // What is scrolled sideways on a phone stays where it is: the tabs, and
-    // the list of the same tab.
-    const wide = ["nav", this._drawnTab === this._tab ? ".table-wrap" : null]
-      .filter(Boolean)
-      .map((sel) => [sel, this.shadowRoot.querySelector(sel)?.scrollLeft]);
+    // the list of the devices.
+    const wide = ["nav", ".table-wrap"].map((sel) => [
+      sel,
+      this.shadowRoot.querySelector(sel)?.scrollLeft,
+    ]);
     const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
     this._lights.update(this._hass);
     if (!drawn) return;
-    this._drawnTab = this._tab;
     this._turn.show(this.shadowRoot);
     for (const [sel, left] of wide) {
       const el = left ? this.shadowRoot.querySelector(sel) : null;
@@ -4119,6 +4212,13 @@ export class RamsesRfUiPanel extends HTMLElement {
 
   /** What can be done with a device in a row, and with the gateways. */
   _bindRow(root) {
+    root
+      .querySelectorAll("[data-weak]")
+      .forEach((b) =>
+        b.addEventListener("click", () =>
+          this._weakSignal(b.dataset.weak, b.dataset.id),
+        ),
+      );
     root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>
       el.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -4320,13 +4420,6 @@ export class RamsesRfUiPanel extends HTMLElement {
     bindHomeControls(root, () => this._hass);
     this._bindAssign(root);
     root
-      .querySelectorAll("[data-weak]")
-      .forEach((b) =>
-        b.addEventListener("click", () =>
-          this._weakSignal(b.dataset.weak, b.dataset.id),
-        ),
-      );
-    root
       .querySelectorAll("[data-not-mine]")
       .forEach((b) =>
         b.addEventListener("click", () => this._notMine(b.dataset.notMine)),
@@ -4463,7 +4556,6 @@ ${HOME_STYLE}
     header { gap: 4px; padding: 0 8px; }
     nav { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; }
     nav .tab { flex: none; white-space: nowrap; }
-    nav #search { min-width: 140px; }
   }
   /* Phone in landscape: a lower header leaves more room for zones. */
   @media (orientation: landscape) and (max-height: 500px) {
@@ -4472,6 +4564,7 @@ ${HOME_STYLE}
     main { padding: 8px 10px; }
   }
   .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .filters #search { margin-left: auto; }
   .filter {
     padding: 4px 10px; text-transform: capitalize;
     border: 1px solid var(--divider-color);
@@ -4649,6 +4742,10 @@ ${HOME_STYLE}
     border-top: 1px solid var(--divider-color);
   }
   .field.beside { flex-direction: row; align-items: center; gap: 20px; }
+  /* Below its checkbox, as far in as the name of that one. */
+  .field.choices { gap: 0; }
+  .choice-parts { padding-inline-start: 32px; scroll-margin-bottom: 72px; }
+  .choice-parts[hidden] { display: none; }
   .field-text { flex: 1; min-width: 0; }
   .field-name { display: flex; align-items: center; gap: 4px; }
   .field-name span { min-width: 0; overflow-wrap: anywhere; }
@@ -4710,7 +4807,3 @@ ${HOME_STYLE}
     background: var(--success-color, #43a047); color: #fff;
   }
 `;
-
-if (!customElements.get("ramses-rf-ui-panel")) {
-  customElements.define("ramses-rf-ui-panel", RamsesRfUiPanel);
-}

@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 // As the backend gives them: by id. [id, type, name in Home Assistant, status]
 const DEVICES = [
@@ -22,10 +22,10 @@ const DEVICES = [
 ];
 
 /** The ids of the rows of a tab, from top to bottom. */
-const rows = (tab, { change = {}, filter = 'all' } = {}) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+const rows = ({ change = {}, filter = 'all' } = {}) => {
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
-  panel._tab = tab;
+  panel._tab = 'devices';
   panel._filter = filter;
   const devices = {};
   for (const [id, , name] of DEVICES)
@@ -47,8 +47,8 @@ const rows = (tab, { change = {}, filter = 'all' } = {}) => {
   );
 };
 
+// Not the new gateway: that is in the bar.
 const IN_ORDER = [
-  '18:000001', // new HGI
   '04:000004', // new TRV
   '13:000001', // BDR
   '01:145038', // CTL
@@ -60,14 +60,13 @@ const IN_ORDER = [
 ];
 
 describe('Order of the devices', () => {
-  test.each(['devices', 'health'])('new ones first, then by type and name, on %s', (tab) => {
-    expect(rows(tab)).toEqual(IN_ORDER);
+  test.each(['all', 'problems'])('new ones first, then by type and name: %s', (filter) => {
+    expect(rows({ filter })).toEqual(IN_ORDER);
   });
 
   test('an accepted device goes to its place', () => {
-    const ids = rows('devices', { change: { '04:000004': 'accepted' } });
-    expect(ids.slice(0, 5)).toEqual([
-      '18:000001',
+    const ids = rows({ change: { '04:000004': 'accepted' } });
+    expect(ids.slice(0, 4)).toEqual([
       '13:000001',
       '01:145038',
       '04:000004', // TRV Attic
@@ -79,10 +78,9 @@ describe('Order of the devices', () => {
     'the filter %s is by type and name too',
     (filter) => {
       const change = Object.fromEntries(DEVICES.map(([id]) => [id, filter]));
-      expect(rows('devices', { filter, change })).toEqual([
+      expect(rows({ filter, change })).toEqual([
         '13:000001', // BDR
         '01:145038', // CTL
-        '18:000001', // HGI
         '04:000004', // TRV Attic
         '04:000005', // TRV Bath
         '04:000002', // TRV room 2

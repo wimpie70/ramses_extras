@@ -1,15 +1,14 @@
 /**
- * Tests for the Ventilation and Gateways tabs of the RAMSES RF UI panel:
+ * Tests for the Ventilation tab and the Gateways page of the RAMSES RF UI panel:
  * the fan cards with their airflow and areas blocks, the tab visibility
  * by what the systems tree has, and the zoomed hvac-fan-card view.
  */
 
 import { describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import {
   renderVentilation,
-  renderGateways,
   fanZoomView,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
@@ -302,39 +301,6 @@ describe('renderVentilation', () => {
   });
 });
 
-describe('renderGateways', () => {
-  const gw = {
-    id: '18:001234',
-    type: 'HGI',
-    schema_name: '',
-    entities: [],
-    transport: 'mqtt',
-    active: true,
-    pool: { connected: true, pkts_received: 42 },
-  };
-  const tree = { ...treeOf([]), gateways: [gw] };
-
-  test('the gateways, with the actions when editable', () => {
-    const box = document.createElement('div');
-    box.innerHTML = renderGateways(hass, tree, null, {
-      editable: true,
-      gatewayActions: { services: ['force_update'], busy: null, note: null, error: null },
-    });
-    expect(box.textContent).toContain('Gateways');
-    expect(box.textContent).toContain('18:001234');
-    expect(box.textContent).toContain('MQTT');
-    expect(box.querySelector('[data-gateway-action="force_update"]')).not.toBeNull();
-  });
-
-  test('no actions where it is not editable, and the empty state', () => {
-    const box = document.createElement('div');
-    box.innerHTML = renderGateways(hass, tree, null, {});
-    expect(box.querySelector('[data-gateway-action]')).toBeNull();
-    box.innerHTML = renderGateways(hass, { ...tree, gateways: [] }, null, {});
-    expect(box.textContent).toContain('No gateway found yet');
-  });
-});
-
 describe('fanZoomView', () => {
   test('an overlay with a close button on a wide view', () => {
     const box = document.createElement('div');
@@ -356,7 +322,7 @@ describe('fanZoomView', () => {
 
 /** A panel drawn in a real element: the suite setup mocks the shadow root. */
 const panelWith = (tab, tree, narrow = false) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   const root = document.createElement('div');
   document.body.append(root);
@@ -371,7 +337,8 @@ const panelWith = (tab, tree, narrow = false) => {
   return { panel, root };
 };
 
-const tabsIn = (root) => [...root.querySelectorAll('nav [data-tab]')].map((b) => b.dataset.tab);
+const partsIn = (root) =>
+  [...root.querySelectorAll('nav.parts [data-tab]')].map((b) => b.dataset.tab);
 
 describe('panel tab visibility', () => {
   const heating = {
@@ -385,32 +352,32 @@ describe('panel tab visibility', () => {
     zones: [],
   };
 
-  test('no Ventilation tab without fans, Gateways always there', () => {
+  test('no Ventilation without fans', () => {
     const { root } = panelWith('home', treeOf([], { systems: [heating] }));
-    expect(tabsIn(root)).toEqual(['home', 'gateways', 'devices', 'health']);
+    expect(partsIn(root)).toEqual(['overview', 'devices', 'home']);
   });
 
-  test('Ventilation appears with a fan, next to Home', () => {
+  test('Ventilation appears with a fan, next to Heating', () => {
     const { root } = panelWith('home', treeOf([fan()], { systems: [heating] }));
-    expect(tabsIn(root)).toEqual(['home', 'ventilation', 'gateways', 'devices', 'health']);
+    expect(partsIn(root)).toEqual(['overview', 'devices', 'home', 'ventilation']);
   });
 
-  test('Home is hidden in a ventilation-only house', () => {
+  test('Heating is hidden in a ventilation-only house', () => {
     const { root } = panelWith('ventilation', treeOf([fan()]));
-    expect(tabsIn(root)).toEqual(['ventilation', 'gateways', 'devices', 'health']);
+    expect(partsIn(root)).toEqual(['overview', 'devices', 'ventilation']);
   });
 
-  test('Home stays while the tree is not in yet', () => {
+  test('Heating stays while the tree is not in yet', () => {
     const { root } = panelWith('home', null);
-    expect(tabsIn(root)).toContain('home');
+    expect(partsIn(root)).toContain('home');
   });
 
   test('a tab the tree has nothing for is left for the first shown one', () => {
     const { panel } = panelWith('home', treeOf([fan()]));
-    expect(panel._tab).toBe('ventilation');
+    expect(panel._tab).toBe('overview');
   });
 
-  test('the Gateways tab draws the gateways, Home does not', () => {
+  test('the gateways are in the bar, not in the heating', () => {
     const gw = {
       id: '18:001234',
       type: 'HGI',
@@ -420,13 +387,12 @@ describe('panel tab visibility', () => {
       pool: { connected: true },
     };
     const tree = treeOf([fan()], { systems: [heating], gateways: [gw] });
-    const onGw = panelWith('gateways', tree);
-    expect(onGw.root.textContent).toContain('18:001234');
-    const onHome = panelWith('home', tree);
-    expect(onHome.root.textContent).not.toContain('18:001234');
+    const { root } = panelWith('home', tree);
+    expect(root.querySelector('.gateway-bar').textContent).toContain('18:001234');
+    expect(root.querySelector('main').textContent).not.toContain('18:001234');
   });
 
-  test('a disconnected gateway counts in the corner of the tab', () => {
+  test('a disconnected gateway is red in the bar', () => {
     const gw = (id, connected) => ({
       id,
       type: 'HGI',
@@ -439,9 +405,56 @@ describe('panel tab visibility', () => {
       gateways: [gw('18:000001', true), gw('18:000002', false)],
     });
     const { root } = panelWith('home', tree);
-    const btn = root.querySelector('[data-tab="gateways"]');
-    expect(btn.textContent).toContain('Gateways');
-    expect(btn.querySelector('.missing-count').textContent).toBe('1');
+    const links = [...root.querySelectorAll('.gateway-bar li')].map((li) => {
+      const chip = li.querySelector('.chip.good, .chip.bad');
+      return [li.querySelector('.mono').textContent, chip.className, chip.textContent];
+    });
+    expect(links).toEqual([
+      ['18:000001', 'chip good', 'connected'],
+      ['18:000002', 'chip bad', 'not connected'],
+    ]);
+  });
+});
+
+describe('the page of the gateways, on a small screen', () => {
+  const gw = {
+    id: '18:001234',
+    type: 'HGI',
+    schema_name: '',
+    entities: [],
+    transport: 'mqtt',
+    active: true,
+    pool: { connected: true, pkts_received: 42 },
+  };
+  const page = (gateways, is_admin) => {
+    const tree = treeOf([fan()], { gateways });
+    const { panel, root } = panelWith('gateways', tree);
+    const services = { ramses_cc: { force_update: {} } };
+    panel._hass = { ...panel._hass, user: { is_admin }, services };
+    panel._render();
+    return root.querySelector('main');
+  };
+
+  beforeEach(() => {
+    window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  });
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  test('the gateways, with the actions for who may use them', () => {
+    const main = page([gw], true);
+    expect(main.textContent).toContain('18:001234');
+    expect(main.textContent).toContain('MQTT');
+    expect(main.textContent).toContain('42 packets');
+    expect(main.querySelector('[data-gateway-action="force_update"]')).not.toBeNull();
+  });
+
+  test('no actions for others, and the empty state', () => {
+    const main = page([gw], false);
+    expect(main.textContent).toContain('18:001234');
+    expect(main.querySelector('[data-gateway-action]')).toBeNull();
+    expect(page([], true).textContent).toContain('No gateway found yet');
   });
 });
 

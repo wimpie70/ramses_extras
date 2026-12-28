@@ -71,6 +71,7 @@ globalThis.HTMLElement = class MockHTMLElement {
   constructor() {
     this.shadowRoot = null;
     this.innerHTML = '';
+    this.style = document.createElement('div').style;
   }
 
   attachShadow() {

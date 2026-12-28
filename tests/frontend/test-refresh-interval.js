@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const KEY = 'ramses_cc.refresh';
 const SECOND = 1000;
@@ -19,7 +19,7 @@ let panel;
 let root;
 
 const open = async (tab = 'devices') => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   panel = new Panel();
   // The suite setup mocks the shadow root: use a real element.
   root = document.createElement('div');
@@ -178,8 +178,10 @@ describe('the automatic refresh', () => {
     expect(root.querySelector('.table-wrap')).not.toBe(first);
     expect(at()).toEqual([200, 90]);
 
-    // The list of another tab starts at its first column.
-    root.querySelector('[data-tab="health"]').click();
+    // Opened again, it starts at its first column.
+    root.querySelector('[data-tab="overview"]').click();
+    await wait(0);
+    root.querySelector('[data-tab="devices"]').click();
     await wait(0);
     expect(at()).toEqual([0, 90]);
   });
@@ -299,7 +301,11 @@ describe('the refresh icon', () => {
   });
 
   test('stays still for a user who asked for less movement', async () => {
-    window.matchMedia = (query) => ({ matches: query.includes('prefers-reduced-motion') });
+    window.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      addEventListener() {},
+      removeEventListener() {},
+    });
     await start();
     await wait(25);
     expect(loads).toBe(1);

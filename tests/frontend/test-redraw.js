@@ -10,8 +10,11 @@ import {
   Drawer,
   assignDialog,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+
+// After the card: Jest cannot load two files at once that wait for the same one.
+await import('../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-dashboard.js');
 
 const CTL = '01:145038';
 const [A, B] = ['04:000001', '04:000002'];
@@ -97,7 +100,7 @@ const withRoot = (el) => {
 };
 
 const openPanel = async (hass, tab = 'home') => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   const root = withRoot(panel);
   window.history.replaceState(null, '', `/#${tab}`);
@@ -143,6 +146,7 @@ afterEach(() => {
   for (const el of opened) el.disconnectedCallback();
   opened = [];
   document.body.replaceChildren();
+  delete window.matchMedia;
   jest.useRealTimers();
 });
 
@@ -193,6 +197,48 @@ describe('Drawer', () => {
     expect(old.querySelector('style').textContent).toBe('b { color: red }');
     globalThis.CSSStyleSheet = real;
   });
+});
+
+test('the card and the dashboard work with only what every user gets', async () => {
+  // DASHBOARD_PARTS in websocket_commands.py. The gateways are for administrators.
+  const parts = ['other_devices', 'systems', 'ventilation'];
+  const whole = {
+    ...makeTree(),
+    gateways: [{ id: '18:000001', entities: [], pool: { connected: true } }],
+    other_devices: [{ id: '04:000009', type: 'TRV', entities: [] }],
+    ventilation: [],
+  };
+  const read = new Set();
+  const few = new Proxy(Object.fromEntries(parts.map((part) => [part, whole[part]])), {
+    get: (tree, name) => {
+      // A promise looks for `then` in what it is given.
+      if (typeof name === 'string' && name !== 'then') read.add(name);
+      return tree[name];
+    },
+  });
+  const homeOf = (admin) => ({
+    ...makeHass({ 'systems/tree': () => (admin ? whole : few) }),
+    user: { is_admin: admin },
+  });
+  const sections = (root) =>
+    [...root.querySelectorAll('.system-name')].map((el) => el.textContent.trim());
+  const Strategy = customElements.get('ll-strategy-dashboard-ramses-rf-ui');
+
+  const mine = await open(openCard, homeOf(true));
+  expect(sections(mine.root)).toEqual(['House', 'Other devices', 'Gateways']);
+
+  // The cards on a page share what they load, and a page has one user.
+  mine.card.disconnectedCallback();
+  await jest.advanceTimersByTimeAsync(3600000);
+  const theirs = await open(openCard, homeOf(false));
+  expect(sections(theirs.root)).toEqual(['House', 'Other devices']);
+  expect(theirs.root.querySelectorAll('.zone')).toHaveLength(3);
+  expect(errors(theirs.root)).toEqual([]);
+  expect([...read].sort()).toEqual(['gateways', ...parts]);
+
+  read.clear();
+  expect((await Strategy.generate({}, homeOf(false))).views).toHaveLength(1);
+  expect([...read]).toEqual(['systems']);
 });
 
 describe.each([
@@ -393,12 +439,22 @@ const show = (visible) => {
   document.dispatchEvent(new window.Event('visibilitychange'));
 };
 const openTab = (tab) => (root) => root.querySelector(`[data-tab="${tab}"]`).click();
+/** A phone or a tablet. On a computer the gateways stay in view. */
+const openSmallPanel = (...args) => {
+  window.matchMedia = (query) => ({
+    matches: query.includes('pointer: coarse'),
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  return openPanel(...args);
+};
 
 // How nobody sees new data, and how it is seen again.
 describe.each([
   ['panel in a hidden browser tab', openPanel, 30, () => show(false), () => show(true)],
   ['card in a hidden browser tab', openCard, 60, () => show(false), () => show(true)],
-  ['panel with Settings open', openPanel, 30, openTab('settings'), openTab('home')],
+  // The gear opens the settings, and closes them.
+  ['small panel with Settings open', openSmallPanel, 30, openTab('settings'), openTab('settings')],
 ])('%s', (_name, make, every, pause, resume) => {
   let hass;
   let el;
@@ -572,7 +628,7 @@ describe('panel: loads after an edit', () => {
   const edit = async () => {
     globalThis.confirm = window.confirm = () => true;
     const hass = makeHass();
-    const { panel, root } = await open(openPanel, hass);
+    const { panel, root } = await open(openSmallPanel, hass);
     panel._deleteZone(`${CTL}|02`);
     await jest.advanceTimersByTimeAsync(100);
     hass.callWS.mockClear();
@@ -706,7 +762,7 @@ describe('panel: errors of an action stay', () => {
     expect(errors(root)).toEqual([]);
 
     await panel._act('enable', A);
-    panel._setTab('health');
+    panel._setTab('home');
     expect(errors(root)).toEqual([]);
   });
 });
@@ -863,7 +919,7 @@ describe('panel: a change that waits for RAMSES RF to reload', () => {
 
   test('is a weak-signal choice too', async () => {
     const weak = busyFor(1);
-    const { panel } = await open(openPanel, makeHass({ 'health/weak_signal': weak }), 'health');
+    const { panel } = await open(openPanel, makeHass({ 'health/weak_signal': weak }), 'devices');
     panel._weakSignal('dismiss', A);
     await jest.advanceTimersByTimeAsync(3000);
 
@@ -936,7 +992,7 @@ describe('panel: Settings', () => {
     const hass = makeHass();
     const callWS = hass.callWS;
     hass.callWS = jest.fn(async (msg) =>
-      msg.type === 'config_entries/get' ? [{ entry_id: 'cc', state: 'loaded' }] : callWS(msg)
+      msg.type === 'config_entries/get' ? [{ entry_id: msg.domain, state: 'loaded' }] : callWS(msg)
     );
     hass.localize = () => '';
     hass.callApi = jest.fn(async (method, path, body) => {
@@ -949,7 +1005,8 @@ describe('panel: Settings', () => {
           type: 'menu',
           flow_id: `flow${flows}`,
           step_id: 'init',
-          menu_options: ['radio', 'schema'],
+          // Those of Ramses Extras have their own tests.
+          menu_options: body.handler === 'ramses_cc' ? ['radio', 'schema'] : [],
         };
       }
       if (!live.has(id)) throw new Error('Invalid flow specified');

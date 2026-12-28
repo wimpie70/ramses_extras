@@ -6,9 +6,8 @@
 
 import { describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-cards.js';
-
-const CARD = 'custom:ramses-rf-ui-home-card';
+const FRONTEND = '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend';
+const CARD = 'custom:ramses-rf-ui-dashboard-view';
 const [MAIN, ANNEX] = ['01:145038', '01:223344'];
 // The tabs of the dashboard pick the controller, not buttons in the card.
 const HOME_CARD = { type: CARD, controller_buttons: false };
@@ -27,6 +26,29 @@ const viewsOf = async (systems) => {
 };
 
 const home = { title: 'Home', path: 'home', icon: 'ramses:logo', type: 'panel' };
+
+describe('The card and the dashboard', () => {
+  const there = (name) => customElements.get(name) !== undefined;
+  const offered = (list) => (window[list] ?? []).map(({ type }) => type);
+
+  // Each has a switch, that decides whether the browser gets its file. The
+  // order matters: what is loaded stays, also for the tests below.
+  test('are each there without the other', async () => {
+    const card = 'ramses-rf-ui-home-card';
+    await import(`${FRONTEND}/ramses-rf-ui-dashboard.js`);
+    expect(there('ll-strategy-dashboard-ramses-rf-ui')).toBe(true);
+    expect(offered('customStrategies')).toEqual(['ramses-rf-ui']);
+    // Its views can be shown, but are not in the list of the cards.
+    expect(there('ramses-rf-ui-dashboard-view')).toBe(true);
+    expect(there(card)).toBe(false);
+    expect(offered('customCards')).toEqual([]);
+
+    await import(`${FRONTEND}/ramses-rf-ui-card.js`);
+    expect(there(card)).toBe(true);
+    expect(offered('customCards')).toEqual([card]);
+    expect(offered('customStrategies')).toEqual(['ramses-rf-ui']);
+  });
+});
 
 describe('The ready-made dashboard', () => {
   test('is one page-wide card with one controller', async () => {

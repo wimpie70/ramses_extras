@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const CTL = '01:145038';
 const ROOM = '03:123456';
@@ -88,7 +88,7 @@ let panel;
 let root;
 
 const openPanel = async () => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   panel = new Panel();
   // The suite setup mocks the shadow root: use a real element.
   root = document.createElement('div');
@@ -668,7 +668,7 @@ describe('a faked sensor that is no longer in the schema', () => {
 describe('Device management', () => {
   const actions = (row) => {
     const cells = document.createElement('table');
-    const Panel = customElements.get('ramses-rf-ui-panel');
+    const Panel = customElements.get('ramses-extras-panel');
     const panel = new Panel();
     panel._tab = 'devices';
     panel._hass = hass;
@@ -699,14 +699,12 @@ describe('Device management', () => {
       true,
     ],
     ['was one', { was_faked: `${CTL}_02` }, true],
-  ])('has the same mark as Home for a faked sensor that %s', async (_what, extra, idle) => {
+  ])('has the same mark as Heating for a faked sensor that %s', async (_what, extra, idle) => {
     tree = makeTree({ extra: [device(ROOM, 'THM', 'sensor', extra)] });
-    const card = document.createElement('div');
-    card.innerHTML = renderHome(hass, tree, null);
-    const onHome = card.querySelector('.chip.faked');
+    await openPanel();
+    const onHome = root.querySelector('.system .chip.faked');
     expect(onHome.classList.contains('idle')).toBe(idle);
 
-    await openPanel();
     const body = document.createElement('tbody');
     body.innerHTML = panel._renderRow({
       device_id: ROOM,
@@ -735,9 +733,10 @@ describe('Device management', () => {
     faked: false,
     ...extra,
   });
-  const openTab = async (tab) => {
+  const openTab = async (tab, filter = 'all') => {
     await openPanel();
     await click(`[data-tab="${tab}"]`);
+    if (filter !== 'all') await click(`[data-filter="${filter}"]`);
   };
   const restoreIn = () => [...root.querySelectorAll('tbody [data-restore-faked]')];
 
@@ -746,19 +745,19 @@ describe('Device management', () => {
     seen(ROOM, { status, was_faked: was.zone, restorable: true, ...extra });
 
   test.each([
-    ['devices', 'new', ['Restore faked', 'Accept', 'Discard']],
-    ['devices', 'accepted', ['Restore faked']],
-    ['devices', 'removed', ['Restore faked']],
+    ['all', 'new', ['Restore faked', 'Accept', 'Discard']],
+    ['all', 'accepted', ['Restore faked']],
+    ['all', 'removed', ['Restore faked']],
     // Accept would add it as a real sensor: only once it sends as one.
-    ['devices', 'discarded', ['Restore faked']],
-    ['devices', 'discarded', ['Restore faked', 'Accept'], 1],
-    ['health', 'accepted', ['Restore faked']],
-  ])('restores one that was faked, in the %s tab, when %s: %j', async (...row) => {
-    const [tab, status, buttons, source_count = 0] = row;
+    ['all', 'discarded', ['Restore faked']],
+    ['all', 'discarded', ['Restore faked', 'Accept'], 1],
+    ['problems', 'accepted', ['Restore faked']],
+  ])('restores one that was faked, in the list of %s, when %s: %j', async (...row) => {
+    const [filter, status, buttons, source_count = 0] = row;
     tree = { ...makeTree(), faked_restorable: [{ ...was, id: WATER }, was] };
-    const orphaned = tab === 'health' ? 'no controller' : null;
+    const orphaned = filter === 'problems' ? 'no controller' : null;
     found = [seen('34:000001', { status, orphaned }), wasSeen(status, { orphaned, source_count })];
-    await openTab(tab);
+    await openTab('devices', filter);
     // Next to its status, with the mark, and not for the other device.
     expect(restoreIn()).toHaveLength(1);
     const cell = restoreIn()[0].closest('td');
@@ -770,7 +769,7 @@ describe('Device management', () => {
 
     // The dialog opens there, for this sensor.
     await click('tbody [data-restore-faked]');
-    expect(root.querySelector(`[data-tab="${tab}"]`).className).toContain('on');
+    expect(root.querySelector(`[data-filter="${filter}"]`).className).toContain('on');
     expect(dialog().querySelector('h2').textContent).toBe(`Restore faked sensor ${ROOM}`);
     expect(root.querySelector('#faked-zone').value).toBe(`${CTL}_02`);
     await click('[data-faked-restore]');
@@ -836,8 +835,13 @@ describe('Device management', () => {
 
     test('has an alert on every tab with devices, that can be dismissed', async () => {
       await openPanel();
-      for (const tab of ['devices', 'health', 'home']) {
+      for (const [tab, forget] of [
+        ['devices', 'Else use Forget.'],
+        ['home', 'Else use Forget in the Devices tab.'],
+      ]) {
         await click(`[data-tab="${tab}"]`);
+        const text = alert().textContent.replace(/\s+/g, ' ');
+        expect(text).toContain(`${forget} Dismiss`);
         expect(alert().querySelectorAll('li')).toHaveLength(1);
         expect(alert().querySelector('li').textContent).toBe(
           `Bath ${ROOM}, last seen in zone 02 of ${CTL}`
@@ -869,8 +873,18 @@ describe('Device management', () => {
       ]);
     });
 
+    test('is found by the name it had', async () => {
+      await openTab('devices');
+      const search = root.querySelector('#search');
+      search.value = 'bath';
+      search.dispatchEvent(new Event('input'));
+      const rows = [...root.querySelectorAll('tbody tr')];
+      expect(rows).toHaveLength(1);
+      expect(rows[0].cells[0].textContent).toContain(ROOM);
+    });
+
     test('is in the list as lost, and can only be forgotten, after a warning', async () => {
-      await openTab('health');
+      await openTab('devices', 'problems');
       const cells = root.querySelector('tbody tr').cells;
       expect(root.querySelectorAll('tbody tr')).toHaveLength(1);
       expect(cells[0].textContent).toContain('Bath');
@@ -930,19 +944,20 @@ describe('Device management', () => {
       ]);
     });
 
-    test('asks in Device management, on the line of that controller', async () => {
+    test('asks on Devices, on the line of that controller', async () => {
       await openTab('devices');
       const rows = [...root.querySelectorAll('tbody tr')];
       const asks = rows.findIndex((r) => alerts(r).length);
       expect(alerts()).toHaveLength(1);
       expect(rows).toHaveLength(4);
       expect(rows[asks - 1].cells[0].textContent).toContain(CTL);
-      // Only there: Health also lists it, for another reason.
+      // Wherever that line is, and not without it.
+      await click('[data-filter="problems"]');
+      expect(alerts()).toEqual([]);
       found[0] = seen(CTL, { status: 'lost' });
-      await click('[data-tab="health"]');
       await panel._load();
       expect(root.querySelector('tbody').textContent).toContain(CTL);
-      expect(alerts()).toEqual([]);
+      expect(alerts()).toHaveLength(1);
     });
 
     test('asks once for the room and hot water sensors of a controller', async () => {
@@ -1012,24 +1027,23 @@ describe('Device management', () => {
       const water = { ...missing, id: WATER, name: '', zone: `${CTL}_HW` };
       const other = { ...missing, id: '03:000009', zone: `${OTHER}_02` };
       const count = (sel) => root.querySelector(`${sel} .missing-count`)?.textContent ?? null;
-      /** On the tabs, and on the buttons of the controllers (only on Home). */
+      /** On the tabs, and on the buttons of the controllers. */
       const onTabs = () =>
-        ['home', 'devices', 'health', 'settings'].map((t) => count(`[data-tab="${t}"]`));
+        ['overview', 'home', 'devices'].map((t) => count(`.parts [data-tab="${t}"]`));
       const onButtons = () => ['all', CTL, OTHER].map((id) => count(`[data-system="${id}"]`));
 
       beforeEach(() => {
         tree.faked_restorable = [missing, water, other, { ...was, id: '03:000008', seen: true }];
       });
 
-      test('of Home and Device management, and of each controller', async () => {
+      test('of the heating and the devices, and of each controller', async () => {
         await openPanel();
-        expect(onTabs()).toEqual(['3', '3', null, null]);
+        expect(onTabs()).toEqual([null, '3', '3']);
         expect(onButtons()).toEqual([null, '2', '1']);
         const says = (sel) =>
           root.querySelector(`${sel} .missing-count`).getAttribute('aria-label');
-        expect(says('[data-tab="home"]')).toBe(
-          '3 faked sensors not detected: power cycle the controller'
-        );
+        for (const tab of ['.parts [data-tab="home"]', '.parts [data-tab="devices"]'])
+          expect(says(tab)).toBe('3 faked sensors not detected: power cycle the controller');
         expect(says(`[data-system="${OTHER}"]`)).toBe(
           '1 faked sensor not detected: power cycle the controller'
         );
@@ -1037,10 +1051,8 @@ describe('Device management', () => {
         // Also of the controllers that are not looked at now.
         await click(`[data-system="${OTHER}"]`);
         expect(onButtons()).toEqual([null, '2', '1']);
-        for (const tab of ['devices', 'health']) {
-          await click(`[data-tab="${tab}"]`);
-          expect(onTabs()).toEqual(['3', '3', null, null]);
-        }
+        await click('[data-tab="devices"]');
+        expect(onTabs()).toEqual([null, '3', '3']);
       });
 
       test('until that controller was power cycled', async () => {
@@ -1053,7 +1065,7 @@ describe('Device management', () => {
         await openPanel();
         await click('[data-power-cycled]');
         expect(sent).toEqual([PRESSED]);
-        expect(onTabs()).toEqual(['1', '1', null, null]);
+        expect(onTabs()).toEqual([null, '1', '1']);
         expect(onButtons()).toEqual([null, null, '1']);
       });
 
@@ -1105,7 +1117,7 @@ describe('Device management', () => {
     await openTab('devices');
     await click('tbody [data-restore-faked]');
     await click('[data-faked-restore]');
-    await click('[data-tab="health"]');
+    await click('[data-tab="home"]');
     expect(root.querySelector('main .error')).toBeNull();
     refuse();
     await jest.advanceTimersByTimeAsync(10);
@@ -1125,7 +1137,7 @@ describe('Device management', () => {
   });
 
   test('has the mark of a faked device that sends no temperature, and no other', () => {
-    const Panel = customElements.get('ramses-rf-ui-panel');
+    const Panel = customElements.get('ramses-extras-panel');
     const row = (faked) => {
       const body = document.createElement('tbody');
       const other = new Panel();
@@ -1137,6 +1149,29 @@ describe('Device management', () => {
     expect(row(true).classList.contains('idle')).toBe(false);
     expect(row(true).title).toBe('Faked: a virtual device, RAMSES RF sends for it');
     expect(row(false)).toBeNull();
+  });
+
+  test('has the dialog of a faked sensor, also with the heating off', async () => {
+    const sends = { faked: true, feed: feed('room', { zone: `${CTL}_02`, source: 'sensor.hall' }) };
+    tree = {
+      ...makeTree({ extra: [device(ROOM, 'THM', 'sensor', sends)] }),
+      heating_enabled: false,
+    };
+    found = [seen(ROOM, { faked: true })];
+    answers['faked/source'] = () => ({ feed: feed('room', { zone: `${CTL}_02`, source: null }) });
+    await openPanel();
+    await click('[data-tab="devices"]');
+    expect(root.querySelector('[data-tab="home"]')).toBeNull();
+    await click('tbody button.chip.faked');
+    expect(dialog().textContent).toContain(ROOM);
+
+    pickSource('');
+    await jest.advanceTimersByTimeAsync(10);
+    expect(sent).toEqual([{ type: `${WS}/faked/source`, device_id: ROOM, source: null }]);
+    expect(dialog().querySelector('[data-faked-bind]')).not.toBeNull();
+    expect(dialog().querySelector('[data-faked-remove]')).not.toBeNull();
+    await click('button[data-faked-cancel]');
+    expect(dialog()).toBeNull();
   });
 
   test('forgets a faked sensor that is removed there', async () => {

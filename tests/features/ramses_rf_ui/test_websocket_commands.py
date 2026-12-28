@@ -6,7 +6,9 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.exceptions import Unauthorized
 
+from custom_components.ramses_extras.const import AVAILABLE_FEATURES
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     layout as layout_mod,
 )
@@ -83,7 +85,7 @@ def _coordinator() -> MagicMock:
 
 
 @pytest.mark.parametrize("admin", [True, False])
-def test_systems_tree_gateway_address_only_for_administrators(admin: bool) -> None:
+def test_systems_tree_gateways_only_for_administrators(admin: bool) -> None:
     # Arrange
     coordinator = _coordinator()
     coordinator.get_pool_child_status.return_value = [
@@ -94,15 +96,34 @@ def test_systems_tree_gateway_address_only_for_administrators(admin: bool) -> No
     # Act
     ws_systems_tree(_hass(coordinator), conn, {"id": 1})
 
-    # Assert
-    (gwy,) = conn.results[0][1]["gateways"]
-    assert gwy["transport"] == "mqtt"
-    assert ("broker" in str(gwy)) is admin
-    assert "secret" not in str(gwy)
+    # Assert: for others there is nothing of it anywhere in the tree
+    tree = conn.results[0][1]
+    assert ("gateways" in tree) is admin
+    assert ("18:109940" in str(tree)) is admin
+    assert ("broker" in str(tree)) is admin
+    assert "secret" not in str(tree)
+    if admin:
+        (gwy,) = tree["gateways"]
+        assert gwy["transport"] == "mqtt"
+        assert gwy["pool"]["port_name"] == "mqtt://***@broker"
 
 
-@pytest.mark.parametrize("admin", [True, False])
-def test_gateway_packets_tells_which_gateways_received(admin: bool) -> None:
+def test_gateway_packets_only_for_administrators() -> None:
+    coordinator = _coordinator()
+    conn = _FakeConnection(admin=False)
+
+    with (
+        patch.object(websocket_commands, "async_track_time_interval") as track,
+        pytest.raises(Unauthorized),
+    ):
+        websocket_commands.ws_gateway_packets(_hass(coordinator), conn, {"id": 1})
+
+    assert conn.results == []
+    assert conn.subscriptions == {}
+    track.assert_not_called()
+
+
+def test_gateway_packets_tells_which_gateways_received() -> None:
     # Arrange: the first gateway is in the pool twice (USB and MQTT)
     def pool(first: int, first_mqtt: int, second: int) -> list[dict[str, Any]]:
         return [
@@ -115,7 +136,7 @@ def test_gateway_packets_tells_which_gateways_received(admin: bool) -> None:
     coordinator = _coordinator()
     coordinator.get_pool_child_status.return_value = pool(5, 5, 7)
     hass = _hass(coordinator)
-    conn = _FakeConnection(admin=admin)
+    conn = _FakeConnection()
     conn.send_message = MagicMock()  # type: ignore[method-assign]
     stop = MagicMock()
 
@@ -1627,6 +1648,91 @@ def test_systems_tree_has_the_debugger_when_it_is_on(
     ws_systems_tree(hass, conn, {"id": 1})
     ((_, tree),) = conn.results
     assert tree["debugger"] == expected
+
+
+def test_systems_tree_says_whether_the_heating_is_on() -> None:
+    # The controllers are there either way: the page still names them.
+    for on in (True, False):
+        hass = _hass(_coordinator())
+        hass.data["ramses_extras"] = {"enabled_features": {"heating_control": on}}
+        conn = _FakeConnection()
+        ws_systems_tree(hass, conn, {"id": 1})
+        ((_, tree),) = conn.results
+        assert tree["heating_enabled"] is on
+        assert len(tree["systems"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("feature", "options", "shown"),
+    [
+        (True, {}, True),
+        (True, {"heating_control_page": True}, True),
+        (True, {"heating_control_page": False}, False),
+        # The others are switches by themselves, and nothing is on without
+        # the feature.
+        (True, {"ramses_rf_ui_card": False}, True),
+        (True, {"heating_control_dashboard": False}, True),
+        (False, {"heating_control_page": True}, False),
+    ],
+)
+def test_systems_tree_has_the_heating_when_its_page_is_on(
+    feature: bool, options: dict[str, bool], shown: bool
+) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {
+        "enabled_features": {"heating_control": feature},
+        "config_entry": SimpleNamespace(options=options, data={}),
+    }
+    conn = _FakeConnection()
+
+    # Act
+    ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert: the feature stays on in the list, for its settings
+    ((_, tree),) = conn.results
+    assert tree["heating_enabled"] is shown
+    features = {f["id"]: f["enabled"] for f in tree["features"]}
+    assert features["heating_control"] is feature
+
+
+def test_systems_tree_has_the_features_that_can_be_turned_on() -> None:
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": {"co2_control": True}}
+    conn = _FakeConnection()
+    ws_systems_tree(hass, conn, {"id": 1})
+    ((_, tree),) = conn.results
+    features = {feature["id"]: feature for feature in tree["features"]}
+    # What is always on is no choice.
+    assert set(features) == set(AVAILABLE_FEATURES) - {"default", "ramses_rf_ui"}
+    assert [id_ for id_, feature in features.items() if feature["enabled"]] == [
+        "co2_control"
+    ]
+    assert features["co2_control"] == {
+        "id": "co2_control",
+        "name": AVAILABLE_FEATURES["co2_control"]["name"],
+        "description": AVAILABLE_FEATURES["co2_control"]["description"],
+        "enabled": True,
+    }
+
+
+def test_systems_tree_of_a_dashboard_user_has_what_the_card_shows() -> None:
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {
+        "enabled_features": {"heating_control": True, "ramses_debugger": True}
+    }
+    trees = {}
+    for admin in (True, False):
+        conn = _FakeConnection(admin=admin)
+        ws_systems_tree(hass, conn, {"id": 1})
+        ((_, trees[admin]),) = conn.results
+
+    parts = {"systems", "ventilation", "other_devices"}
+    assert set(trees[False]) == parts
+    assert trees[False]["systems"] == trees[True]["systems"]
+    assert len(trees[False]["systems"]) == 1
+    # The panel has the rest too.
+    assert {"gateways", "features", "debugger"} <= set(trees[True]) - parts
 
 
 def test_systems_tree_has_the_debugger_without_its_counts() -> None:

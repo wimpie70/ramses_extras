@@ -11,7 +11,10 @@ import probatio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers import selector
 
-from custom_components.ramses_extras.const import AVAILABLE_FEATURES
+from custom_components.ramses_extras.const import (
+    ALWAYS_ON_FEATURES,
+    AVAILABLE_FEATURES,
+)
 from custom_components.ramses_extras.framework.helpers.device.filter import DeviceFilter
 from custom_components.ramses_extras.framework.helpers.entity.device_feature_matrix import (  # noqa: E501
     DeviceFeatureMatrix,
@@ -221,7 +224,9 @@ class ConfigFlowHelper:
         """
         # Get current selected features for the selector default
         valid_feature_ids = {
-            feature_id for feature_id in AVAILABLE_FEATURES if feature_id != "default"
+            feature_id
+            for feature_id in AVAILABLE_FEATURES
+            if feature_id not in ALWAYS_ON_FEATURES
         }
         current_selected = [
             k for k, v in current_features.items() if v and k in valid_feature_ids
@@ -230,8 +235,8 @@ class ConfigFlowHelper:
         # Build options for multi-select
         feature_options = []
         for feature_key, feature_config in AVAILABLE_FEATURES.items():
-            # Skip default feature from user configuration
-            if feature_key == "default":
+            # Those are always on: there is nothing to choose
+            if feature_key in ALWAYS_ON_FEATURES:
                 continue
 
             feature_name = str(feature_config.get("name", feature_key))
@@ -270,8 +275,8 @@ class ConfigFlowHelper:
         """
         feature_summaries = []
         for feature_key, feature_config in AVAILABLE_FEATURES.items():
-            # Skip default feature from user display
-            if feature_key == "default":
+            # Those are always on: there is nothing to choose
+            if feature_key in ALWAYS_ON_FEATURES:
                 continue
 
             name = str(feature_config.get("name", feature_key))

@@ -5,13 +5,13 @@
 
 import { describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 
 const ID = '04:000001';
 const node = { id: ID, type: 'TRV', entities: ['sensor.trv'] };
 
 const panelWith = (hass, tree = {}) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   panel._render = jest.fn();
   panel._load = jest.fn();

@@ -31,9 +31,29 @@ CARD_FOLDER = "www"
 
 # Feature identifiers
 FEATURE_ID_DEFAULT = "default"
+FEATURE_ID_RAMSES_RF_UI = "ramses_rf_ui"
+FEATURE_ID_HEATING_CONTROL = "heating_control"
 FEATURE_ID_HVAC_FAN_CARD = "hvac_fan_card"
 FEATURE_ID_HUMIDITY_CONTROL = "humidity_control"
 FEATURE_ID_hello_world = "hello_world"
+
+# Part of Ramses Extras itself: always on, and not in the list of features.
+ALWAYS_ON_FEATURES = (FEATURE_ID_DEFAULT, FEATURE_ID_RAMSES_RF_UI)
+
+# What a feature shows, each with a switch of its own: an option of the
+# config entry, on until it is turned off, with its name for the summary of
+# the changes. They are in the settings of the feature, and below it in the
+# list of features.
+OPT_HEATING_PAGE = "heating_control_page"
+OPT_HEATING_CARD = "ramses_rf_ui_card"
+OPT_HEATING_DASHBOARD = "heating_control_dashboard"
+FEATURE_PARTS: dict[str, dict[str, str]] = {
+    FEATURE_ID_HEATING_CONTROL: {
+        OPT_HEATING_PAGE: "page in the RAMSES RF UI",
+        OPT_HEATING_CARD: "card for Home Assistant dashboards",
+        OPT_HEATING_DASHBOARD: "dashboard in Home Assistant",
+    },
+}
 
 # Event system constants
 EVENT_DEVICE_READY_FOR_ENTITIES = "ramses_device_ready_for_entities"
@@ -67,6 +87,15 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "default_enabled": True,
         "allowed_device_slugs": ["FAN"],
         # Every fan has its entities, so there is nothing to pick.
+        "has_device_config": False,
+    },
+    "ramses_rf_ui": {
+        "name": "RAMSES RF UI",
+        "description": "The page with all components, in the sidebar",
+        "feature_module": "features.ramses_rf_ui",
+        "handler": None,
+        "default_enabled": True,
+        "allowed_device_slugs": ["*"],
         "has_device_config": False,
     },
     "humidity_control": {
@@ -161,12 +190,10 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "has_device_config": False,
         "platforms": ["sensor"],
     },
-    "ramses_rf_ui": {
-        "name": "RAMSES RF UI",
-        "description": (
-            "Sidebar panel and dashboard card for ramses_cc heating systems"
-        ),
-        "feature_module": "features.ramses_rf_ui",
+    "heating_control": {
+        "name": "Heating Control",
+        "description": "Heating and its dashboard card",
+        "feature_module": "features.heating_control",
         "handler": None,
         "default_enabled": False,
         "allowed_device_slugs": ["*"],

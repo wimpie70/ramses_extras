@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
-from ....const import AVAILABLE_FEATURES
+from ....const import (
+    ALWAYS_ON_FEATURES,
+    AVAILABLE_FEATURES,
+    FEATURE_ID_HEATING_CONTROL,
+    FEATURE_ID_RAMSES_RF_UI,
+    OPT_HEATING_CARD,
+    OPT_HEATING_DASHBOARD,
+)
 from .model import (
     CONFIG_DEBUG_LEVELS_KEY,
     CONFIG_DEVICE_FEATURE_MATRIX_KEY,
@@ -34,6 +42,74 @@ FEATURE_REMOTE_BINDING = "remote_binding"
 
 def _filter_enabled_features(raw: dict[str, Any]) -> dict[str, Any]:
     return {k: deepcopy(v) for k, v in raw.items() if k in AVAILABLE_FEATURES}
+
+
+def _stored_features(
+    data: Mapping[str, Any], options: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return the features as the config entry has them now."""
+    stored = (
+        data.get(CONFIG_ENABLED_FEATURES_KEY)
+        or (options.get(CONFIG_ROOT_KEY) or {}).get(CONFIG_ENABLED_FEATURES_KEY)
+        or options.get(CONFIG_ENABLED_FEATURES_KEY)
+        or {}
+    )
+    if isinstance(stored, list):
+        return dict.fromkeys(stored, True)
+    return dict(stored) if isinstance(stored, Mapping) else {}
+
+
+def migrate_heating_options(
+    data: Mapping[str, Any], options: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Return the options after the update to Heating Control, None to keep them.
+
+    One switch used to be for the card and the dashboard together. Now the
+    dashboard has its own, on by default: who had turned off that one switch
+    keeps both off. Only while the features do not have the heating yet, so
+    once: after that, the card off by itself is what the user chose.
+
+    Only for the first version with Heating Control: take it out in the next.
+
+    :param data: The data of the Ramses Extras config entry.
+    :type data: Mapping[str, Any]
+    :param options: Its options.
+    :type options: Mapping[str, Any]
+    :returns: The options for the entry, None when nothing changes.
+    :rtype: dict[str, Any] | None
+    """
+    if (
+        FEATURE_ID_HEATING_CONTROL in _stored_features(data, options)
+        or options.get(OPT_HEATING_CARD, True)
+        or OPT_HEATING_DASHBOARD in options
+    ):
+        return None
+    return {**options, OPT_HEATING_DASHBOARD: False}
+
+
+def migrate_enabled_features(
+    data: Mapping[str, Any], options: Mapping[str, Any]
+) -> dict[str, bool] | None:
+    """Return the features as they are stored from now on, or None if they are.
+
+    The RAMSES RF UI used to be a feature that was off at first. Now it is
+    always on, and the heating in it is a feature of its own. Who had turned
+    on the RAMSES RF UI keeps the heating, for the others it is off.
+
+    :param data: The data of the Ramses Extras config entry.
+    :type data: Mapping[str, Any]
+    :param options: Its options, that count when the data has no features.
+    :type options: Mapping[str, Any]
+    :returns: The features for the data of the entry, None when nothing changes.
+    :rtype: dict[str, bool] | None
+    """
+    stored = _stored_features(data, options)
+    features = {
+        FEATURE_ID_HEATING_CONTROL: bool(stored.get(FEATURE_ID_RAMSES_RF_UI)),
+        **stored,
+        **dict.fromkeys(ALWAYS_ON_FEATURES, True),
+    }
+    return None if features == stored else features
 
 
 def migrate_to_canonical_config(raw_config: dict[str, Any]) -> dict[str, Any]:

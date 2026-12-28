@@ -2,7 +2,7 @@
 /**
  * RAMSES RF UI home view: controller -> zones -> devices, with live values.
  *
- * Shared by the panel (Home tab) and the dashboard card
+ * Shared by the panel (Heating) and the dashboard card
  * (custom:ramses-rf-ui-home-card), so both look the same. The structure
  * comes from the websocket command <domain>/systems/tree; the values
  * from the entity states in `hass`.
@@ -1367,39 +1367,15 @@ export const gatewayActions = (a) => {
 };
 
 /**
- * The gateways section: how each HGI is connected and its status, and
- * (when editing) the actions that act on the whole system. Shared by
- * the home view of the dashboard card and the Gateways tab of the panel.
+ * The gateways section of the dashboard card: how each HGI is connected
+ * and its status. What can be done with them is only in the panel.
  */
 const gatewaySection = (hass, gateways, opts = {}) => `<section class="system">
     <div class="system-head"><div class="system-name">Gateways</div></div>
-    ${opts.editable ? gatewayActions(opts.gatewayActions) : ""}
     <ul class="devs system-devs">${gateways
-      .map((g) =>
-        gatewayRow(hass, g, { edit: opts.editable, reloading: opts.reloading }),
-      )
+      .map((g) => gatewayRow(hass, g, { reloading: opts.reloading }))
       .join("")}</ul>
   </section>`;
-
-/**
- * The Gateways tab of the panel: every gateway, with the actions that
- * act on the whole system.
- *
- * @param {object} hass The Home Assistant object.
- * @param {object} tree The systems tree.
- * @param {string|null} error An error to show instead.
- * @param {object} [opts] {editable, gatewayActions, reloading}
- */
-export const renderGateways = (hass, tree, error, opts = {}) => {
-  if (error) return `<div class="error">${esc(error)}</div>`;
-  if (!hass || !Array.isArray(tree?.gateways)) {
-    return `<p class="empty">Loading…</p>`;
-  }
-  return tree.gateways.length
-    ? `<div class="home">${gatewaySection(hass, tree.gateways, opts)}</div>`
-    : `<p class="empty">No gateway found yet. One appears here when
-        ramses_cc connects to it.</p>`;
-};
 
 /** The state of a fan's entity whose id ends in the suffix, if any. */
 const fanState = (hass, fan, suffix) => {
@@ -2712,18 +2688,17 @@ export const renameZoneDialog = (tree, a) => {
  *   reloads, the tree is the one from before; controllerButtons: false
  *   leaves the buttons to pick a controller out}
  */
-/**
- * The 1 or 2 zones per row switch. Shown only on a phone-width view
- * (CSS), where it applies; wider views keep their own number.
- */
-const phoneColumnsToggle = (opts) => {
-  const cols = opts.phoneColumns === 1 ? 1 : 2;
-  const btn = (n) =>
-    `<button class="filter ${cols === n ? "on" : ""}" data-phone-cols="${n}"
-      aria-pressed="${cols === n}">${n}</button>`;
-  return `<div class="phone-cols" role="group"
-      aria-label="Zones per row on a phone">Zones per row ${btn(1)}${btn(2)}</div>`;
-};
+/** The switch for how many zones, or cards, there are per row. */
+export const perRowSwitch = (what, attr, choices, picked) =>
+  `<div class="phone-cols" role="group" aria-label="${what} per row">${
+    what
+  } per row ${choices
+    .map(
+      (n) =>
+        `<button class="filter ${picked === n ? "on" : ""}" ${attr}="${n}"
+      aria-pressed="${picked === n}">${n}</button>`,
+    )
+    .join("")}</div>`;
 
 /**
  * A compact ventilation line for the dashboard card: the fan with its
@@ -2778,7 +2753,16 @@ export const renderHome = (hass, tree, error, selected = "all", opts = {}) => {
       title="Also show the zones and devices ramses_rf has learned, that are not in the schema">
       <input type="checkbox" data-learned ${opts.learned ? "checked" : ""}>
       Show learned (not in schema)</label>`);
-  if (opts.phoneColumnsToggle) tools.push(phoneColumnsToggle(opts));
+  if (opts.phoneColumnsToggle)
+    // Only shown on a phone-width view (CSS), where it applies.
+    tools.push(
+      perRowSwitch(
+        "Zones",
+        "data-phone-cols",
+        [1, 2],
+        opts.phoneColumns === 1 ? 1 : 2,
+      ),
+    );
   if (tools.length)
     parts.unshift(`<div class="home-tools">${tools.join("")}</div>`);
   const canAssign =
@@ -3227,6 +3211,11 @@ export const HOME_STYLE = `
   .ok-note { margin: 0; font-size: 12px; color: var(--success-color, #43a047); }
   .name-row { display: flex; gap: 8px; }
   .name-row input { flex: 1; min-width: 0; }
+  .dialog .tick {
+    flex-direction: row; align-items: center; gap: 12px;
+    padding: 6px 0; font-size: 14px; cursor: pointer;
+  }
+  .dialog .tick input { flex: none; width: 20px; height: 20px; margin: 0; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .dialog-actions button {
     font: inherit; padding: 6px 16px; border-radius: 18px; cursor: pointer;

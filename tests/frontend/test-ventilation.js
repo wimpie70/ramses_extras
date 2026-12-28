@@ -6,7 +6,7 @@
 
 import { describe, expect, jest, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-panel.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
 const [CTL, FAN, REM, TRV] = ['01:145038', '32:155617', '37:168270', '04:056053'];
@@ -106,7 +106,7 @@ describe('Other devices on Home', () => {
 
 /** A panel drawn in a real element: the suite setup mocks the shadow root. */
 const panelWith = (tab, tree, data) => {
-  const Panel = customElements.get('ramses-rf-ui-panel');
+  const Panel = customElements.get('ramses-extras-panel');
   const panel = new Panel();
   const root = document.createElement('div');
   root.getElementById = (id) => root.querySelector(`#${id}`);

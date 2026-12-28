@@ -59,6 +59,12 @@ from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
+from ...const import (
+    ALWAYS_ON_FEATURES,
+    AVAILABLE_FEATURES,
+    FEATURE_ID_HEATING_CONTROL,
+    OPT_HEATING_PAGE,
+)
 from ...const import DOMAIN as EXTRAS_DOMAIN
 from ...feature_utils import get_enabled_features_dict
 from ...framework.helpers.config.model import get_sensor_control_device_section
@@ -162,6 +168,10 @@ WS_FAKED_POWER_CYCLED: Final = "ramses_extras/ramses_rf_ui/faked/power_cycled"
 
 # How often to look whether a gateway received packets, while a page asks.
 PACKET_CHECK: Final = timedelta(seconds=1)
+
+# All of the tree that is for every user of the card and the dashboard. The
+# gateways, and what only the panel uses, are for administrators.
+DASHBOARD_PARTS: Final = ("systems", "ventilation", "other_devices")
 
 ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
@@ -323,7 +333,8 @@ def ws_systems_tree(
     panel, and the device types a zone can hold are added for the type
     picker.  With
     ``include_runtime`` the zones and devices ramses_rf has learned, but
-    the schema lacks, are added with ``learned`` set.
+    the schema lacks, are added with ``learned`` set.  Who is not an
+    administrator only gets the ``DASHBOARD_PARTS``.
 
     :param hass: Home Assistant instance.
     :type hass: HomeAssistant
@@ -350,8 +361,6 @@ def ws_systems_tree(
         zone_hints=scan_zone_hints(_scan_devices(coordinator)),
         include_runtime=bool(msg.get("include_runtime")),
         runtime_zones=coordinator.zones,
-        # The address of a gateway is not for every dashboard user.
-        with_port=connection.user.is_admin,
         feeds=feed.status(schema) if feed else None,
         were_faked={sensor["id"]: sensor["zone"] for sensor in restorable},
     )
@@ -377,6 +386,17 @@ def ws_systems_tree(
             )
         layout.mark_tree(tree, schema)
     enabled = _enabled_features(hass)
+    tree["heating_enabled"] = _heating_page_on(hass, enabled)
+    tree["features"] = [
+        {
+            "id": feature_id,
+            "name": feature["name"],
+            "description": feature["description"],
+            "enabled": bool(enabled.get(feature_id)),
+        }
+        for feature_id, feature in AVAILABLE_FEATURES.items()
+        if feature_id not in ALWAYS_ON_FEATURES
+    ]
     _enrich_ventilation(hass, tree, enabled)
     # None when it is off: then nothing of it is shown. Without its counts
     # it still is.
@@ -398,6 +418,8 @@ def ws_systems_tree(
         for kind, faked in KINDS.items()
         for dev_type, (prefix, name) in faked.types.items()
     ]
+    if not connection.user.is_admin:
+        tree = {part: tree[part] for part in DASHBOARD_PARTS}
     connection.send_result(msg["id"], tree)
 
 
@@ -427,6 +449,14 @@ def _enabled_features(hass: HomeAssistant) -> Mapping[str, Any]:
     """Return which features of Ramses Extras are on."""
     enabled = _safe(lambda: get_enabled_features_dict(hass))
     return enabled if isinstance(enabled, Mapping) else {}
+
+
+def _heating_page_on(hass: HomeAssistant, enabled: Mapping[str, Any]) -> bool:
+    """Return whether the panel has the heating: the feature and its page."""
+    if not enabled.get(FEATURE_ID_HEATING_CONTROL):
+        return False
+    entry = hass.data.get(EXTRAS_DOMAIN, {}).get("config_entry")
+    return entry is None or bool(entry.options.get(OPT_HEATING_PAGE, True))
 
 
 def _enrich_ventilation(
@@ -504,9 +534,8 @@ def _resolve_fan_areas(
     ]
 
 
-# Not admin-only: the dashboard and card show the gateways to every user,
-# and this sends only their ids.
 @websocket_api.websocket_command({probatio.Required("type"): WS_GATEWAY_PACKETS})
+@websocket_api.require_admin
 @callback
 def ws_gateway_packets(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
@@ -1646,7 +1675,9 @@ def _feed_for(
 ) -> FakedSensorFeed | None:
     """Return the feed of the faked sensors, or send an error."""
     if (feed := get_feed(hass)) is None:
-        connection.send_error(msg["id"], ERR_NOT_LOADED, "The RAMSES RF UI is off")
+        connection.send_error(
+            msg["id"], ERR_NOT_LOADED, "Ramses Extras is still starting"
+        )
     return feed
 
 
