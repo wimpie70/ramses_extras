@@ -10,7 +10,6 @@ import { jest, beforeEach, afterEach } from '@jest/globals';
 globalThis.TextEncoder = TextEncoder;
 globalThis.TextDecoder = TextDecoder;
 
-
 // Serve feature translation files as the deployed panel does. Tests can
 // replace fetch when they need a different response.
 const realFetch = globalThis.fetch;

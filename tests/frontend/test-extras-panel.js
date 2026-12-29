@@ -29,7 +29,6 @@ const PANEL_SETTINGS = [
   },
 ];
 
-
 /** Give the panel the contribution module the backend manifest points to. */
 const useDebuggerContribution = () => {
   window.ramsesExtras = {

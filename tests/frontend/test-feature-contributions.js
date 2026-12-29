@@ -70,8 +70,6 @@ describe('panelContributionOf', () => {
   });
 });
 
-
-
 describe('feature translations', () => {
   test('builds the debugger contribution with feature-local translations', () => {
     const contribution = createDebuggerContribution({
