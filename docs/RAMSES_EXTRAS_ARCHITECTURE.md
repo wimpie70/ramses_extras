@@ -1650,6 +1650,9 @@ Contract rules:
   registers that element. The shell imports the module only when the page is
   opened, creates/reuses the element, supplies `hass`, and keeps the element
   alive across redraws so feature state is not lost.
+- A part with one page does not get a second navigation row: its main panel
+  tab already opens that page. Page-level badges for such contributions
+  belong on the part instead.
 - `settingsTab` and `settingsSection` only say which feature-owned options
   section the gear opens. The shell still hosts the standard options flow;
   richer feature-owned configuration editors can later use the same

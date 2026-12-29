@@ -8,9 +8,11 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
+import * as simulatorPanelModule from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-contribution.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
 const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+const SIMULATOR_PANEL = { feature_id: 'device_simulator', module: 'panel-contribution.js' };
 const PANEL_SETTINGS = [
   {
     feature_id: 'heating_control',
@@ -36,6 +38,16 @@ const useDebuggerContribution = () => {
     featureModules: {
       ...(window.ramsesExtras?.featureModules ?? {}),
       'ramses_debugger/panel-contribution.js': debuggerPanelModule,
+    },
+  };
+};
+/** Give the panel the simulator contribution module. */
+const useSimulatorContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'device_simulator/panel-contribution.js': simulatorPanelModule,
     },
   };
 };
@@ -1559,6 +1571,43 @@ describe('The debugger', () => {
     expect(window.ramsesExtras.features.ramses_debugger).toBe(false);
     await click(box('Debugger'));
     expect(window.ramsesExtras.features).toEqual({ ramses_debugger: true, hvac_fan_card: false });
+  });
+});
+
+describe('A contribution with one page', () => {
+  let create;
+  let defaultGet;
+
+  beforeEach(() => {
+    defaultGet = customElements.get.getMockImplementation();
+    customElements.get.mockImplementation((name) =>
+      name === 'device-simulator-card' ? class {} : defaultGet(name)
+    );
+    const real = document.createElement.bind(document);
+    create = jest.spyOn(document, 'createElement').mockImplementation((name) => {
+      if (name !== 'device-simulator-card') return real(name);
+      const el = real('div');
+      el.id = name;
+      el.getDefaultConfig = () => ({});
+      el.setConfig = jest.fn();
+      return el;
+    });
+  });
+
+  afterEach(() => {
+    customElements.get.mockImplementation(defaultGet);
+    create.mockRestore();
+  });
+
+  test('does not repeat the part as a second tab level', async () => {
+    tree.panel_contributions = [SIMULATOR_PANEL];
+    useSimulatorContribution();
+    await open();
+    expect(parts().at(-1)).toBe('Simulator');
+
+    await click(box('Simulator'));
+    expect(inner()).toEqual([]);
+    expect($('#feature-slot').firstElementChild.id).toBe('device-simulator-card');
   });
 });
 

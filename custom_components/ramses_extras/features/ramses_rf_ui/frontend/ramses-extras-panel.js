@@ -883,6 +883,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   _contributionTabs(part) {
+    // One page is already represented by the part itself.
+    if ((part.pages ?? []).length === 1) return "";
     return `<nav>${(part.pages ?? [])
       .map(
         (page) =>
