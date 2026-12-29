@@ -1,23 +1,26 @@
 # Part of the Ramses Extra integration
 # See https://github.com/wimpie70/ramses_extras for more information
 #
-"""What the Ramses Extras panel says of the Ramses Debugger.
+"""The Ramses Debugger contribution to the systems tree.
 
 Only what is counted anyway, so it can go with each systems tree: the
 messages by the traffic collector of the debugger, the problems by the
 log of Home Assistant (Settings → System → Logs).
 
 :platform: Home Assistant
-:feature: RAMSES RF UI debugger status
+:feature: Ramses Debugger systems-tree contribution
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from ...const import DOMAIN as EXTRAS_DOMAIN
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 DEBUGGER_FEATURE_ID: Final = "ramses_debugger"
 
@@ -72,3 +75,18 @@ def debugger_status(data: Mapping[str, Any]) -> dict[str, int | None]:
         "warnings": None if problems is None else problems["WARNING"],
         "messages": _messages(data),
     }
+
+
+def systems_tree_status(hass: HomeAssistant) -> dict[str, dict[str, int | None]]:
+    """Return this feature's contribution to the panel systems tree.
+
+    The systems tree must not lose every feature contribution because one
+    optional counter source has an unexpected shape.  Historically the
+    panel degraded this contribution to an empty object; keep that
+    feature-owned behaviour at the provider boundary.
+    """
+    try:
+        status = debugger_status(cast(Mapping[str, Any], hass.data))
+    except Exception:  # noqa: BLE001 - one bad counter must not break the tree
+        status = {}
+    return {"debugger": status}

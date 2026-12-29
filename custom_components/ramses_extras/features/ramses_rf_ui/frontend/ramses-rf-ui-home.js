@@ -1537,9 +1537,9 @@ const knobCell = (hass, fan, row) => {
 };
 
 /**
- * The operational control rows of a fan: dehumidify, CO2 and temp
- * control, each with its toggle and state. Only rows whose feature is
- * enabled — its switch exists — appear.
+ * The operational control rows declared by enabled ventilation control
+ * features, each with its toggle and state. Only rows whose switch exists
+ * appear.
  */
 const controlRows = (hass, fan) =>
   (fan.control_rows ?? []).map((row) => {
@@ -1562,9 +1562,8 @@ const controlRows = (hass, fan) =>
  * the sources of the arbiter's active demands — an overrun slot is
  * "humidity_overrun:<area key>" — plus the trigger attributes of the
  * control features' status entities, the same attributes the fan card
- * reads. Boost demands themselves carry no area linkage
- * (source_id is just "humidity_control"), so without these attributes
- * a triggering area would never highlight.
+ * reads. Boost demands themselves carry no area linkage, so without
+ * these attributes a triggering area would never highlight.
  */
 const triggerKeys = (hass, fan) => {
   const keys = new Set();
@@ -1617,9 +1616,9 @@ const areaIsTrigger = (area, keys) => {
 };
 
 /**
- * The areas a fan's sensor_control reads, with their live values, and
- * what the fan speed arbiter is doing. An area that is driving the fan
- * speed right now is highlighted.
+ * The areas contributed by enabled ventilation area features, with their
+ * live values, and what the fan speed arbiter is doing. An area that is
+ * driving the fan speed right now is highlighted.
  */
 const areasBlock = (hass, fan, opts = {}) => {
   // Disabled areas are configuration, not operation: they show greyed
@@ -1629,6 +1628,9 @@ const areasBlock = (hass, fan, opts = {}) => {
   );
   const control = fan.control ?? null;
   const keys = triggerKeys(hass, fan);
+  const areaControls = new Map(
+    (fan.area_controls ?? []).map((control) => [control.feature_id, control]),
+  );
   const rows = areas
     .map((a) => {
       const off = a?.enabled === false;
@@ -1639,11 +1641,14 @@ const areasBlock = (hass, fan, opts = {}) => {
         a.area_co2_enabled ? airValue(hass.states[a.co2_entity], "ppm") : null,
       ].filter(Boolean);
       const areaKey = a.area_id || a.source_id || "";
-      const toggle = opts.editable
+      const areaControl = areaControls.get(a.feature_id) ?? {};
+      const command = areaControl.set_enabled_command;
+      const owner = areaControl.label || "its feature";
+      const toggle = opts.editable && command
         ? `<button class="ctl-toggle area-toggle${off ? "" : " on"}"
             data-area-toggle data-area-device="${esc(fan.id)}" data-area-id="${esc(areaKey)}"
-            data-area-on="${off ? "0" : "1"}"
-            title="${off ? "Enable" : "Disable"} this area in the sensor_control settings">
+            data-area-command="${esc(command)}" data-area-on="${off ? "0" : "1"}"
+            title="${off ? "Enable" : "Disable"} this area in the ${esc(owner)} settings">
             ${off ? "off" : "on"}</button>`
         : "";
       return `<div class="air-row${active ? " area-active" : ""}${off ? " area-off" : ""}"
@@ -1651,7 +1656,7 @@ const areasBlock = (hass, fan, opts = {}) => {
           active
             ? "This area is driving the fan speed now"
             : off
-              ? "This area is disabled in the sensor_control settings"
+              ? `This area is disabled in the ${esc(owner)} settings`
               : ""
         }">
         <span class="muted">${esc(
@@ -1676,10 +1681,15 @@ const areasBlock = (hass, fan, opts = {}) => {
       : "";
   const ctl = controlRows(hass, fan);
   if (!rows && !note && !ctl) return "";
+  const owners = [
+    ...new Set(
+      (fan.area_controls ?? []).map((control) => control.label).filter(Boolean),
+    ),
+  ];
   return `<div class="zone air-block">
       <div class="zone-head"><div>
         <div class="zone-name">Areas &amp; control</div>
-        <div class="muted">sensor_control</div>
+        ${owners.length ? `<div class="muted">${esc(owners.join(" · "))}</div>` : ""}
       </div></div>
       ${ctl ? `<div class="ctl-rows">${ctl}</div>` : ""}
       ${rows ? `<div class="air-grid">${rows}</div>` : ""}
@@ -1841,7 +1851,7 @@ export const renderVentilation = (
   const shown = pick === "all" ? fans : fans.filter((f) => f.id === pick);
   // The full fan cards inline instead of the summary blocks: no areas
   // block and no rename in this view; the toggle brings them back. Only
-  // when the hvac_fan_card feature is on, as for the zoom.
+  // when a detailed ventilation card feature is on, as for the zoom.
   const cards = Boolean(opts.cardMode && opts.zoomEnabled);
   const toggle = opts.zoomEnabled
     ? `<div class="filters fan-view-toggle">${["summary", "cards"]

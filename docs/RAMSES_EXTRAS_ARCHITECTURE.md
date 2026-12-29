@@ -1690,6 +1690,31 @@ Feature-owned panel metadata uses the same boundary:
   templates, trigger templates, knob templates, knob kind and knob title.
   The backend resolves those templates per fan and sends them as data; the
   shared renderer does not hardcode control-feature entity names or labels.
+- `ventilation_areas` declares a feature-owned provider for area rows in
+  the shared fan summary. The provider receives `hass` and the fan id and
+  returns area dictionaries tagged with `feature_id`. The declaration may
+  also provide `label` and `set_enabled_command`; without that command the
+  shell renders no enable/disable control for the feature's areas and does
+  not invent a websocket command.
+- `ventilation_card` declares the detailed fan card contract (`element` and
+  deployed module). The backend selects the first enabled declaration and
+  exposes it as `ventilation_card`; the shell loads that manifest instead of
+  hardcoding a card feature, element or module.
+- `systems_tree_provider` declares a feature-owned callable that returns a
+  mapping merged into the systems tree. The shell invokes it only while the
+  feature is enabled and isolates provider failures. The optional
+  `systems_tree_disabled` mapping is merged while the feature is disabled,
+  for feature-owned visibility keys that must become explicitly false rather
+  than merely absent. This is for compact cross-panel status such as the
+  debugger counts or heating-page visibility; large domain models should
+  remain behind feature websocket commands or lazy panel pages.
+- `panel_assets` declares versioned JavaScript assets that the always-on RF
+  UI shell must add to Home Assistant while the feature and the named option
+  are enabled. The shell owns registration lifecycle and cache busting; the
+  feature owns which assets exist and which options control them. Heating's
+  dashboard card and dashboard strategy use this boundary. The shared
+  heating topology renderer remains shell infrastructure until the heating
+  feature grows its real control/UI implementation.
 - `panel_example` declares the feature-owned overview example shown while
   the feature is disabled:
 
@@ -1727,7 +1752,9 @@ contribution hook.
 
 These declarations are data contracts, not panel-shell imports. They let the
 shell render shared layout while the feature keeps ownership of its meaning,
-entities and labels.
+entities and labels. A structural guardrail test scans the RF UI shell for
+switchable feature-id literals; new feature behaviour must be added through
+these contracts rather than by naming the feature in shell code.
 
 ### Base Card Pattern (RamsesBaseCard)`)
 

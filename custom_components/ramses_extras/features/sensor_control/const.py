@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .ventilation import resolve_ventilation_fan_areas
+
 DOMAIN = "sensor_control"
 
 # Feature identification
@@ -114,6 +116,11 @@ FEATURE_DEFINITION: dict[str, Any] = {
         "module": "panel-example.js",
         "order": 60,
         "requires_fan": True,
+    },
+    "ventilation_areas": {
+        "provider": resolve_ventilation_fan_areas,
+        "label": "sensor_control",
+        "set_enabled_command": SENSOR_CONTROL_WEBSOCKET_COMMANDS["set_area_enabled"],
     },
     "websocket_commands": SENSOR_CONTROL_WEBSOCKET_COMMANDS,
     "card_configs": SENSOR_CONTROL_CARD_CONFIGS,

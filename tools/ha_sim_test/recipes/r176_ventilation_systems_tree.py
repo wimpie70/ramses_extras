@@ -8,8 +8,8 @@ the Orcon-style FAN ``32:150000`` with its REM ``37:170000`` and CO2
 - ``systems/tree`` carries a ``ventilation`` list next to ``systems``:
   the sim fan as a system of its own, with ``remotes`` and ``sensors``
   children from the schema lists, its entity ids, an ``areas`` list and
-  the arbiter ``control`` key, and the ``hvac_fan_card_enabled`` flag of
-  the extras feature state.
+  the arbiter ``control`` key. The feature-owned ``ventilation_card``
+  manifest is present exactly while a detailed fan card feature is enabled.
 - The fan and its placed remotes/sensors no longer surface under
   ``other_devices`` — a device in a ventilation system is not a loose
   end of the heating view (issue 416).
@@ -278,10 +278,20 @@ class R176VentilationSystemsTree(Recipe):
             f"areas={fan.get('areas')}, control={fan.get('control')}",
         )
 
+        card = tree.get("ventilation_card")
+        features = {f.get("id"): f for f in tree.get("features", [])}
+        card_feature = features.get("hvac_fan_card") or {}
+        card_expected = bool(card_feature.get("enabled"))
+        card_valid = (
+            isinstance(card, dict)
+            and card.get("feature_id") == "hvac_fan_card"
+            and isinstance(card.get("element"), str)
+            and isinstance(card.get("module"), str)
+        )
         ctx.check(
-            "hvac_fan_card_enabled flag present",
-            isinstance(tree.get("hvac_fan_card_enabled"), bool),
-            f"value={tree.get('hvac_fan_card_enabled')}",
+            "feature-owned ventilation card manifest follows its feature",
+            card_valid if card_expected else card is None,
+            f"enabled={card_expected}, card={card}",
         )
 
         # --- 4. Nothing ventilation-shaped is a loose end any more ----------

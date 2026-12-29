@@ -5,14 +5,18 @@
 
 The switch of the heating. Its options (``FEATURE_PARTS``) turn on or off its
 page in the RAMSES RF UI, the dashboard card and the dashboard, each by
-itself. All of it is in the ``ramses_rf_ui`` feature, which is always on
-and looks whether this one is. The faked sensors go on sending without it.
+itself. This feature owns those visibility and asset declarations; the
+always-on ``ramses_rf_ui`` shell still hosts the shared heating renderer and
+registration lifecycle until the real heating control implementation is
+defined. The faked sensors go on sending without it.
 
 :platform: Home Assistant
 :feature: Heating Control
 """
 
 from typing import Any, Final
+
+from .systems_tree import heating_page_status
 
 DOMAIN: Final = "heating_control"
 
@@ -37,6 +41,15 @@ FEATURE_DEFINITION: dict[str, Any] = {
         "order": 10,
     },
     "websocket_commands": {},
+    "systems_tree_provider": heating_page_status,
+    "systems_tree_disabled": {"heating_enabled": False},
+    "panel_assets": [
+        {"module": "ramses-rf-ui-card.js", "option": "ramses_rf_ui_card"},
+        {
+            "module": "ramses-rf-ui-dashboard.js",
+            "option": "heating_control_dashboard",
+        },
+    ],
     "card_configs": [],
     "required_entities": {},
     "entity_mappings": {},

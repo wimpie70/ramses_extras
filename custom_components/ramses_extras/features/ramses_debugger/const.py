@@ -1,5 +1,7 @@
 from typing import Any
 
+from .systems_tree import systems_tree_status
+
 DOMAIN = "ramses_debugger"
 
 FEATURE_ID = "ramses_debugger"
@@ -94,6 +96,7 @@ FEATURE_DEFINITION = {
         "order": 90,
     },
     "websocket_commands": RAMSES_DEBUGGER_WEBSOCKET_COMMANDS,
+    "systems_tree_provider": systems_tree_status,
     "card_configs": RAMSES_DEBUGGER_CARD_CONFIGS,
     "panel_settings": {
         "icon": "M4 5h16v14H4zM7 9l3 3-3 3M13 15h4",

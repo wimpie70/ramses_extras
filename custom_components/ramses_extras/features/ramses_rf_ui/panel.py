@@ -36,16 +36,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ...const import (
-    FEATURE_ID_HEATING_CONTROL,
-    OPT_HEATING_CARD,
-    OPT_HEATING_DASHBOARD,
     RELOAD_PENDING_KEY,
 )
+from ...extras_registry import extras_registry
 from ...feature_utils import get_enabled_features_dict
 from .const import (
-    CARD_FILE,
     CC_DOMAINS,
-    DASHBOARD_FILE,
     ICONS_FILE,
     PANEL_ELEMENT,
     PANEL_FILE,
@@ -126,15 +122,19 @@ class RamsesRfUi:
         )
         # The icon of the sidebar, and of the dashboard.
         files = [ICONS_FILE]
-        if enabled.get(FEATURE_ID_HEATING_CONTROL):
-            files += [
-                file
-                for option, file in (
-                    (OPT_HEATING_CARD, CARD_FILE),
-                    (OPT_HEATING_DASHBOARD, DASHBOARD_FILE),
-                )
-                if self.config_entry.options.get(option, True)
-            ]
+        for asset in extras_registry.get_panel_assets():
+            feature_id = asset.get("feature_id")
+            option = asset.get("option")
+            module = asset.get("module")
+            if (
+                feature_id
+                and option
+                and module
+                and enabled.get(feature_id)
+                and self.config_entry.options.get(option, True)
+                and module not in files
+            ):
+                files.append(module)
         return cc_entry.domain, files
 
     def _panel_there(self) -> bool:

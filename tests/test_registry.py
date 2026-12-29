@@ -110,6 +110,10 @@ def test_clear(registry):
         "module": "panel-contribution.js",
     }
     registry._ventilation_controls["feature1"] = {"feature_id": "feature1"}
+    registry._ventilation_area_providers["feature1"] = {"feature_id": "feature1"}
+    registry._ventilation_cards["feature1"] = {"feature_id": "feature1"}
+    registry._systems_tree_providers["feature1"] = {"feature_id": "feature1"}
+    registry._panel_assets["feature1"] = [{"module": "asset.js", "option": "asset"}]
     registry._panel_settings["feature1"] = {"feature_id": "feature1"}
     registry._panel_examples["feature1"] = {"feature_id": "feature1"}
     registry.clear()
@@ -117,6 +121,10 @@ def test_clear(registry):
     assert registry.get_all_sensor_configs() == {}
     assert registry.get_panel_contributions() == []
     assert registry.get_ventilation_controls() == []
+    assert registry.get_ventilation_area_providers() == []
+    assert registry.get_ventilation_cards() == []
+    assert registry.get_systems_tree_providers() == []
+    assert registry.get_panel_assets() == []
     assert registry.get_panel_settings() == []
     assert registry.get_panel_examples() == []
 
@@ -150,6 +158,18 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
             "switch_template": "switch.test_{slug}",
             "active_template": "binary_sensor.test_active_{slug}",
         },
+        "ventilation_areas": {
+            "provider": lambda hass, fan_id: [],
+            "label": "Test areas",
+            "set_enabled_command": "ramses_extras/test_feature/set_area_enabled",
+        },
+        "ventilation_card": {
+            "element": "test-fan-card",
+            "module": "test-fan-card.js",
+        },
+        "systems_tree_provider": lambda hass: {"test_feature": {"ready": True}},
+        "systems_tree_disabled": {"test_feature": {"ready": False}},
+        "panel_assets": [{"module": "test-card.js", "option": "test_card"}],
         "websocket_commands": websocket_commands,
     }
 
@@ -188,6 +208,31 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
             "active_template": "binary_sensor.test_active_{slug}",
         }
     ]
+    (areas,) = registry.get_ventilation_area_providers()
+    assert areas["feature_id"] == "test_feature"
+    assert areas["label"] == "Test areas"
+    assert areas["set_enabled_command"] == (
+        "ramses_extras/test_feature/set_area_enabled"
+    )
+    assert callable(areas["provider"])
+    assert registry.get_ventilation_cards() == [
+        {
+            "feature_id": "test_feature",
+            "element": "test-fan-card",
+            "module": "test-fan-card.js",
+        }
+    ]
+    (tree_provider,) = registry.get_systems_tree_providers()
+    assert tree_provider["feature_id"] == "test_feature"
+    assert callable(tree_provider["provider"])
+    assert tree_provider["disabled"] == {"test_feature": {"ready": False}}
+    assert registry.get_panel_assets() == [
+        {
+            "feature_id": "test_feature",
+            "module": "test-card.js",
+            "option": "test_card",
+        }
+    ]
 
 
 def test_load_feature_definitions_invalid_panel_contribution(registry):
@@ -212,6 +257,28 @@ def test_load_feature_definitions_invalid_ventilation_control(registry):
         registry.load_feature_definitions("test_feature", "path")
 
     assert registry.get_ventilation_controls() == []
+
+
+def test_load_feature_definitions_invalid_ventilation_declarations(registry):
+    """Unsafe or incomplete ventilation feature declarations are rejected."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = {
+        "ventilation_areas": {"provider": "not-callable"},
+        "ventilation_card": {
+            "element": "test-fan-card",
+            "module": "../test-fan-card.js",
+        },
+        "systems_tree_provider": "not-callable",
+        "panel_assets": [{"module": "../test-card.js", "option": "test_card"}],
+    }
+
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_feature_definitions("test_feature", "path")
+
+    assert registry.get_ventilation_area_providers() == []
+    assert registry.get_ventilation_cards() == []
+    assert registry.get_systems_tree_providers() == []
+    assert registry.get_panel_assets() == []
 
 
 def test_load_panel_settings_metadata_without_loading_feature(registry):
@@ -317,3 +384,24 @@ def test_clear_all(registry):
     registry.clear_all()
     assert registry.get_loaded_features() == []
     assert registry.get_all_sensor_configs() == {}
+
+
+def test_heating_feature_owns_heating_panel_declarations(registry):
+    """Heating panel ownership is available even while heating is disabled."""
+    registry.load_panel_settings_metadata(["heating_control"])
+
+    (provider,) = registry.get_systems_tree_providers()
+    assert provider["feature_id"] == "heating_control"
+    assert provider["disabled"] == {"heating_enabled": False}
+    assert registry.get_panel_assets() == [
+        {
+            "feature_id": "heating_control",
+            "module": "ramses-rf-ui-card.js",
+            "option": "ramses_rf_ui_card",
+        },
+        {
+            "feature_id": "heating_control",
+            "module": "ramses-rf-ui-dashboard.js",
+            "option": "heating_control_dashboard",
+        },
+    ]

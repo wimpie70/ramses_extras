@@ -2255,13 +2255,21 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._mountZoomCard();
   }
 
-  /** Import the hvac-fan-card module once; whether the element is known. */
+  /** The feature-owned detailed ventilation card manifest, when enabled. */
+  _ventilationCard() {
+    const card = this._tree?.ventilation_card;
+    return card?.feature_id && card?.element && card?.module ? card : null;
+  }
+
+  /** Import the detailed ventilation card once; whether its element is known. */
   async _loadFanCardModule() {
-    if (customElements.get("hvac-fan-card")) return true;
+    const card = this._ventilationCard();
+    if (!card) return false;
+    if (customElements.get(card.element)) return true;
     if (!this._zoomLoading) {
-      this._zoomLoading = ensureCustomElement("hvac_fan_card", {
-        element: "hvac-fan-card",
-        module: "hvac-fan-card.js",
+      this._zoomLoading = ensureCustomElement(card.feature_id, {
+        element: card.element,
+        module: card.module,
       });
     }
     const loaded = await this._zoomLoading;
@@ -2279,16 +2287,16 @@ export class RamsesRfUiPanel extends HTMLElement {
     const slot = this.shadowRoot?.getElementById("fan-zoom-slot");
     if (!slot || !this._zoomFan) return;
     if (!this._zoomCard) {
-      if (!customElements.get("hvac-fan-card")) {
+      const card = this._ventilationCard();
+      if (!card || !customElements.get(card.element)) {
         // While the import is in flight the slot keeps its loading note.
         if (this._zoomFailed) {
-          slot.textContent =
-            "The fan card could not be loaded. Is the hvac_fan_card feature enabled?";
+          slot.textContent = "The detailed fan card could not be loaded.";
           slot.classList.add("empty");
         }
         return;
       }
-      this._zoomCard = document.createElement("hvac-fan-card");
+      this._zoomCard = document.createElement(card.element);
       this._zoomCard.setConfig({ device_id: this._zoomFan });
     }
     this._zoomCard.hass = this._hass;
@@ -2321,7 +2329,8 @@ export class RamsesRfUiPanel extends HTMLElement {
    */
   _mountInlineFanCards() {
     const slots = this.shadowRoot?.querySelectorAll("[data-fan-slot]") ?? [];
-    const loaded = customElements.get("hvac-fan-card");
+    const card = this._ventilationCard();
+    const loaded = card && customElements.get(card.element);
     for (const slot of slots) {
       const fanId = slot.dataset.fanSlot;
       if (!loaded) {
@@ -2330,7 +2339,7 @@ export class RamsesRfUiPanel extends HTMLElement {
       }
       let el = (this._fanCardEls ??= {})[fanId];
       if (!el) {
-        el = document.createElement("hvac-fan-card");
+        el = document.createElement(card.element);
         el.setConfig({ device_id: fanId });
         this._fanCardEls[fanId] = el;
       }
@@ -4046,7 +4055,7 @@ export class RamsesRfUiPanel extends HTMLElement {
         this._fan,
         {
           editable: Boolean(this._hass?.user?.is_admin),
-          zoomEnabled: Boolean(this._tree?.hvac_fan_card_enabled),
+          zoomEnabled: Boolean(this._tree?.ventilation_card),
           cardMode: this._fanCardsMode,
           phoneColumns: this._phoneColumns,
         },
@@ -4092,7 +4101,12 @@ export class RamsesRfUiPanel extends HTMLElement {
     )
       this._tab = visibleTabs[0];
     // A fan that is no longer in the tree cannot stay zoomed in.
-    if (this._zoomFan && this._tree && !this._zoomedFan()) this._dropZoom();
+    if (
+      this._zoomFan &&
+      this._tree &&
+      (!this._zoomedFan() || !this._ventilationCard())
+    )
+      this._dropZoom();
 
     const settings = this._inSettings;
     const home = this._tab === "home";
@@ -4206,10 +4220,12 @@ export class RamsesRfUiPanel extends HTMLElement {
     if (this._zoomFan) this._mountZoomCard();
     if (this._tab === "ventilation") this._mountInlineFanCards();
     this._pruneFanCards();
+    const ventilationCard = this._ventilationCard();
     if (
       this._tab === "ventilation" &&
       this._fanCardsMode &&
-      !customElements.get("hvac-fan-card")
+      ventilationCard &&
+      !customElements.get(ventilationCard.element)
     )
       this._loadFanCardModule().then(() => this._mountInlineFanCards());
 
@@ -4401,8 +4417,9 @@ export class RamsesRfUiPanel extends HTMLElement {
         if (areaNode) areaNode.enabled = !wasOn;
         b.disabled = true;
         try {
+          if (!b.dataset.areaCommand) throw new Error("no area command");
           await this._hass?.callWS({
-            type: "ramses_extras/sensor_control/set_area_enabled",
+            type: b.dataset.areaCommand,
             device_id: b.dataset.areaDevice,
             area_id: b.dataset.areaId,
             enabled: !wasOn,

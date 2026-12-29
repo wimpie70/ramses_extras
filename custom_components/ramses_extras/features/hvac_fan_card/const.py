@@ -77,6 +77,10 @@ FEATURE_DEFINITION = {
         "order": 20,
         "requires_fan": True,
     },
+    "ventilation_card": {
+        "element": "hvac-fan-card",
+        "module": "hvac-fan-card.js",
+    },
     "websocket_commands": HVAC_FAN_CARD_WEBSOCKET_COMMANDS,
     "card_configs": HVAC_FAN_CARD_CONFIGS,
     "required_entities": {},
