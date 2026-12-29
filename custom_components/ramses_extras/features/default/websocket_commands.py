@@ -78,13 +78,23 @@ async def ws_get_enabled_features(
                     default_poll_ms
                 )
 
-        connection.send_result(
-            msg["id"],
-            {
-                "enabled_features": enabled_features,
-                "options": options_payload,
-            },
-        )
+        result: dict[str, Any] = {
+            "enabled_features": enabled_features,
+            "options": options_payload,
+        }
+        if config_entry is not None:
+            entry_options = getattr(config_entry, "options", {})
+            frontend_log_level_raw = entry_options.get("frontend_log_level")
+            if isinstance(frontend_log_level_raw, str) and frontend_log_level_raw:
+                frontend_log_level = frontend_log_level_raw
+            else:
+                frontend_log_level = (
+                    "debug" if bool(entry_options.get("debug_mode")) else "info"
+                )
+            result["frontend_log_level"] = frontend_log_level
+            result["debug_mode"] = frontend_log_level == "debug"
+
+        connection.send_result(msg["id"], result)
 
     except Exception as err:
         _LOGGER.error("Failed to get enabled features: %s", err)
