@@ -30,8 +30,8 @@
         },
         "sections": {
           "heating_control": {
-            "name": "Wat te tonen van Heating Control",
-            "description": "Alleen zolang Heating Control aan staat.",
+            "name": "Wat te tonen van Heating Configuration",
+            "description": "Alleen zolang Heating Configuration aan staat.",
             "data": {
               "heating_control_page": "Pagina Heating in de RAMSES RF UI",
               "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
@@ -56,12 +56,12 @@
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
           "feature_hello_world": "Feature: Hello World",
-          "feature_co2_control": "Feature: CO2 Control",
+          "feature_co2_control": "Feature: CO2 Configuration",
           "feature_sensor_control": "Feature: FAN Configuratie",
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
           "feature_floorplan_helper": "Functie: Floorplan Helper",
-          "feature_heating_control": "Functie: Heating Control"
+          "feature_heating_control": "Functie: Heating Configuration"
         }
       },
       "enable_features": {
@@ -69,7 +69,7 @@
         "description": "{info}"
       },
       "feature_heating_control": {
-        "title": "Heating Control",
+        "title": "Heating Configuration",
         "description": "{info}",
         "data": {
           "heating_control_page": "Pagina Heating in de RAMSES RF UI",
@@ -156,7 +156,7 @@
       "description": "Configureer geavanceerde ventilatorkaart instellingen en bediening"
     },
     "feature_co2_control": {
-      "title": "CO2 Controle Configuratie",
+      "title": "CO2 Configuratie",
       "description": "Configureer CO2-gestuurde ventilatie automatisering en prioriteitslogica"
     },
     "feature_hello_world": {

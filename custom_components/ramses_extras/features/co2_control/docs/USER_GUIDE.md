@@ -5,7 +5,7 @@
 ### 1. Enable the feature
 
 1. Go to **Settings → Devices & Services → Ramses Extras**
-2. Click **Configure** → **CO2 Control**
+2. Click **Configure** → **CO2 Configuration**
 3. Select the FAN devices you want CO2 control on
 4. Click **Submit**
 

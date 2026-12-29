@@ -957,16 +957,38 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         </button></div>`;
   }
 
+  /** A feature that is on, and is only a card for the dashboards. */
+  _cardBox({ id, name }) {
+    return `<div class="box-place" data-card-only="${esc(id)}">
+        <div class="behind" aria-hidden="true" inert>${EXAMPLES[id].page(
+          this._hass,
+        )}</div>
+        <div class="box still">
+          <span class="box-head">${outline(featureIcon(id))}<span>${esc(
+            name,
+          )}</span></span>
+          <span class="box-row"><span>No settings here, just use the card</span></span>
+          <span class="box-row"><span>On a Home Assistant dashboard: Add card, then ${esc(
+            name,
+          )}</span></span>
+        </div></div>`;
+  }
+
   _overviewPage() {
     if (this._treeError) return `<div class="error">${esc(this._treeError)}</div>`;
     if (!this._hass || !Array.isArray(this._tree?.systems))
       return `<p class="empty">Loading…</p>`;
     const parts = this._parts().filter((part) => part.id !== "overview");
     const some = parts.some((part) => COMPONENTS.includes(part.id));
+    const cards = (this._tree.features ?? []).filter(
+      ({ id, enabled }) => enabled && EXAMPLES[id]?.card,
+    );
     return `<div class="overview ${some ? "" : "alone"} ${
       this._perRow === PER_ROW[0] ? "" : `per-row per-${this._perRow}`
     }">${perRowSwitch("Cards", "data-per-row", PER_ROW, this._perRow)}
-        <div class="boxes">${parts.map((part) => this._box(part)).join("")}</div>
+        <div class="boxes">${parts.map((part) => this._box(part)).join("")}${cards
+          .map((feature) => this._cardBox(feature))
+          .join("")}</div>
         ${this._moreFeatures(some)}</div>${this._chooseDialog()}`;
   }
 
@@ -1259,7 +1281,8 @@ const STYLE = `${EXAMPLE_STYLE}${DESCRIBED_STYLE}
     text-shadow: 0 0 3px var(--card-background-color),
       0 0 3px var(--card-background-color), 0 0 6px var(--card-background-color);
   }
-  .box:hover { border-color: var(--primary-color); }
+  .box:not(.still):hover { border-color: var(--primary-color); }
+  .box.still { cursor: default; }
   .box.bad { border-color: var(--error-color, #db4437); }
   .overview { max-width: 1400px; margin: 0 auto; }
   .overview .phone-cols {

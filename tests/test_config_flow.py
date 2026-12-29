@@ -165,14 +165,14 @@ class TestRamsesExtrasOptionsFlowHandler:
             assert offered == set(AVAILABLE_FEATURES) - set(always_on)
             assert key.default() == ["heating_control"]
             text = form["description_placeholders"]["info"]
-            assert "**Heating Control**" in text
+            assert "**Heating Configuration**" in text
             assert "RAMSES RF UI" not in text
 
             # Everything off: what is always on stays
             result = await flow.async_step_features({"features": []})
         assert result["step_id"] == "confirm"
         info = result["description_placeholders"]["info"]
-        assert "- Heating Control (heating_control): DISABLED" in info
+        assert "- Heating Configuration (heating_control): DISABLED" in info
         assert "ramses_rf_ui" not in info
         staged = flow._pending_data["enabled_features_new"]
         assert {name for name, on in staged.items() if on} == set(always_on)
@@ -242,9 +242,10 @@ class TestRamsesExtrasOptionsFlowHandler:
             # Only what changes, also on a new install
             assert "RAMSES RF UI (" not in info
             assert (
-                "- Heating Control (heating_control): ENABLED\n"
-                "- Heating Control, page in the RAMSES RF UI: DISABLED\n"
-                "- Heating Control, card for Home Assistant dashboards: ENABLED\n\n"
+                "- Heating Configuration (heating_control): ENABLED\n"
+                "- Heating Configuration, page in the RAMSES RF UI: DISABLED\n"
+                "- Heating Configuration, card for Home Assistant dashboards: "
+                "ENABLED\n\n"
             ) in info
             await flow.async_step_confirm({})
         saved = update.call_args.kwargs
@@ -285,7 +286,7 @@ class TestRamsesExtrasOptionsFlowHandler:
                 }
             )
             info = confirm["description_placeholders"]["info"]
-            line = "- Heating Control, dashboard in Home Assistant: DISABLED"
+            line = "- Heating Configuration, dashboard in Home Assistant: DISABLED"
             assert f"Feature changes:\n{line}\n\n" in info
             await flow.async_step_confirm({})
         saved = update.call_args.kwargs
@@ -305,7 +306,7 @@ class TestRamsesExtrasOptionsFlowHandler:
                 {"features": ["hvac_fan_card"], **off}
             )
             info = confirm["description_placeholders"]["info"]
-            assert "Heating Control, page" not in info
+            assert "Heating Configuration, page" not in info
             await flow.async_step_confirm({})
         assert "heating_control_page" not in update.call_args.kwargs["options"]
 

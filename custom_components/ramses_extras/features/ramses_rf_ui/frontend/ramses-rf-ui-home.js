@@ -1061,17 +1061,25 @@ export const label = (hass, stateObj, attr, value) => {
 };
 
 /**
- * A select for the controller's mode (hvac_mode) or preset
- * (preset_mode); changing it calls the climate action.
+ * The controller's mode (hvac_mode) or preset (preset_mode). A list to
+ * change it where the heating is controlled (the dashboard card), else only
+ * its value: the page of the panel is for the setup.
  */
-const climateSelect = (hass, c, kind) => {
+const climateStat = (hass, c, kind, control) => {
   const hvac = kind === "hvac";
   const current = hvac ? c?.state : c?.attributes?.preset_mode;
   const options =
     (hvac ? c?.attributes?.hvac_modes : c?.attributes?.preset_modes) ?? [];
   const title = hvac ? "Mode" : "Preset";
-  if (!c || isNone(c.state) || !options.length) {
-    return `<div class="stat"><span>${NONE}</span><small>${title}</small></div>`;
+  const known = c && !isNone(c.state) && options.length;
+  if (!known || !control) {
+    const text =
+      known && !isNone(current)
+        ? esc(label(hass, c, hvac ? null : "preset_mode", current))
+        : NONE;
+    return `<div class="stat"><span class="${
+      known ? "mode-text" : ""
+    }">${text}</span><small>${title}</small></div>`;
   }
   const opts = options
     .map(
@@ -1196,8 +1204,8 @@ const systemCard = (hass, sys, opts = {}) => {
           ${name.includes(sys.id) ? "" : `<div class="muted mono">${esc(sys.id)}</div>`}
         </div>
         <div class="stats">
-          ${climateSelect(hass, c, "hvac")}
-          ${climateSelect(hass, c, "preset")}
+          ${climateStat(hass, c, "hvac", opts.control)}
+          ${climateStat(hass, c, "preset", opts.control)}
           <div class="stat"><span>${heatingZones} / ${sys.zones.length}</span><small>Zones heating</small></div>
         </div>
       </div>
@@ -2929,6 +2937,7 @@ export const HOME_STYLE = `
     background: var(--card-background-color); color: var(--primary-text-color);
   }
   .mode-select:disabled { cursor: progress; }
+  .stat .mode-text { font-size: 15px; text-align: right; }
   .dtype {
     font: 600 11px var(--ha-font-family-code, monospace);
     padding: 2px 6px; border-radius: 4px;

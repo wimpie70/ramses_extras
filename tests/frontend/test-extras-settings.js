@@ -36,7 +36,7 @@ const ADVANCED = 'Advanced Settings';
 const FAN = 'Hvac Fan Card';
 const SPEED = 'max_speed';
 const FEATURES = 'Enable/Disable Features';
-const HEATING = 'Heating Control';
+const HEATING = 'Heating Configuration';
 const OTHER_OPTIONS = ['config', 'packet_log'];
 /** What the backend says is in each group, as far as it is on. */
 const GROUPS = {
@@ -70,7 +70,7 @@ let small;
 const FEATURE_OPTIONS = [
   { value: 'hvac_fan_card', label: 'HVAC Fan Card - Advanced fan card' },
   { value: 'ramses_debugger', label: 'Ramses Debugger - Traffic analyser' },
-  { value: 'heating_control', label: 'Heating Control - Heating and its dashboard card' },
+  { value: 'heating_control', label: 'Heating Configuration - Heating and its dashboard card' },
   { value: 'device_simulator', label: 'Device Simulator - Simulate devices' },
 ];
 const field = (name, value, more = {}) => ({ name, optional: true, default: value, ...more });
@@ -589,7 +589,7 @@ describe('The list of the settings', () => {
       test('and asks what to show of the heating', async () => {
         await open();
         await click(turn(HEAT));
-        expect(words($('.dialog h2'))).toBe('Turn on Heating Control');
+        expect(words($('.dialog h2'))).toBe('Turn on Heating Configuration');
         expect(ticks().map((el) => words(el.parentElement))).toEqual(PART_NAMES);
         expect(ticks().map((el) => el.checked)).toEqual([true, true, true]);
         expect(on.has(HEAT)).toBe(false);
@@ -731,7 +731,7 @@ describe('The list of the settings', () => {
         down = ['ramses_extras'];
         await open();
         await click(turn(HEAT));
-        expect(words(problem())).toBe('Heating Control: Entry not loaded');
+        expect(words(problem())).toBe('Heating Configuration: Entry not loaded');
         expect(turn(HEAT).disabled).toBe(false);
         expect(on.has(HEAT)).toBe(false);
 
@@ -1221,8 +1221,8 @@ describe('The features', () => {
     await openPage();
     const all = [FEATURES, ADVANCED, FAN, HEATING, DEBUGGER, 'cc config', 'cc packet_log'];
     press(DEBUGGER);
-    press('CO2 Control');
-    expect(listed()).toEqual(['CO2 Control: off on', `${DEBUGGER}: on off`]);
+    press('CO2 Configuration');
+    expect(listed()).toEqual(['CO2 Configuration: off on', `${DEBUGGER}: on off`]);
     expect(words(button('Save'))).toBe('Save 2 changes');
     expect(labels()).toEqual(all);
     expect(sent).toEqual([]);
@@ -1240,7 +1240,7 @@ describe('The features', () => {
     expect(said()).toBe('Saved.');
     expect(listed()).toEqual([]);
     expect(labels()).not.toContain(DEBUGGER);
-    expect(labels()).toContain('CO2 Control');
+    expect(labels()).toContain('CO2 Configuration');
     expect(tick(DEBUGGER).checked).toBe(false);
 
     await pressBar('Undo');
@@ -1258,7 +1258,7 @@ describe('The features', () => {
     await openPage();
     const row = partsRow();
     expect(row.previousElementSibling.contains(tick(HEATING))).toBe(true);
-    expect(row.getAttribute('aria-label')).toBe('What to show of Heating Control');
+    expect(row.getAttribute('aria-label')).toBe('What to show of Heating Configuration');
     expect(row.hidden).toBe(false);
     expect(PART_NAMES.map((name) => tick(name).checked)).toEqual([true, false, true]);
     expect(row.scrollIntoView).not.toHaveBeenCalled();

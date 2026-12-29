@@ -991,6 +991,30 @@ describe('The features that are off', () => {
     expect(tick()).toBeNull();
   });
 
+  test('of which one is only a card: a box says so once it is on', async () => {
+    const card = () => $('[data-card-only]');
+    await open();
+    expect(card()).toBeNull();
+    expect(example('device_status_card').querySelector('[data-turn-on]')).not.toBeNull();
+
+    setFeatures('device_status_card', 'hello_world');
+    await open();
+    expect($$('[data-card-only]')).toHaveLength(1);
+    expect(card().dataset.cardOnly).toBe('device_status_card');
+    expect(words(card().querySelector('.box'))).toBe(
+      'Ramses Device Status Card No settings here, just use the card ' +
+        'On a Home Assistant dashboard: Add card, then Ramses Device Status Card'
+    );
+    expect(examples()).not.toContain('device_status_card');
+    // Nothing to open or to press, also not in the picture behind it.
+    expect(card().querySelector('.box').matches('button, [data-tab]')).toBe(false);
+    expect(card().querySelectorAll('.box :is(a, button)')).toHaveLength(0);
+    expect(card().querySelector('.behind[inert][aria-hidden="true"]')).not.toBeNull();
+    // Also with the examples hidden.
+    await setTick(false);
+    expect(card()).not.toBeNull();
+  });
+
   test('look like the real ones, with a house that is not there', async () => {
     await open();
     expect(example('heating_control').querySelectorAll('.system .zone').length).toBe(2);

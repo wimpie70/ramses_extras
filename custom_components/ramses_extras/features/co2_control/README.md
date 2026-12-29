@@ -72,7 +72,7 @@ behind a valve get air exactly when their sensors say they need it.
 ### Enable CO2 control
 
 1. Navigate to **Settings → Devices & Services → Ramses Extras**
-2. Click **Configure** → **CO2 Control**
+2. Click **Configure** → **CO2 Configuration**
 3. Select the FAN devices to enable it for
 4. Adjust the settings (below)
 

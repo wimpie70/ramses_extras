@@ -286,7 +286,8 @@ const floorplan = () => `<svg class="ex-plan" viewBox="0 0 400 250">${[
 /**
  * By the id of the feature, in the order they are shown: its page, whether it
  * is only of use with a fan, and whether it asks something when it is turned
- * on, so that this is done in the settings.
+ * on, so that this is done in the settings. A `card` is all there is of it:
+ * it has no page in the panel and no settings.
  */
 export const EXAMPLES = {
   heating_control: { page: (hass) => renderHome(hassOf(hass), HEATING) },
@@ -295,7 +296,7 @@ export const EXAMPLES = {
   co2_control: { page: ventilation(CO2), fan: true },
   temp_control: { page: ventilation(TEMPERATURE), fan: true },
   sensor_control: { page: fanMap, fan: true },
-  device_status_card: { page: deviceStatus },
+  device_status_card: { page: deviceStatus, card: true },
   floorplan_helper: { page: floorplan },
   ramses_debugger: { page: log },
   device_simulator: { page: simulator, asks: true },

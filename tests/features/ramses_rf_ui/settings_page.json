@@ -48,7 +48,7 @@
     },
     {
       "id": "co2_control",
-      "name": "CO2 Control",
+      "name": "CO2 Configuration",
       "description": "CO2-based ventilation control with multi-zone monitoring",
       "on": false,
       "parts": [],
@@ -80,7 +80,7 @@
     },
     {
       "id": "heating_control",
-      "name": "Heating Control",
+      "name": "Heating Configuration",
       "description": "Heating and its dashboard card",
       "on": false,
       "parts": ["heating_control_page", "ramses_rf_ui_card", "heating_control_dashboard"],

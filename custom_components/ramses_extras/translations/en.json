@@ -30,8 +30,8 @@
         },
         "sections": {
           "heating_control": {
-            "name": "What to show of Heating Control",
-            "description": "Only while Heating Control is on.",
+            "name": "What to show of Heating Configuration",
+            "description": "Only while Heating Configuration is on.",
             "data": {
               "heating_control_page": "Heating page in the RAMSES RF UI",
               "ramses_rf_ui_card": "Heating card for Home Assistant dashboards",
@@ -56,13 +56,13 @@
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
           "feature_hello_world": "Feature: Hello World",
-          "feature_co2_control": "Feature: CO2 Control",
+          "feature_co2_control": "Feature: CO2 Configuration",
           "feature_sensor_control": "Feature: FAN Configuration",
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
           "feature_device_simulator": "Feature: Device Simulator",
           "feature_floorplan_helper": "Feature: Floorplan Helper",
-          "feature_heating_control": "Feature: Heating Control"
+          "feature_heating_control": "Feature: Heating Configuration"
         }
       },
       "device_simulator_warning": {
@@ -101,7 +101,7 @@
         }
       },
       "feature_heating_control": {
-        "title": "Heating Control",
+        "title": "Heating Configuration",
         "description": "{info}",
         "data": {
           "heating_control_page": "Heating page in the RAMSES RF UI",
@@ -180,7 +180,7 @@
         "description": "Configure advanced fan card settings and controls"
       },
       "feature_co2_control": {
-        "title": "CO2 Control Configuration",
+        "title": "CO2 Configuration",
         "description": "Configure CO2-driven ventilation automation and priority logic"
       },
       "feature_hello_world": {

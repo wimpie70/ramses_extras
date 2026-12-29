@@ -54,7 +54,7 @@ async def test_step_shows_what_is_saved() -> None:
             CARD: card,
             DASHBOARD: dashboard,
         }
-        assert "Heating Control" in form["description_placeholders"]["info"]
+        assert "Heating Configuration" in form["description_placeholders"]["info"]
         flow._refresh_config_entry.assert_called_once_with(flow.hass)
 
 
@@ -125,7 +125,7 @@ def test_the_texts() -> None:
         sections = steps["features"]["sections"]
         assert sections["heating_control"]["data"] == settings
         menu = steps["main_menu"]["menu_options"]
-        assert menu["feature_heating_control"].endswith(": Heating Control")
+        assert menu["feature_heating_control"].endswith(": Heating Configuration")
         assert "ramses_rf_ui_sidebar" not in text
         assert "feature_ramses_rf_ui" not in text
 
@@ -137,4 +137,4 @@ def test_the_feature() -> None:
     # Assert
     assert feature == {"feature_name": DOMAIN}
     assert FEATURE_DEFINITION["feature_id"] == DOMAIN
-    assert AVAILABLE_FEATURES[DOMAIN]["name"] == "Heating Control"
+    assert AVAILABLE_FEATURES[DOMAIN]["name"] == "Heating Configuration"
