@@ -980,14 +980,16 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _rows(part) {
     const tree = this._tree;
     let rows;
-    if (part.contribution && part.overviewRows)
-      rows = contributionValue(part.overviewRows, this._hass, tree) ?? [];
+    if (part.contribution)
+      rows = part.overviewRows
+        ? (contributionValue(part.overviewRows, this._hass, tree) ?? [])
+        : [];
     else if (part.id === "heating")
       rows = heatingRows(this._hass, tree, this._small);
     else if (part.id === "devices") rows = this._deviceRows();
     else if (part.id === "ventilation")
       rows = ventilationRows(this._hass, tree.ventilation, this._small);
-    else {
+    else if (part.id === "gateways") {
       rows = gatewayRows(this._hass, tree.gateways ?? [], this._wait.waiting);
       const scanned = this._scannedGateways();
       const wrong = scanned.flatMap((d) => problems(d).map(([label]) => label));
@@ -995,7 +997,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         rows.push(["Health", [...new Set(wrong)].join(", "), "warn"]);
       const isNew = scanned.filter((d) => d.status === "new");
       if (isNew.length) rows.push(["New gateways", String(isNew.length), "new"]);
-    }
+    } else rows = [];
     const missing = part.id === "heating" ? this._missingFaked().length : 0;
     if (missing)
       rows.push(["Faked sensors not detected", String(missing), "bad"]);

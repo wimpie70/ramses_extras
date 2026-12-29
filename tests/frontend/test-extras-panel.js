@@ -1717,6 +1717,11 @@ describe('The Device Simulator contribution', () => {
     create.mockRestore();
   });
 
+  test('its overview box does not fall back to gateway rows', async () => {
+    await open();
+    expect(rows('Simulator')).toEqual([]);
+  });
+
   test('a contribution with one page does not repeat it as a second tab level', async () => {
     const part = simulatorPanelModule.panelContribution.parts[0];
     window.ramsesExtras.featureModules['device_simulator/panel-contribution.js'] = {

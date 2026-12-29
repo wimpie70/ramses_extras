@@ -506,9 +506,6 @@ class RamsesEntityRegistry:
         icons and examples before those features are on.
         """
         for feature_name in feature_names:
-            with self._lock:
-                if feature_name in self._panel_settings:
-                    continue
             try:
                 module = importlib.import_module(
                     f"custom_components.ramses_extras.features.{feature_name}.const"

@@ -234,6 +234,15 @@ def test_load_panel_settings_metadata_without_loading_feature(registry):
     assert registry.get_all_switch_configs() == {}
 
 
+def test_panel_example_metadata_is_loaded_for_an_enabled_feature(registry):
+    """Enabled-feature loading must not hide its presentation-only example."""
+    registry.load_feature_definitions("heating_control", "unused")
+    registry.load_panel_settings_metadata(["heating_control"])
+
+    assert registry.get_panel_settings()[0]["feature_id"] == "heating_control"
+    assert registry.get_panel_examples()[0]["feature_id"] == "heating_control"
+
+
 def test_every_switchable_feature_has_a_deployed_panel_example(registry):
     """Feature example manifests point at files in their own folders."""
     registry.load_panel_settings_metadata(list(AVAILABLE_FEATURES))
