@@ -1690,6 +1690,10 @@ Feature-owned panel metadata uses the same boundary:
   templates, trigger templates, knob templates, knob kind and knob title.
   The backend resolves those templates per fan and sends them as data; the
   shared renderer does not hardcode control-feature entity names or labels.
+  When a control posts fan-speed demands belonging to an area, it exposes
+  that linkage as demand metadata (`trigger_area_id`, or `trigger_area_ids`
+  for several). The shell consumes those metadata keys as data and does not
+  parse feature-specific `source_id` encodings.
 - `ventilation_areas` declares a feature-owned provider for area rows in
   the shared fan summary. The provider receives `hass` and the fan id and
   returns area dictionaries tagged with `feature_id`. The declaration may

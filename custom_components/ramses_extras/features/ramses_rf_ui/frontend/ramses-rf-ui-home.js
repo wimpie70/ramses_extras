@@ -1559,11 +1559,11 @@ const controlRows = (hass, fan) =>
 
 /**
  * The keys that mark an area as a trigger of what the fan does now:
- * the sources of the arbiter's active demands — an overrun slot is
- * "humidity_overrun:<area key>" — plus the trigger attributes of the
- * control features' status entities, the same attributes the fan card
- * reads. Boost demands themselves carry no area linkage, so without
- * these attributes a triggering area would never highlight.
+ * the sources of the arbiter's active demands, their feature-owned
+ * trigger metadata, plus the trigger attributes of the control features'
+ * status entities, the same attributes the fan card reads. Boost demands
+ * themselves carry no area linkage, so without these data a triggering
+ * area would never highlight.
  */
 const triggerKeys = (hass, fan) => {
   const keys = new Set();
@@ -1575,8 +1575,9 @@ const triggerKeys = (hass, fan) => {
   };
   for (const d of fan.control?.active_demands ?? []) {
     add(d.source_id);
-    const m = /^humidity_overrun:(.+)$/.exec(d.source_id ?? "");
-    if (m) add(m[1]);
+    const metadata = d.metadata ?? {};
+    add(metadata.trigger_area_id);
+    addList(metadata.trigger_area_ids);
   }
   const attrsOf = (prefix) => fanPrefixed(hass, fan, prefix)?.attributes ?? {};
   const triggerPrefixes = (fan.control_rows ?? []).flatMap(

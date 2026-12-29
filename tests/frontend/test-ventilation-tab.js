@@ -894,7 +894,7 @@ describe('area trigger highlighting and disabled areas', () => {
     expect(box.textContent).toContain('20.5');
   });
 
-  test('highlights via an overrun demand slot naming the area', () => {
+  test('highlights via feature-owned demand trigger metadata', () => {
     const [f, h] = fanWithArea(
       {},
       {
@@ -906,6 +906,7 @@ describe('area trigger highlighting and disabled areas', () => {
               source_id: 'humidity_overrun:potstal',
               requested_speed: 'fan_medium',
               reason: 'humidity_overrun',
+              metadata: { trigger_area_id: 'potstal' },
             },
           ],
         },

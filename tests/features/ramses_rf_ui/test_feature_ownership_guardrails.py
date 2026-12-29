@@ -26,3 +26,15 @@ def test_shell_does_not_name_switchable_features() -> None:
             if feature_id in text:
                 violations.append(f"{path.relative_to(RF_UI_ROOT)}: {feature_id}")
     assert violations == []
+
+
+def test_shell_does_not_know_feature_internal_demand_encoding() -> None:
+    """Feature-owned automation internals stay outside shell rendering."""
+    violations = []
+    for path in RF_UI_ROOT.rglob("*"):
+        if path.suffix not in SOURCE_SUFFIXES or "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "humidity_overrun" in text:
+            violations.append(f"{path.relative_to(RF_UI_ROOT)}: humidity_overrun")
+    assert violations == []
