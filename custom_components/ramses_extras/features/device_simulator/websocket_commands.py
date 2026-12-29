@@ -79,6 +79,7 @@ if TYPE_CHECKING:
     from .system_config import ConfigProfileStore
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/clear_messages",
@@ -315,6 +316,7 @@ def _get_db(hass: HomeAssistant) -> DeviceDatabase | None:
     return cast("DeviceDatabase | None", registry.get("device_simulator_db"))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/status",
@@ -350,6 +352,7 @@ def ws_get_status(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/devices",
@@ -383,6 +386,7 @@ def ws_get_devices(
     connection.send_result(msg["id"], {"devices": result})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/active_devices",
@@ -416,6 +420,7 @@ def ws_get_active_devices(
     connection.send_result(msg["id"], {"devices": result})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/activate",
@@ -451,6 +456,7 @@ def ws_activate_device(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/silence",
@@ -473,6 +479,7 @@ def ws_silence_device(
     connection.send_result(msg["id"], {"success": True})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/resume_devices",
@@ -513,6 +520,7 @@ def ws_resume_devices(
     connection.send_result(msg["id"], {"success": True, "resumed": "all"})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/silence_devices",
@@ -567,6 +575,7 @@ async def ws_silence_devices(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -739,6 +748,7 @@ async def ws_discover_capabilities(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/conversations",
@@ -771,6 +781,7 @@ def ws_get_conversations(
     connection.send_result(msg["id"], {"conversations": result})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "device_simulator/messages",
@@ -795,6 +806,7 @@ def ws_get_messages(
     connection.send_result(msg["id"], {"messages": messages})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/get_messages",
@@ -826,6 +838,7 @@ def ws_get_device_messages(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/get_status",
@@ -1003,6 +1016,7 @@ def ws_get_ui_status(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/get_profile_yaml",
@@ -1051,6 +1065,7 @@ def ws_get_profile_yaml(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -1114,6 +1129,7 @@ async def ws_activate_profile_device(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/load_profile",
@@ -1213,6 +1229,7 @@ async def ws_load_profile(
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/delete_profile",
@@ -1258,6 +1275,7 @@ async def ws_delete_profile(
     connection.send_result(msg["id"], {"success": True, "profile": profile_name})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/import_user_log",
@@ -1305,6 +1323,7 @@ async def ws_import_user_log(
         connection.send_error(msg["id"], "import_failed", "Failed to import log")
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {probatio.Required("type"): "ramses_extras/device_simulator/list_saved_playbacks"}
 )
@@ -1323,6 +1342,7 @@ async def ws_list_saved_playbacks(
     connection.send_result(msg["id"], {"success": True, "playbacks": playbacks})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/get_playback_text",
@@ -1349,6 +1369,7 @@ async def ws_get_playback_text(
     connection.send_result(msg["id"], {"success": True, "text": text})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -1377,6 +1398,7 @@ async def ws_delete_saved_playback(
         )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/pause_scenario",
@@ -1403,6 +1425,7 @@ async def ws_pause_scenario(
         )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/resume_scenario",
@@ -1429,6 +1452,7 @@ async def ws_resume_scenario(
         )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/start_scenario",
@@ -1576,6 +1600,7 @@ async def ws_start_scenario(
     connection.send_result(msg["id"], response)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/stop_scenario",
@@ -1727,6 +1752,7 @@ async def _start_load_profile_yaml(
     return result
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/set_device_enabled",
@@ -1781,6 +1807,7 @@ async def ws_set_device_enabled(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -1821,6 +1848,7 @@ def ws_set_autonomous_speed(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/clear_ramses_cache",
@@ -1892,6 +1920,7 @@ async def ws_clear_ramses_cache(
         connection.send_error(msg["id"], "error", str(err))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -1946,6 +1975,7 @@ def ws_set_device_excluded_codes(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/set_auto_answer",
@@ -1997,6 +2027,7 @@ def ws_set_auto_answer(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/set_echo",
@@ -2039,6 +2070,7 @@ def ws_set_echo(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -2085,6 +2117,7 @@ def ws_set_answer_unknown_devices(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/set_preserve_state",
@@ -2124,6 +2157,7 @@ def ws_set_preserve_state(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required(
@@ -2193,6 +2227,7 @@ async def ws_set_heartbeat_timeout_scale(
         )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/get_rf_config",
@@ -2235,6 +2270,7 @@ def ws_get_rf_config(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/subscribe_devices",
@@ -2307,6 +2343,7 @@ def ws_subscribe_devices(
     connection.subscriptions[msg["id"]] = unsubscribe
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/subscribe_scenarios",
@@ -2352,6 +2389,7 @@ def ws_subscribe_scenarios(
     connection.subscriptions[msg["id"]] = unsubscribe
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "ramses_extras/device_simulator/subscribe_messages",

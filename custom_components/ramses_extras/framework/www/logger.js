@@ -30,6 +30,22 @@ const _shouldLog = (level) => {
   return requested <= current;
 };
 
+/** Apply a backend-provided frontend log level to window.ramsesExtras. */
+export const applyFrontendLogLevel = (payload) => {
+  const root = _getRoot();
+  if (!root) {
+    return;
+  }
+  root.ramsesExtras = root.ramsesExtras || {};
+  if (typeof payload?.frontend_log_level === 'string' && payload.frontend_log_level) {
+    root.ramsesExtras.frontendLogLevel = payload.frontend_log_level;
+    root.ramsesExtras.debug = payload.frontend_log_level === 'debug';
+  } else if (typeof payload?.debug_mode === 'boolean') {
+    root.ramsesExtras.debug = payload.debug_mode;
+    root.ramsesExtras.frontendLogLevel = payload.debug_mode ? 'debug' : 'info';
+  }
+};
+
 export const debug = (...args) => {
   if (typeof console === 'undefined') {
     return;

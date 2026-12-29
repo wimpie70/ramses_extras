@@ -121,6 +121,33 @@ async def test_ws_get_enabled_features_config_entry_fallback(connection):
         {
             "enabled_features": {"default": True},
             "options": {"ramses_debugger_default_poll_ms": 1234},
+            "frontend_log_level": "info",
+            "debug_mode": False,
+        },
+    )
+
+
+async def test_ws_get_enabled_features_includes_frontend_log_level(connection):
+    hass = MagicMock()
+    hass.data = {
+        DOMAIN: {
+            "config_entry": MagicMock(
+                data={"enabled_features": {"default": True}},
+                options={"frontend_log_level": "debug"},
+            )
+        }
+    }
+
+    msg = {"id": 1, "type": "ramses_extras/default/get_enabled_features"}
+    await ws_get_enabled_features(hass, connection, msg)
+
+    connection.send_result.assert_called_with(
+        1,
+        {
+            "enabled_features": {"default": True},
+            "options": {},
+            "frontend_log_level": "debug",
+            "debug_mode": True,
         },
     )
 
@@ -147,6 +174,8 @@ async def test_ws_get_enabled_features_nested_options_fallback(connection):
         {
             "enabled_features": {"sensor_control": True},
             "options": {},
+            "frontend_log_level": "info",
+            "debug_mode": False,
         },
     )
 
