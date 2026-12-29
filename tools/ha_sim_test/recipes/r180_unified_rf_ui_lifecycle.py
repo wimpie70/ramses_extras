@@ -409,7 +409,7 @@ class R180UnifiedRfUiLifecycle(Recipe):
         status, contribution_js = _ha_get(ctx.token, _DEBUGGER_CONTRIBUTION_URL)
         ctx.check(
             "debugger panel contribution module is deployed",
-            status == 200 and "panelContribution" in contribution_js,
+            status == 200 and "createPanelContribution" in contribution_js,
             f"HTTP {status}, {len(contribution_js)} bytes",
         )
         status, example_js = _ha_get(ctx.token, _HEATING_EXAMPLE_URL)
