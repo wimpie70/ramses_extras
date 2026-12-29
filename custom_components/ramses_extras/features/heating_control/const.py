@@ -14,6 +14,8 @@ and looks whether this one is. The faked sensors go on sending without it.
 
 from typing import Any, Final
 
+from .settings import CONTRIBUTION
+
 DOMAIN: Final = "heating_control"
 
 # The feature creates no entities, cards or websocket commands itself.
@@ -24,6 +26,7 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "number_configs": {},
     "boolean_configs": {},
     "device_entity_mapping": {},
+    "settings_contribution": CONTRIBUTION,
     "websocket_commands": {},
     "card_configs": [],
     "required_entities": {},

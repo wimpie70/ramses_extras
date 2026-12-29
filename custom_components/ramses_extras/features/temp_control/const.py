@@ -13,6 +13,8 @@ from typing import Any
 
 from homeassistant.helpers.entity import EntityCategory
 
+from ...framework.helpers.config.settings import Contribution, Section
+
 FEATURE_ID = "temp_control"
 
 TEMP_CONTROL_SWITCH_CONFIGS: dict[str, dict[str, Any]] = {
@@ -98,6 +100,11 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "select_configs": TEMP_CONTROL_SELECT_CONFIGS,
     "boolean_configs": TEMP_CONTROL_BOOLEAN_CONFIGS,
     "device_entity_mapping": TEMP_CONTROL_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": Contribution(
+        sections=(
+            Section(step_id="feature_temp_control", group="ventilation", order=40),
+        ),
+    ),
     "websocket_commands": TEMP_CONTROL_WEBSOCKET_COMMANDS,
     "required_entities": {
         "switch": ["temp_control"],

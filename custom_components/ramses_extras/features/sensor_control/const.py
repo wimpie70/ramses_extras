@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...framework.helpers.config.settings import Contribution, Section, SectionGroup
+
 DOMAIN = "sensor_control"
 
 # Feature identification
@@ -104,6 +106,12 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "number_configs": SENSOR_CONTROL_NUMBER_CONFIGS,
     "boolean_configs": SENSOR_CONTROL_BOOLEAN_CONFIGS,
     "device_entity_mapping": SENSOR_CONTROL_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": Contribution(
+        groups=(SectionGroup(id="ventilation", name="Ventilation", order=20),),
+        sections=(
+            Section(step_id="feature_sensor_control", group="ventilation", order=10),
+        ),
+    ),
     "websocket_commands": SENSOR_CONTROL_WEBSOCKET_COMMANDS,
     "card_configs": SENSOR_CONTROL_CARD_CONFIGS,
 }

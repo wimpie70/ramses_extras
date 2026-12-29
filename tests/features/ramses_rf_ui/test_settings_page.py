@@ -2,6 +2,7 @@
 
 import inspect
 import json
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,17 +16,17 @@ from custom_components.ramses_extras.const import (
     AVAILABLE_FEATURES,
     FEATURE_PARTS,
 )
+from custom_components.ramses_extras.features.co2_control import const as co2_const
 from custom_components.ramses_extras.features.ramses_rf_ui import (
     websocket_commands,
 )
-from custom_components.ramses_extras.framework.helpers.config import settings
-from custom_components.ramses_extras.framework.helpers.config.general import (
-    SECTION as GENERAL,
-)
 from custom_components.ramses_extras.framework.helpers.config.settings import (
+    Contribution,
+    Section,
+    SectionGroup,
     Setting,
-    async_section,
-    menu_steps,
+    async_contributions,
+    grouped_steps,
 )
 
 # What the tests of the page itself get: see test-extras-settings.js.
@@ -95,6 +96,11 @@ def _values(described: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _steps(described: dict[str, Any]) -> dict[str, list[str]]:
+    """Return the steps to pick from, by the name of their group."""
+    return {group["name"]: group["steps"] for group in described["groups"]}
+
+
 @pytest.fixture(autouse=True)
 def _nothing_on_disk() -> Any:
     """Leave the cards and the device registry alone."""
@@ -136,24 +142,30 @@ async def test_described_as_stored() -> None:
     }
     assert not {f["id"] for f in described["features"]} & set(ALWAYS_ON_FEATURES)
     # Also one that is only in the options flow
-    assert described["menu"] == [
-        "features",
-        "advanced_settings",
-        "feature_co2_control",
-        "feature_ramses_debugger",
-    ]
+    assert _steps(described) == {
+        "Extras Configuration": ["features", "advanced_settings"],
+        # The group is of a feature that is off
+        "Ventilation": ["feature_co2_control"],
+        "Debugger": ["feature_ramses_debugger"],
+    }
 
 
-async def test_every_setting_is_in_a_sentence_once() -> None:
+async def test_groups_have_settings_of_their_section() -> None:
     # Act
     described = await _House().described()
 
     # Assert
     for section in described["sections"].values():
-        text = " ".join(section["sentences"])
-        for setting in section["settings"]:
-            assert text.count(f"{{{setting['key']}}}") == 1
-        assert text.count("{") == len(section["settings"])
+        keys = [setting["key"] for setting in section["settings"]]
+        assert len(set(keys)) == len(keys)
+        grouped = [key for group in section["groups"] for key in group["keys"]]
+        assert len(set(grouped)) == len(grouped)
+        assert set(grouped) < set(keys)
+        for group in section["groups"]:
+            # What it says when it is closed is of its own settings
+            shown = re.findall(r"{(\w+)}", group["summary"])
+            assert shown
+            assert set(shown) <= set(group["keys"])
     # The switches of a feature are the ones that are asked when it is turned on
     parts = {f["id"]: f["parts"] for f in described["features"] if f["parts"]}
     assert parts == {feature: list(names) for feature, names in FEATURE_PARTS.items()}
@@ -232,7 +244,10 @@ async def test_save_features_with_their_options(_nothing_on_disk: AsyncMock) -> 
     assert all(stored[feature] for feature in ALWAYS_ON_FEATURES)
     assert set(stored) == set(AVAILABLE_FEATURES)
     _nothing_on_disk.assert_awaited_once_with(house.hass, stored)
-    assert answer["menu"][2:] == ["feature_heating_control"]
+    assert _steps(answer) == {
+        "Extras Configuration": ["features", "advanced_settings"],
+        "Heating": ["feature_heating_control"],
+    }
 
 
 @pytest.mark.parametrize(
@@ -315,10 +330,11 @@ def test_only_for_administrators(command: str) -> None:
 
 async def test_what_is_stored_and_of_no_use() -> None:
     # Arrange
-    general = {setting.key: setting for setting in GENERAL.settings}
-    section = await async_section(_House().hass, "ramses_debugger")
-    assert section is not None
-    debugger = {setting.key: setting for setting in section.settings}
+    contributions = await async_contributions(_House().hass)
+    general, debugger = (
+        {s.key: s for section in contributions[f].sections for s in section.settings}
+        for f in ("default", "ramses_debugger")
+    )
     hass = _House().hass
 
     for setting, stored, value in (
@@ -337,39 +353,92 @@ async def test_what_is_stored_and_of_no_use() -> None:
         assert setting.value(hass, {setting.key: stored}) == value
 
 
-async def test_a_feature_without_a_description() -> None:
+async def test_a_feature_registers_its_settings() -> None:
+    """Nothing else has to know of it: it can be shown, checked and saved."""
     # Arrange
-    hass = _House().hass
+    house = _House("co2_control")
+    assert "feature_co2_control" not in (await house.described())["sections"]
+    contribution = Contribution(
+        groups=(SectionGroup(id="air", name="Air", order=1),),
+        sections=(
+            Section(
+                step_id="feature_co2_control",
+                group="air",
+                order=1,
+                settings=(
+                    Setting(key="co2_limit", name="Limit", default=800, maximum=2000),
+                ),
+            ),
+        ),
+    )
 
-    # Act and assert
-    assert await async_section(hass, "co2_control") is None
-
-    # Something else that is missing is not the same
-    missing = ModuleNotFoundError("No module named 'x'", name="x")
-    with (
-        patch.object(settings, "async_import_module", AsyncMock(side_effect=missing)),
-        pytest.raises(ModuleNotFoundError),
+    with patch.dict(
+        co2_const.FEATURE_DEFINITION, {"settings_contribution": contribution}
     ):
-        await async_section(hass, "heating_control")
+        # Act
+        described = await house.described()
+        refused = await house.save(options={"co2_limit": 3000})
+        await house.save(options={"co2_limit": 900})
+
+    # Assert
+    assert _values(described)["co2_limit"] == 800
+    assert list(_steps(described)) == ["Air", "Extras Configuration"]
+    assert refused == {"errors": {"co2_limit": "Between 0 and 2000."}}
+    assert house.entry.options == {"co2_limit": 900}
 
 
-def test_menu_steps() -> None:
-    """The features with something to set, in the order they are known in."""
+async def test_groups_of_the_features() -> None:
+    # Arrange
+    contributions = await async_contributions(_House().hass)
     everything = dict.fromkeys(AVAILABLE_FEATURES, True)
-    assert menu_steps({}) == ["features", "advanced_settings"]
-    assert menu_steps(everything) == [
-        "features",
-        "advanced_settings",
-        "feature_humidity_control",
-        "feature_temp_control",
-        "feature_hvac_fan_card",
-        "feature_hello_world",
-        "feature_sensor_control",
-        "feature_co2_control",
-        "feature_ramses_debugger",
-        "feature_heating_control",
-        "feature_floorplan_helper",
+
+    # Act
+    groups = [
+        (group.name, steps) for group, steps in grouped_steps(everything, contributions)
     ]
+
+    # Assert
+    assert groups == [
+        ("Extras Configuration", ["features", "advanced_settings"]),
+        (
+            "Ventilation",
+            [
+                "feature_sensor_control",
+                "feature_hvac_fan_card",
+                "feature_humidity_control",
+                "feature_temp_control",
+                "feature_co2_control",
+            ],
+        ),
+        ("Heating", ["feature_heating_control"]),
+        ("Debugger", ["feature_ramses_debugger"]),
+        ("Other", ["feature_floorplan_helper", "feature_hello_world"]),
+    ]
+    # Those of Ramses Extras itself are there without any feature
+    assert [steps for _, steps in grouped_steps({}, contributions)] == [
+        ["features", "advanced_settings"]
+    ]
+
+
+async def test_every_section_is_in_a_group_and_has_a_step() -> None:
+    """Else it is not shown, or it cannot be opened."""
+    # Act
+    contributions = await async_contributions(_House().hass)
+
+    # Assert
+    sections = [s for c in contributions.values() for s in c.sections]
+    groups = [g.id for c in contributions.values() for g in c.groups]
+    assert len(set(groups)) == len(groups)
+    assert {s.group for s in sections} <= set(groups)
+    for section in sections:
+        assert hasattr(
+            config_flow.RamsesExtrasOptionsFlowHandler,
+            f"async_step_{section.step_id}",
+        )
+    # All that have devices to pick are there
+    steps = {s.step_id for s in sections}
+    for feature_id, feature in AVAILABLE_FEATURES.items():
+        assert not feature["has_device_config"] or f"feature_{feature_id}" in steps
 
 
 def test_describe_each_kind() -> None:
@@ -378,7 +447,7 @@ def test_describe_each_kind() -> None:
 
     # Act and assert: only what a page needs for that kind
     for setting, more in (
-        (Setting(key="a", name="A", default=True), {"words": ("on", "off")}),
+        (Setting(key="a", name="A", default=True), {}),
         (Setting(key="a", name="A", default="", empty="none"), {"empty": "none"}),
         (
             Setting(key="a", name="A", default="x", choices={"x": "X"}),
@@ -386,7 +455,7 @@ def test_describe_each_kind() -> None:
         ),
         (
             Setting(key="a", name="A", default=2, minimum=1, maximum=3),
-            {"minimum": 1, "maximum": 3, "common": (), "unit": "", "factor": 1},
+            {"minimum": 1, "maximum": 3, "unit": "", "factor": 1},
         ),
     ):
         value = setting.default

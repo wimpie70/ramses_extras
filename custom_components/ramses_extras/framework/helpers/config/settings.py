@@ -3,11 +3,14 @@
 #
 """Settings, described once for all the places they are shown in.
 
-A feature with a ``settings.py`` that has a ``SECTION`` describes its settings
-there: what is allowed, the defaults, and the sentences to show them in. Its
-step of the options flow makes its form from it, and so does the settings page
-of the RAMSES RF UI. A feature without one is set in the options flow, also on
-that page.
+A feature registers a ``Contribution`` as ``settings_contribution`` in its
+``FEATURE_DEFINITION``: its sections, and the group each of them is in. Those of
+Ramses Extras itself are of the ``default`` feature, registered in the same way.
+
+A ``Section`` can describe its settings: what is allowed, the defaults, and what
+they are for. Its step of the options flow makes its form from that, and so does
+the settings page of the RAMSES RF UI. One that does not is a form of the options
+flow, also on that page.
 
 Everything is stored in the options of the config entry, by either way.
 """
@@ -15,7 +18,7 @@ Everything is stored in the options of the config entry, by either way.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Final
 
 import probatio
@@ -23,13 +26,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import selector
 from homeassistant.helpers.importlib import async_import_module
 
-from ....const import AVAILABLE_FEATURES, FEATURE_ID_HEATING_CONTROL
+from ....const import ALWAYS_ON_FEATURES, AVAILABLE_FEATURES
 
 type Value = bool | int | str
 type Options = Mapping[str, Any]
-
-# The features with options and no devices to pick for them.
-_WITH_OPTIONS: Final = ("ramses_debugger", FEATURE_ID_HEATING_CONTROL)
 
 _FEATURES: Final = f"{__name__.partition('.framework.')[0]}.features"
 
@@ -43,21 +43,16 @@ class Setting:
     """
 
     key: str
-    # In the list of what is changed, where the sentence is not there.
     name: str
     # A callable when it depends on Home Assistant, or on another option.
     default: Value | Callable[[HomeAssistant, Options], str]
     help: str = ""
-    # In the sentence: a switch that is on and off, and the choices.
-    words: tuple[str, str] = ("on", "off")
     choices: Mapping[str, str] = field(default_factory=dict)
-    # In the sentence: a text that is empty.
+    # What a text that is empty stands for.
     empty: str = ""
     # Of a number, as it is stored.
     minimum: int = 0
     maximum: int = 0
-    # Those to pick from without typing one.
-    common: tuple[int, ...] = ()
     # Shown as so many of this unit: 1500 is 1.5 s with a factor of 1000.
     unit: str = ""
     factor: int = 1
@@ -122,17 +117,26 @@ class Setting:
         if self.choices:
             return {**about, "choices": list(self.choices.items())}
         if self.kind is bool:
-            return {**about, "words": self.words}
+            return about
         if self.kind is int:
             return {
                 **about,
                 "minimum": self.minimum,
                 "maximum": self.maximum,
-                "common": self.common,
                 "unit": self.unit,
                 "factor": self.factor,
             }
         return {**about, "empty": self.empty}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Group:
+    """Settings of a section that are used less: on the page below the others."""
+
+    name: str
+    # What they are set to, in short: a key between braces is its value.
+    summary: str
+    keys: tuple[str, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -141,9 +145,13 @@ class Section:
 
     # The step of the options flow with the same settings.
     step_id: str
-    settings: tuple[Setting, ...]
-    # With the key of a setting between braces where its value goes.
-    sentences: tuple[str, ...]
+    # The id of the group it is in, of any feature, and its place there.
+    group: str
+    order: int
+    # None: they are only in the options flow.
+    settings: tuple[Setting, ...] = ()
+    # The page has these below the settings that are in none, and closed.
+    groups: tuple[Group, ...] = ()
     # Other options that follow from what is changed.
     follow: Callable[[Options], Options] = lambda changed: {}
 
@@ -159,41 +167,68 @@ class Section:
     def describe(self, hass: HomeAssistant, options: Options) -> dict[str, Any]:
         """Return all of it, for the page."""
         return {
-            "sentences": self.sentences,
             "settings": [s.describe(hass, options) for s in self.settings],
+            "groups": [asdict(group) for group in self.groups],
         }
 
 
-def menu_steps(enabled: Mapping[str, Any]) -> list[str]:
-    """Return the steps of the options flow that can be picked, in order.
+@dataclass(frozen=True, kw_only=True)
+class SectionGroup:
+    """What sections are shown together, of one feature or of more."""
+
+    id: str
+    name: str
+    order: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class Contribution:
+    """What a feature has in the settings."""
+
+    sections: tuple[Section, ...]
+    # The groups that are its own; its sections can also be in those of others.
+    groups: tuple[SectionGroup, ...] = ()
+
+
+async def async_contributions(hass: HomeAssistant) -> dict[str, Contribution]:
+    """Return what the features have in the settings, also those that are off."""
+    contributions = {}
+    for feature_id in AVAILABLE_FEATURES:
+        const = await async_import_module(hass, f"{_FEATURES}.{feature_id}.const")
+        if found := const.FEATURE_DEFINITION.get("settings_contribution"):
+            contributions[feature_id] = found
+    return contributions
+
+
+def grouped_steps(
+    enabled: Mapping[str, Any], contributions: Mapping[str, Contribution]
+) -> list[tuple[SectionGroup, list[str]]]:
+    """Return the steps of the options flow that can be picked, by group.
 
     :param enabled: Which features are on.
     :type enabled: Mapping[str, Any]
-    :returns: The ids of the steps: the general ones, then of the features
-        that are on and have something to set.
-    :rtype: list[str]
+    :param contributions: What the features have in the settings.
+    :type contributions: Mapping[str, Contribution]
+    :returns: The groups that are not empty, each with the ids of its steps, all
+        in the order to show them.
+    :rtype: list[tuple[SectionGroup, list[str]]]
     """
-    return [
-        "features",
-        "advanced_settings",
-        *(
-            f"feature_{feature_id}"
-            for feature_id, feature in AVAILABLE_FEATURES.items()
-            if enabled.get(feature_id)
-            and (feature_id in _WITH_OPTIONS or feature.get("has_device_config"))
+    sections = sorted(
+        (
+            section
+            for feature_id, contribution in contributions.items()
+            if enabled.get(feature_id) or feature_id in ALWAYS_ON_FEATURES
+            for section in contribution.sections
         ),
-    ]
-
-
-async def async_section(hass: HomeAssistant, feature_id: str) -> Section | None:
-    """Return how a feature describes its settings, or None when it does not."""
-    name = f"{_FEATURES}.{feature_id}.settings"
-    try:
-        module = await async_import_module(hass, name)
-    except ModuleNotFoundError as err:
-        # Not when something else is missing: that is an error in the feature.
-        if err.name != name:
-            raise
-        return None
-    section: Section = module.SECTION
-    return section
+        key=lambda section: section.order,
+    )
+    # Also of a feature that is off: others can be in its group.
+    groups = sorted(
+        (group for c in contributions.values() for group in c.groups),
+        key=lambda group: group.order,
+    )
+    by_group = (
+        (group, [s.step_id for s in sections if s.group == group.id])
+        for group in groups
+    )
+    return [(group, steps) for group, steps in by_group if steps]

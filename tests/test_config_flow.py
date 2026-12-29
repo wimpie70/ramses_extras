@@ -141,8 +141,11 @@ class TestRamsesExtrasOptionsFlowHandler:
                 result = await flow.async_step_main_menu()
 
             menu = result["menu_options"]
-            assert ("feature_heating_control" in menu) is on
-            assert "feature_ramses_rf_ui" not in menu
+            assert menu == [
+                "features",
+                "advanced_settings",
+                *(["feature_heating_control"] if on else []),
+            ]
             info = result["description_placeholders"]["info"]
             assert f"have {int(on)} features enabled" in info
 

@@ -38,6 +38,13 @@ const SPEED = 'max_speed';
 const FEATURES = 'Enable/Disable Features';
 const HEATING = 'Heating Control';
 const OTHER_OPTIONS = ['config', 'packet_log'];
+/** What the backend says is in each group, as far as it is on. */
+const GROUPS = {
+  'Extras Configuration': ['features', 'advanced_settings'],
+  Ventilation: ['feature_hvac_fan_card', 'feature_co2_control'],
+  Heating: ['feature_heating_control'],
+  Debugger: ['feature_ramses_debugger'],
+};
 const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
 
 let hass;
@@ -90,17 +97,20 @@ const extrasForm = (id) => {
     ];
   return [];
 };
+const groupsNow = () =>
+  Object.entries(GROUPS)
+    .map(([name, steps]) => ({
+      name,
+      steps: steps.filter((s) => !s.startsWith('feature_') || on.has(s.replace('feature_', ''))),
+    }))
+    .filter(({ steps }) => steps.length);
 const menuOf = (domain) =>
   domain === 'ramses_cc'
     ? { type: 'menu', step_id: 'init', menu_options: OTHER_OPTIONS }
     : {
         type: 'menu',
         step_id: 'main_menu',
-        menu_options: [
-          'features',
-          'advanced_settings',
-          ...[...on].sort().map((feature) => `feature_${feature}`),
-        ],
+        menu_options: groupsNow().flatMap(({ steps }) => steps),
       };
 
 const refuse = (body) => Object.assign(new Error('Bad request'), { status_code: 400, body });
@@ -160,10 +170,7 @@ const answer = (flow, body) => {
 /** What the backend says of the settings, with what is saved now. */
 const settings = () => {
   const now = JSON.parse(DESCRIBED);
-  const its = (step) => on.has(step.replace('feature_', ''));
-  now.menu = menuOf('ramses_extras').menu_options.filter(
-    (s) => !s.startsWith('feature_') || its(s)
-  );
+  now.groups = groupsNow();
   for (const feature of now.features) feature.on = on.has(feature.id);
   for (const { settings: all } of Object.values(now.sections))
     for (const setting of all) setting.value = saved[setting.key] ?? setting.default;
@@ -272,7 +279,7 @@ const note = () => $('.save-note').textContent;
 const dialog = () => $('dialog');
 const changes = () => $$('dialog li').map(words);
 
-// What is described: checkboxes, and sentences with values in them.
+// What is described: checkboxes, and rows with a form element each.
 const tick = (text) =>
   $$('.setting-tick')
     .find((el) => words(el).startsWith(text))
@@ -283,24 +290,26 @@ const press = (text) => {
   box.dispatchEvent(new window.Event('change'));
 };
 const partsRow = () => $('.tick-more[aria-label^="What to show"]');
-const sentences = () => $$('.sentence').map(words);
-const value = (key) => $(`.value[data-setting="${key}"]`);
-const editor = () => $('.editor');
-const pick = (text) => click($$('.pick').find((el) => words(el) === text));
-const type = (text) => {
-  const input = editor().querySelector('input');
-  input.value = text;
-  input.dispatchEvent(new window.Event('input'));
-};
-/** Open a value, and type another one. */
-const change = async (key, text) => {
-  if (value(key).getAttribute('aria-expanded') === 'false') await click(value(key));
-  type(text);
-};
+const row = (key) => $(`.field[data-setting="${key}"]`);
+const wrongAt = (key) => words(row(key).querySelector('.wrong'));
+const names = (sel = '.field') => $$(sel).map((el) => el.getAttribute('aria-label'));
+const helpOf = (key) => words(row(key).querySelector('.help'));
+const folds = () => $$('.fold summary').map(words);
+const fold = (name) => $$('.fold').find((el) => words(el).startsWith(name));
 const bar = () => $('.unsaved');
 /** What the bar says is changed: "name: old new". */
 const listed = () => $$('.unsaved li > span').map(words);
 const said = () => words($('.unsaved p'));
+/** The same by section: { section: [names] }. */
+const scopes = () =>
+  Object.fromEntries(
+    $$('.scope').map((el) => [
+      el.getAttribute('aria-label'),
+      [...el.querySelectorAll('li > span')].map((li) => words(li).split(':')[0]),
+    ])
+  );
+/** What the bar says is left out. */
+const leftOut = () => words($('.unsaved p.muted'));
 const button = (text) => $$('.unsaved .act').find((el) => words(el).startsWith(text));
 const pressBar = (text) => click(button(text));
 /** Answer the question about what is not saved yet. */
@@ -394,13 +403,21 @@ describe('The list of the settings', () => {
     expect(labels()).toEqual([
       FEATURES,
       ADVANCED,
-      HEATING,
       FAN,
+      HEATING,
       DEBUGGER,
       'cc config',
       'cc packet_log',
     ]);
-    expect($$('.nav-group').map(words)).toEqual(['Ramses Extras', 'Connection', 'Tools']);
+    // Those of Ramses Extras as the features have them.
+    expect($$('.nav-group').map(words)).toEqual([
+      'Extras Configuration',
+      'Ventilation',
+      'Heating',
+      'Debugger',
+      'Connection',
+      'Tools',
+    ]);
     expect($$('.nav-item .nav-icon svg').length).toBe(7);
     // No way out of the panel is needed any more.
     expect($$('main a')).toEqual([]);
@@ -967,9 +984,12 @@ describe('A section of Ramses Extras with a form', () => {
     down = ['ramses_cc'];
     await openSection(FAN);
     expect(words($('.settings .error'))).toContain('form element could not be loaded');
-    // What is described needs none.
+    // Nor of a section that is described; the checkboxes need none.
     await click(item(DEBUGGER));
-    expect(sentences().length).toBeGreaterThan(1);
+    expect(words($('.settings .error'))).toContain('form element could not be loaded');
+    await click(item(FEATURES));
+    expect($('.settings .error')).toBeNull();
+    expect(tick(HEATING).checked).toBe(true);
   });
 
   test('is opened again when the page was hidden for a while', async () => {
@@ -1199,7 +1219,7 @@ describe('The features', () => {
 
   test('are saved from the bar, and can be undone there', async () => {
     await openPage();
-    const all = [FEATURES, ADVANCED, HEATING, FAN, DEBUGGER, 'cc config', 'cc packet_log'];
+    const all = [FEATURES, ADVANCED, FAN, HEATING, DEBUGGER, 'cc config', 'cc packet_log'];
     press(DEBUGGER);
     press('CO2 Control');
     expect(listed()).toEqual(['CO2 Control: off on', `${DEBUGGER}: on off`]);
@@ -1208,11 +1228,13 @@ describe('The features', () => {
     expect(sent).toEqual([]);
 
     await pressBar('Save');
+    // A group is there as long as something in it is.
+    expect($$('.nav-group').map(words)).not.toContain('Debugger');
     expect(sent).toEqual([
       {
         features: { co2_control: true, ramses_debugger: false },
         options: {},
-        understood: { co2_control: true },
+        understood: {},
       },
     ]);
     expect(said()).toBe('Saved.');
@@ -1224,6 +1246,8 @@ describe('The features', () => {
     await pressBar('Undo');
     expect([...on].sort()).toEqual(['heating_control', 'hvac_fan_card', 'ramses_debugger']);
     expect(said()).toBe('Undone: as it was before.');
+    // Nothing of these has a warning to read.
+    expect(sent[1].understood).toEqual({});
     expect(labels()).toEqual(all);
     expect(tick(DEBUGGER).checked).toBe(true);
     expect($$('.unsaved .act')).toEqual([]);
@@ -1260,7 +1284,7 @@ describe('The features', () => {
     // Marked in the list at both.
     expect($$('.nav-item:has(.nav-dot) .nav-label').map(words)).toEqual([FEATURES, HEATING]);
     await click(item(HEATING));
-    expect(sentences()).toEqual(['The heating has a page here, no card and a dashboard.']);
+    expect(PARTS.map(valueOf)).toEqual([true, false, true]);
     await pressBar('Save');
     expect(sent).toEqual([{ features: {}, options: { ramses_rf_ui_card: false }, understood: {} }]);
     expect($('.nav-dot')).toBeNull();
@@ -1276,10 +1300,38 @@ describe('The features', () => {
     press(PART_NAMES[0]);
     expect(listed()).toHaveLength(2);
     press(HEATING);
+    expect(leftOut()).toBe('');
     expect(bar().hidden).toBe(true);
     // Nothing to ask.
     await click(tab('home') ?? tab('overview'));
     expect(dialog()).toBeNull();
+  });
+
+  test('say what is left out when their feature is turned off', async () => {
+    await openPage(HEATING);
+    fill('ramses_rf_ui_card', false);
+    fill(PARTS[2], false);
+    await click(item(DEBUGGER));
+    fill(POLL, 2);
+    await click(item(FEATURES));
+    expect(leftOut()).toBe('');
+    press(HEATING);
+    const why = `Will not be saved, because ${HEATING} is turned off: ${PART_NAMES[1]}, ${PART_NAMES[2]}.`;
+    expect(leftOut()).toBe(why);
+    expect(scopes()).toEqual({ [FEATURES]: [HEATING], [DEBUGGER]: ['Refresh every'] });
+    // Also when it is asked what to do with it.
+    await click(tab('overview'));
+    expect(changes().at(-1)).toBe(why);
+    await say('Keep editing');
+
+    // It is there again when the feature stays on.
+    press(HEATING);
+    expect(leftOut()).toBe('');
+    expect(scopes()[HEATING]).toEqual([PART_NAMES[1], PART_NAMES[2]]);
+    press(HEATING);
+    await pressBar('Save');
+    expect(sent.at(-1).options).toEqual({ [POLL]: 2000 });
+    expect(leftOut()).toBe('');
   });
 
   test('ask to read the warning of the simulator before it is turned on', async () => {
@@ -1307,184 +1359,229 @@ describe('The features', () => {
     press('Device Simulator');
     expect(button('Save').disabled).toBe(false);
     await pressBar('Save');
+    // To turn it off there is nothing to read, and it was read for the undo.
+    expect(sent[1].understood).toEqual({});
+    await pressBar('Undo');
+    expect(sent[2]).toMatchObject({
+      features: { device_simulator: true },
+      understood: { device_simulator: true },
+    });
+    expect(on.has('device_simulator')).toBe(true);
+    press('Device Simulator');
+    await pressBar('Save');
     press('Device Simulator');
     expect(tick('I understand').checked).toBe(false);
     expect(button('Save').disabled).toBe(true);
+    // The undo of turning it on turns it off: nothing to read either.
+    press('I understand');
+    await pressBar('Save');
+    await pressBar('Undo');
+    expect(sent.at(-1)).toMatchObject({ features: { device_simulator: false } });
+    expect(sent.at(-1).understood).toEqual({});
   });
 });
 
-describe('Settings as sentences', () => {
-  test('say what is set', async () => {
-    saved = { log_level: 'error', ramses_debugger_packet_log_path: '/config/rf' };
+describe('Settings as rows', () => {
+  const LOG = 'ramses_debugger_log_path';
+  const PACKETS = 'ramses_debugger_packet_log_path';
+  const FLOWS = 'ramses_debugger_max_flows';
+
+  test('have the name, what it is for and the field of Home Assistant', async () => {
+    saved = { log_level: 'error', [PACKETS]: '/config/rf' };
     await openPage(ADVANCED);
-    expect(sentences()).toEqual([
-      'Of Ramses Extras, the log of Home Assistant gets only errors.',
-      'Its cards write information, warnings and errors to the console of the browser.',
-    ]);
+    expect(names()).toEqual(['Console of the browser', 'Log of Home Assistant']);
+    expect(['frontend_log_level', 'log_level'].map(valueOf)).toEqual(['info', 'error']);
+    const [choice] = form('log_level').schema;
+    expect(choice.required).toBe(true);
+    expect(choice.selector.select.mode).toBe('dropdown');
+    expect(choice.selector.select.options).toContainEqual({ value: 'error', label: 'Only errors' });
+    expect(helpOf('log_level')).toMatch(/longer\. Default: Information, warnings and errors\.$/);
+    // The name is in the row, not in the field too.
+    expect(form('log_level').computeLabel(choice)).toBe('');
+
     await click(item(DEBUGGER));
-    expect(sentences()).toEqual([
-      'The traffic and the packet log are refreshed every 1 s.',
-      'Of the messages, the last 5,000 are kept: up to 500 between two devices, ' +
-        'for 2,000 of such pairs.',
-      'The traffic is counted for 2,000 pairs of devices.',
-      'The log is read from /config/home-assistant.log, and the packet log from /config/rf.',
-      'What was read is used again for 1 s, up to 256 answers.',
+    expect(names('.card > div > .field')).toEqual(['Log file', 'Packet log', 'Refresh every']);
+    expect([LOG, PACKETS, POLL].map(valueOf)).toEqual([
+      '/config/home-assistant.log',
+      '/config/rf',
+      1,
     ]);
-    // Every setting is in one of them.
-    const { sections } = JSON.parse(DESCRIBED);
-    for (const { settings: all, sentences: texts } of Object.values(sections))
-      for (const { key } of all) expect(texts.join()).toContain(`{${key}}`);
-    expect($$('ha-form')).toEqual([]);
+    expect(form(POLL).schema[0].selector.number).toEqual({
+      min: 0.25,
+      max: 60,
+      step: 'any',
+      mode: 'box',
+      unit_of_measurement: 's',
+    });
+    expect(form(FLOWS).schema[0].selector.number.step).toBe(1);
+    expect(helpOf(POLL)).toMatch(/ Default: 1 s\.$/);
+    // What is used when it is empty.
+    expect(form(PACKETS).schema[0].default).toBe('Where RAMSES RF writes it');
+    expect(helpOf(PACKETS)).not.toContain('Default');
+
+    await click(item(HEATING));
+    expect(names()).toEqual(PART_NAMES);
+    expect(form(PARTS[0]).schema[0].selector).toEqual({ boolean: {} });
+    expect(row(PARTS[0]).classList.contains('switch')).toBe(true);
+    expect($$('.field .help').map(words).join()).not.toContain('Default');
     expect($('.section-actions')).toBeNull();
+  });
+
+  test('are all there, once', async () => {
+    const TITLES = {
+      advanced_settings: ADVANCED,
+      feature_ramses_debugger: DEBUGGER,
+      feature_heating_control: HEATING,
+    };
+    await openPage();
+    const { sections } = JSON.parse(DESCRIBED);
+    for (const [step, { settings: all }] of Object.entries(sections)) {
+      await click(item(TITLES[step]));
+      expect(
+        $$('.field')
+          .map((el) => el.dataset.setting)
+          .sort()
+      ).toEqual(all.map(({ key }) => key).sort());
+    }
+  });
+
+  test('that are used less are in groups, which say what they are set to', async () => {
+    await openPage(DEBUGGER);
+    expect(folds()).toEqual([
+      'How much is kept5,000 messages, 500 of each pair of devices',
+      'Cache256 answers, for 1 s',
+    ]);
+    expect($$('.fold').map((el) => el.open)).toEqual([false, false]);
+    expect(names('.fold:last-child .field')).toEqual([
+      'Answers used again for',
+      'Answers in the cache',
+    ]);
+    const dots = () => $$('.fold .nav-dot').map((el) => !el.hidden);
+    expect(dots()).toEqual([false, false]);
+
+    await click(fold('Cache').querySelector('summary'));
+    expect(fold('Cache').open).toBe(true);
+    fill('ramses_debugger_cache_ttl_ms', 2.5);
+    expect(folds()[1]).toBe('Cache256 answers, for 2.5 s');
+    expect(dots()).toEqual([false, true]);
+
+    // As it was left, after another one.
+    await click(item(HEATING));
+    await click(item(DEBUGGER));
+    expect($$('.fold').map((el) => el.open)).toEqual([false, true]);
+    expect(dots()).toEqual([false, true]);
+    await click(fold('Cache').querySelector('summary'));
+    await click(item(HEATING));
+    await click(item(DEBUGGER));
+    expect($$('.fold').map((el) => el.open)).toEqual([false, false]);
   });
 
   test('write numbers as Home Assistant does', async () => {
     const make = makeHass;
     await openPage(DEBUGGER);
-    panel.hass = { ...make(), locale: { language: 'de' } };
+    const other = { ...make(), locale: { language: 'de' } };
+    panel.hass = other;
+    expect(form(POLL).hass).toBe(other);
     await click(item(HEATING));
     await click(item(DEBUGGER));
-    expect(sentences()[1]).toContain('5.000');
+    expect(folds()[0]).toContain('5.000');
   });
 
-  test('open a value below its sentence, one at a time', async () => {
-    await openPage(DEBUGGER);
-    const poll = value(POLL);
-    expect(poll.getAttribute('aria-expanded')).toBe('false');
-    await click(poll);
-    expect(poll.getAttribute('aria-expanded')).toBe('true');
-    expect(editor().getAttribute('aria-label')).toBe('Refreshed every');
-    expect(editor().parentElement.previousElementSibling.contains(poll)).toBe(true);
-    // Not the field: that opens the keyboard of a phone.
-    expect(words(document.activeElement)).toBe('1 s');
-    expect(document.activeElement.getAttribute('aria-pressed')).toBe('true');
-
-    await click(value('ramses_debugger_max_flows'));
-    expect($$('.editor')).toHaveLength(1);
-    expect(poll.getAttribute('aria-expanded')).toBe('false');
-    editor().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a' }));
-    expect(editor()).not.toBeNull();
-    editor().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
-    expect(editor()).toBeNull();
-    expect(document.activeElement).toBe(value('ramses_debugger_max_flows'));
-
-    await click(poll);
-    await click(poll);
-    expect(editor()).toBeNull();
-    expect(poll.getAttribute('aria-expanded')).toBe('false');
-  });
-
-  test('take a choice, and go back to the default', async () => {
+  test('take a choice, and mark what is changed', async () => {
     await openPage(ADVANCED);
-    await click(value('log_level'));
-    expect(editor().querySelector('input')).toBeNull();
-    expect($('.back-to-default').hidden).toBe(true);
-    await pick('only errors');
-    expect(words(value('log_level'))).toBe('only errors');
-    expect(value('log_level').classList.contains('changed')).toBe(true);
-    expect($$('.pick').map((el) => el.getAttribute('aria-pressed'))).toEqual([
-      'false',
-      'false',
-      'false',
-      'true',
-    ]);
+    const field = form('log_level');
+    fill('log_level', 'error');
+    expect(valueOf('log_level')).toBe('error');
+    // The same field: not drawn again while it is used.
+    expect(form('log_level')).toBe(field);
+    expect(row('log_level').classList.contains('changed')).toBe(true);
+    expect(row('frontend_log_level').classList.contains('changed')).toBe(false);
     expect(listed()).toEqual([
-      'Log of Home Assistant: information, warnings and errors only errors',
+      'Log of Home Assistant: Information, warnings and errors Only errors',
     ]);
-    expect(words($('.back-to-default'))).toBe(
-      'Back to the default: information, warnings and errors'
-    );
-    await click($('.back-to-default'));
+    fill('log_level', 'info');
+    expect(row('log_level').classList.contains('changed')).toBe(false);
     expect(bar().hidden).toBe(true);
-    expect($('.back-to-default').hidden).toBe(true);
   });
 
   test('take a number in the unit it is shown in, and say at once that it is wrong', async () => {
     await openPage(DEBUGGER);
-    await click(value(POLL));
-    const input = editor().querySelector('input');
-    expect([input.value, input.min, input.max]).toEqual(['1', '0.25', '60']);
-    for (const [text, shown] of [
-      ['0.1', '0.1 s'],
-      ['60.001', '60.001 s'],
-      ['', '…'],
+    for (const [typed, shown] of [
+      [0.1, '0.1 s'],
+      [60.001, '60.001 s'],
+      // Empty, or not a number yet.
+      [undefined, '…'],
     ]) {
-      type(text);
-      expect(words($('.editor .wrong'))).toBe('Between 0.25 and 60 s.');
-      expect(input.getAttribute('aria-invalid')).toBe('true');
-      expect(value(POLL).classList.contains('wrong')).toBe(true);
-      expect(words(value(POLL))).toBe(shown);
+      fill(POLL, typed);
+      expect(wrongAt(POLL)).toBe('Between 0.25 and 60 s.');
+      expect(row(POLL).classList.contains('wrong')).toBe(true);
       expect(button('Save').disabled).toBe(true);
-      expect(words($('.unsaved li.wrong'))).toContain('Between 0.25 and 60 s.');
+      expect(words($('.unsaved li.wrong > span'))).toBe(
+        `Refresh every: 1 s ${shown}Between 0.25 and 60 s.`
+      );
       // What is typed stays as it is typed.
-      expect(input.value).toBe(text);
+      expect(valueOf(POLL)).toBe(typed);
     }
-    for (const text of ['0.25', '60', '2.50']) {
-      type(text);
-      expect(words($('.editor .wrong'))).toBe('');
+    for (const typed of [0.25, 60, 1.005, 2.5]) {
+      fill(POLL, typed);
+      expect(wrongAt(POLL)).toBe('');
+      expect(row(POLL).classList.contains('wrong')).toBe(false);
       expect(button('Save').disabled).toBe(false);
-      expect(input.value).toBe(text);
+      expect(valueOf(POLL)).toBe(typed);
     }
-    expect(words(value(POLL))).toBe('2.5 s');
-    await pick('10 s');
-    expect(input.value).toBe('10');
-    type('2.5');
     await pressBar('Save');
     expect(sent[0].options).toEqual({ [POLL]: 2500 });
-    expect(words(value(POLL))).toBe('2.5 s');
-    // Done with this one.
-    expect(editor()).toBeNull();
+    expect(valueOf(POLL)).toBe(2.5);
+    expect(row(POLL).classList.contains('changed')).toBe(false);
 
     // One that is only whole.
-    await change('ramses_debugger_max_flows', '1.5');
-    expect(words($('.editor .wrong'))).toBe('A whole number between 1 and 50,000.');
-    type('0');
+    fill(FLOWS, 1.5);
+    expect(wrongAt(FLOWS)).toBe('A whole number between 1 and 50,000.');
+    fill(FLOWS, 0);
     expect(button('Save').disabled).toBe(true);
-    type('50000');
+    fill(FLOWS, 50000);
     expect(button('Save').disabled).toBe(false);
+    // Put back what it was, also after a number that was no number.
+    fill(FLOWS, undefined);
+    await pressBar('Discard');
+    expect(valueOf(FLOWS)).toBe(2000);
   });
 
   test('take a text, and an empty one is the default', async () => {
     await openPage(DEBUGGER);
-    const LOG = 'ramses_debugger_log_path';
-    const PACKETS = 'ramses_debugger_packet_log_path';
-    await change(LOG, '  /config/other.log ');
-    expect(words(value(LOG))).toBe('/config/other.log');
-    type('');
-    expect(words(value(LOG))).toBe('/config/home-assistant.log');
-    expect(editor().querySelector('input').placeholder).toBe('/config/home-assistant.log');
+    fill(LOG, '  /config/other.log ');
+    expect(listed()).toEqual(['Log file: /config/home-assistant.log /config/other.log']);
+    // The spaces are not taken away while it is typed.
+    expect(valueOf(LOG)).toBe('  /config/other.log ');
+    fill(LOG, undefined);
     expect(bar().hidden).toBe(true);
+    // Nor is the default put in the field: another one can be typed.
+    expect(valueOf(LOG)).toBeUndefined();
 
-    expect(words(value(PACKETS))).toBe('where RAMSES RF writes it');
-    await click(value(PACKETS));
-    type('  ');
+    fill(PACKETS, '  ');
     expect(bar().hidden).toBe(true);
-    type(' /config/rf ');
-    expect(listed()).toEqual(['Packet log: where RAMSES RF writes it /config/rf']);
+    fill(PACKETS, ' /config/rf ');
+    expect(listed()).toEqual(['Packet log: Where RAMSES RF writes it /config/rf']);
     await pressBar('Save');
     expect(sent[0].options).toEqual({ [PACKETS]: '/config/rf' });
-    await click(value(PACKETS));
-    await click($('.back-to-default'));
-    expect(editor().querySelector('input').value).toBe('');
+    fill(PACKETS, undefined);
     await pressBar('Save');
     expect(saved[PACKETS]).toBe('');
   });
 
   test('keep what is changed while another one is opened, all in one bar', async () => {
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     await click(item(HEATING));
     expect(dialog()).toBeNull();
-    await click(value('ramses_rf_ui_card'));
-    await pick('no card');
+    fill('ramses_rf_ui_card', false);
     await click(item(ADVANCED));
-    await click(value('log_level'));
-    await pick('only errors');
-    expect(listed().map((text) => text.split(':')[0])).toEqual([
-      'Log of Home Assistant',
-      'Refreshed every',
-      PART_NAMES[1],
-    ]);
+    fill('log_level', 'error');
+    expect(scopes()).toEqual({
+      [ADVANCED]: ['Log of Home Assistant'],
+      [DEBUGGER]: ['Refresh every'],
+      [HEATING]: [PART_NAMES[1]],
+    });
     expect($$('.nav-item:has(.nav-dot) .nav-label').map(words)).toEqual([
       FEATURES,
       ADVANCED,
@@ -1493,25 +1590,45 @@ describe('Settings as sentences', () => {
     ]);
 
     // One of them back, from here.
-    const back = $('.undo-one[aria-label="Leave it as it was: Refreshed every"]');
+    const back = $('.undo-one[aria-label="Leave it as it was: Refresh every"]');
     back.focus();
     await click(back);
     expect(listed()).toHaveLength(2);
     expect(document.activeElement).toBe(bar());
     await click(item(DEBUGGER));
-    expect(words(value(POLL))).toBe('1 s');
+    expect(valueOf(POLL)).toBe(1);
 
     await pressBar('Discard');
     expect(bar().hidden).toBe(true);
-    expect($('.nav-dot')).toBeNull();
+    expect($('.nav-item .nav-dot')).toBeNull();
     expect(sent).toEqual([]);
     await click(item(HEATING));
-    expect(sentences()[0]).toContain('a card');
+    expect(valueOf('ramses_rf_ui_card')).toBe(true);
+  });
+
+  test('are put back for a whole section, and the others stay', async () => {
+    await openPage(DEBUGGER);
+    fill(POLL, 2);
+    fill(LOG, '/refused');
+    await click(item(ADVANCED));
+    fill('log_level', 'error');
+    await pressBar('Save');
+    expect(said()).toBe('Not saved: see what is red.');
+    const all = (section) => $(`.undo-one[aria-label="Leave it as it was: all of ${section}"]`);
+    // With one change its own button is enough.
+    expect(all(ADVANCED)).toBeNull();
+    await click(all(DEBUGGER));
+    expect(scopes()).toEqual({ [ADVANCED]: ['Log of Home Assistant'] });
+    await click(item(DEBUGGER));
+    expect(valueOf(POLL)).toBe(1);
+    expect($$('.field.wrong')).toEqual([]);
+    await pressBar('Save');
+    expect(saved).toEqual({ log_level: 'error' });
   });
 
   test('are undone until something else is changed or opened', async () => {
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     const before = loads();
     await pressBar('Save');
     // The rest of the panel then has what changed.
@@ -1522,21 +1639,21 @@ describe('Settings as sentences', () => {
     expect(sent.map(({ options }) => options)).toEqual([{ [POLL]: 2000 }, { [POLL]: 1000 }]);
 
     await click(item(DEBUGGER));
-    await change(POLL, '3');
+    fill(POLL, 3);
     await pressBar('Save');
     expect(button('Undo')).toBeDefined();
-    await change(POLL, '4');
+    fill(POLL, 4);
     expect(button('Undo')).toBeUndefined();
     await click($('.undo-one'));
     expect(button('Undo')).toBeUndefined();
 
-    await change(POLL, '5');
+    fill(POLL, 5);
     await pressBar('Save');
     await click(item('cc config'));
     expect(bar().hidden).toBe(true);
     await click(item(DEBUGGER));
     expect(bar().hidden).toBe(true);
-    expect(words(value(POLL))).toBe('5 s');
+    expect(valueOf(POLL)).toBe(5);
   });
 
   test('go to the features when what is undone was the section that is open', async () => {
@@ -1555,29 +1672,28 @@ describe('Settings as sentences', () => {
 
   test('say where it is refused, and save nothing', async () => {
     await openPage(DEBUGGER);
-    await change('ramses_debugger_log_path', '/refused');
-    await click(value(POLL));
-    type('2');
+    fill(LOG, '/refused');
+    fill(POLL, 2);
     await pressBar('Save');
     expect(saved).toEqual({});
     expect(said()).toBe('Not saved: see what is red.');
     expect($$('.unsaved li.wrong').map(words)).toHaveLength(1);
-    expect(value('ramses_debugger_log_path').classList.contains('wrong')).toBe(true);
-    expect(value(POLL).classList.contains('wrong')).toBe(false);
+    expect(wrongAt(LOG)).toBe('No, sorry.');
+    expect(wrongAt(POLL)).toBe('');
     expect(button('Save').disabled).toBe(true);
-    await change('ramses_debugger_log_path', '/config/other.log');
+    fill(LOG, '/config/other.log');
     expect(said()).toBe('');
     await pressBar('Save');
-    expect(saved).toEqual({ ramses_debugger_log_path: '/config/other.log', [POLL]: 2000 });
+    expect(saved).toEqual({ [LOG]: '/config/other.log', [POLL]: 2000 });
   });
 
   test('say that it did not work, and keep what was typed', async () => {
     down = ['save'];
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     await pressBar('Save');
     expect(said()).toBe('Not saved: Connection lost');
-    expect(listed()).toEqual(['Refreshed every: 1 s 2 s']);
+    expect(listed()).toEqual(['Refresh every: 1 s 2 s']);
     down = [];
     await pressBar('Save');
     expect(said()).toBe('Saved.');
@@ -1586,10 +1702,10 @@ describe('Settings as sentences', () => {
 
   test('cannot be changed while they are being saved, nor saved twice', async () => {
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     button('Save').click();
     expect(words(button('Saving'))).toBe('Saving…');
-    expect($$('.editor input, .pick, .unsaved .act').every((el) => el.disabled)).toBe(true);
+    expect($$('ha-form, .unsaved .act').every((el) => el.disabled)).toBe(true);
     panel._settings._page.save();
     // Nor is it asked about.
     tab('home').click();
@@ -1606,11 +1722,11 @@ describe('Settings as sentences', () => {
     ['Back', () => goBack(), () => expect(window.location.hash).toBe('')],
   ])('ask before %s opens', async (_what, leave, isThere) => {
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     await click(item(HEATING));
     await leave();
     expect(words(dialog())).toContain('Changed, but not saved yet:');
-    expect(changes()).toEqual(['Refreshed every: 1 s → 2 s']);
+    expect(changes()).toEqual(['Refresh every: 1 s → 2 s']);
     await say('Keep editing');
     expect(heading()).toBe(HEATING);
     expect(listed()).toHaveLength(1);
@@ -1621,15 +1737,15 @@ describe('Settings as sentences', () => {
     expect(sent).toEqual([]);
     if (!$('.settings')) await click(gear());
     await click(item(DEBUGGER));
-    expect(words(value(POLL))).toBe('1 s');
+    expect(valueOf(POLL)).toBe(1);
 
     // It stays when it cannot be saved like this.
-    await change(POLL, '0');
+    fill(POLL, 0);
     await leave();
     await say('Save');
     expect(heading()).toBe(DEBUGGER);
     expect(sent).toEqual([]);
-    type('3');
+    fill(POLL, 3);
     await leave();
     await say('Save');
     await wait();
@@ -1640,35 +1756,34 @@ describe('Settings as sentences', () => {
   test('keep it on a phone when Back goes to the list, without asking', async () => {
     small = true;
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     await goBack();
     expect(dialog()).toBeNull();
     expect($('.settings').classList.contains('in-section')).toBe(false);
-    expect(listed()).toEqual(['Refreshed every: 1 s 2 s']);
+    expect(listed()).toEqual(['Refresh every: 1 s 2 s']);
     expect($$('.nav-item:has(.nav-dot) .nav-label').map(words)).toEqual([DEBUGGER]);
     await click(item(DEBUGGER));
-    expect(words(value(POLL))).toBe('2 s');
+    expect(valueOf(POLL)).toBe(2);
     await click($('.settings-back'));
     await wait(50);
     expect(dialog()).toBeNull();
     // Out of the settings it does ask.
     await goBack();
-    expect(changes()).toEqual(['Refreshed every: 1 s → 2 s']);
+    expect(changes()).toEqual(['Refresh every: 1 s → 2 s']);
     await say('Discard');
     expect($('.settings')).toBeNull();
   });
 
   test('are as they were after the page was hidden for a while', async () => {
     await openPage(DEBUGGER);
-    await change(POLL, '2');
+    fill(POLL, 2);
     panel.disconnectedCallback();
     await wait(600000);
     panel.connectedCallback();
     await wait();
     expect(heading()).toBe(DEBUGGER);
     expect($('.settings .notice')).toBeNull();
-    expect(words(value(POLL))).toBe('2 s');
-    expect(editor()).not.toBeNull();
+    expect(valueOf(POLL)).toBe(2);
     await pressBar('Save');
     expect(saved).toEqual({ [POLL]: 2000 });
   });
@@ -1676,8 +1791,7 @@ describe('Settings as sentences', () => {
   test('can be exported and imported as before', async () => {
     await openPage(ADVANCED);
     const action = (text) => $$('.section-actions .act').find((el) => words(el) === text);
-    await click(value('log_level'));
-    await pick('only errors');
+    fill('log_level', 'error');
     await click(action('Export config to YAML'));
     // What is not saved yet would not be in it.
     expect(changes()).toHaveLength(1);
@@ -1687,7 +1801,7 @@ describe('Settings as sentences', () => {
     // Back: its own page again, and nothing was saved.
     const before = loads();
     await click(save());
-    expect(sentences()).toHaveLength(2);
+    expect(names()).toHaveLength(2);
     expect(heading()).toBe(ADVANCED);
     expect($('.settings .notice')).toBeNull();
     expect(flows.size).toBe(0);
@@ -1698,7 +1812,7 @@ describe('Settings as sentences', () => {
     await click(save());
     expect(words($('.settings .notice'))).toBe('Settings saved.');
     // What is imported is there at once.
-    expect(sentences()[0]).toContain('only errors');
+    expect(valueOf('log_level')).toBe('error');
     expect(labels()).not.toContain(DEBUGGER);
     await click(item(FEATURES));
     expect(tick(DEBUGGER).checked).toBe(false);
@@ -1710,7 +1824,7 @@ describe('The gear in the debugger', () => {
     await open({ hash: '#traffic' });
     await click(gear());
     expect(heading()).toBe(DEBUGGER);
-    expect(words(value(POLL))).toBe('1 s');
+    expect(valueOf(POLL)).toBe(1);
     expect($$('.nav-item')).toEqual([]);
     expect($('#open-on')).toBeNull();
     expect($('.settings-back')).toBeNull();
@@ -1722,7 +1836,7 @@ describe('The gear in the debugger', () => {
     // Nothing is asked of RAMSES RF for it.
     expect(started).toEqual([]);
 
-    await change(POLL, '2');
+    fill(POLL, 2);
     await pressBar('Save');
     expect(saved).toEqual({ [POLL]: 2000 });
     expect(said()).toBe('Saved.');
@@ -1740,11 +1854,11 @@ describe('The gear in the debugger', () => {
     small = phone;
     await open({ hash: '#log' });
     await click(gear());
-    await change(POLL, '2');
+    fill(POLL, 2);
     await goBack();
     expect(window.location.hash).toBe('#debugger-settings');
     await say('Keep editing');
-    expect(words(value(POLL))).toBe('2 s');
+    expect(valueOf(POLL)).toBe(2);
     await click(tab('traffic'));
     await say('Save');
     await wait();
@@ -1799,15 +1913,14 @@ describe('The gear in the debugger', () => {
 
   test('is not redrawn while it is open', async () => {
     await open({ hash: '#debugger-settings' });
-    await change(POLL, '2');
+    fill(POLL, 2);
     const slot = $('#settings-slot');
     tree.debugger.errors = 3;
     panel._load();
     await wait(1100);
     expect($('#settings-slot')).toBe(slot);
     expect($('.parts [data-tab="log"] .missing-count').textContent).toBe('3');
-    expect(words(value(POLL))).toBe('2 s');
-    expect(editor()).not.toBeNull();
+    expect(valueOf(POLL)).toBe(2);
   });
 
   test('the counts are loaded again after a save, and when it is closed', async () => {
@@ -1817,7 +1930,7 @@ describe('The gear in the debugger', () => {
     const before = loads();
     await wait(60000);
     expect(loads()).toBe(before);
-    await change(POLL, '2');
+    fill(POLL, 2);
     await pressBar('Save');
     expect(loads()).toBe(before + 1);
     await wait(120000);
@@ -1839,7 +1952,7 @@ describe('The gear in the debugger', () => {
     expect(words($('.parts .on'))).toBe('Debugger');
   });
 
-  test('on a phone: only its sentences, without a list to go back to', async () => {
+  test('on a phone: only its own, without a list to go back to', async () => {
     small = true;
     await open({ hash: '#log' });
     await click(gear());

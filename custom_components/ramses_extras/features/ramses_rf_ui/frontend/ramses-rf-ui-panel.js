@@ -595,6 +595,7 @@ export class SettingsView {
    *
    * A source can have sections with a page of their own: `page` makes what
    * loads, draws and saves those. The others are forms of its options flow.
+   * The fields look the same in both.
    */
   constructor(on, sources, only = null) {
     this._on = on;
@@ -640,6 +641,8 @@ export class SettingsView {
     this._page = this._pageSource?.page({
       changed: () => this._markUnsaved(),
       saved: () => this._pageSaved(),
+      field: (...args) => this._renderRow(...args),
+      name: (id) => this._sections.find((s) => s.id === id)?.label ?? "",
     });
     this._marked = "";
     // How high the open section is, to keep it next to the list: see the styles.
@@ -703,7 +706,8 @@ export class SettingsView {
   }
 
   get _pageMenu() {
-    return { step_id: "main_menu", menu_options: this._page.menu };
+    const menu_options = this._page.groups.flatMap(({ steps }) => steps);
+    return { step_id: "main_menu", menu_options };
   }
 
   /** Whether a section, or a step, has a page of its own. */
@@ -1051,14 +1055,18 @@ export class SettingsView {
     }
   }
 
-  async _startFlow(source) {
-    await this._deleteFlow();
+  async _needForms() {
     if (!(await ensureHaElements())) {
       throw new Error(
         "Home Assistant's form element could not be loaded. Open " +
           "Settings → Devices & services once, then come back.",
       );
     }
+  }
+
+  async _startFlow(source) {
+    await this._deleteFlow();
+    await this._needForms();
     this._source = source;
     const step = await this._hass.callApi(
       "POST",
@@ -1091,6 +1099,7 @@ export class SettingsView {
     if (this._hasPage(section)) {
       await this._deleteFlow();
       this._source = section.source;
+      if (this._page.hasFields(section.id)) await this._needForms();
       this._step = { type: "page", step_id: section.id };
       return;
     }
@@ -1240,10 +1249,20 @@ export class SettingsView {
     return outline(group ? group[1][id] : source.icon);
   }
 
+  /** The groups of an integration: its page can say what is in each. */
+  _groupsOf(source) {
+    const own = source === this._pageSource ? this._page.groups : [];
+    if (!own.length) return source.groups;
+    return own.map(({ name, steps }) => [
+      name,
+      Object.fromEntries(steps.map((id) => [id, true])),
+    ]);
+  }
+
   _renderNav() {
     const nav = this._el("nav", { className: "settings-nav" });
     for (const source of this._sources) {
-      const { groups } = source;
+      const groups = this._groupsOf(source);
       groups.forEach(([name, ids], i) => {
         const known = (id) => groups.some(([, all]) => all[id]);
         const last = i === groups.length - 1;
@@ -1376,26 +1395,17 @@ export class SettingsView {
       (!dirty && this._source.needsAChange?.has(this._step.step_id));
   }
 
-  /**
-   * A field: its name and help, and Home Assistant's own form element with
-   * only that field. On a phone the help is behind the ⓘ.
-   */
   _renderField(step, field) {
     const nameOf = (f) => this._nameOf(step.step_id, f);
     const helpOf = ({ name }) =>
       this._t(`step.${step.step_id}.data_description.${name}`);
-    const label = nameOf(field);
-    const help = helpOf(field);
-
-    const form = document.createElement("ha-form");
+    const { row, form } = this._renderRow(field, nameOf(field), helpOf(field));
     // Callbacks first: they are used as soon as the schema is drawn.
     // A field can have others inside: those get their name from the form.
     form.computeLabel = (f) => (f.name === field.name ? "" : nameOf(f));
     form.computeHelper = (f) => (f.name === field.name ? "" : helpOf(f));
     form.localizeValue = (key) =>
       this._hass.localize(`component.${this._source.domain}.selector.${key}`);
-    form.hass = this._hass;
-    form.disabled = this._busy;
     const code = step.errors?.[field.name];
     form.error = code
       ? { [field.name]: this._errorText(step, code) }
@@ -1411,6 +1421,19 @@ export class SettingsView {
       show();
       this._updateBar();
     });
+    return row;
+  }
+
+  /**
+   * The row of a field: its name and help, and Home Assistant's own form
+   * element, to give what it shows. On a phone the help is behind the ⓘ.
+   */
+  _renderRow(field, label, help) {
+    const form = document.createElement("ha-form");
+    // The name is in the row.
+    form.computeLabel = () => "";
+    form.hass = this._hass;
+    form.disabled = this._busy;
     this._forms.push(form);
 
     const row = this._el("div", {
@@ -1444,7 +1467,7 @@ export class SettingsView {
       text.append(this._el("div", { className: "help", textContent: help }));
     }
     row.append(text, form);
-    return row;
+    return { row, form };
   }
 
   _nameOf(stepId, { name, description }) {

@@ -486,18 +486,22 @@ the boxes of the overview are the way in, with ← to go back.
 - **Settings** (the gear at the top right; press it again to close them and return
   to the tab before): the options of **Ramses Extras** (features on and off, the
   advanced settings, and those of each feature) and of `ramses_cc`, as a list of
-  sections in groups, with the open one next to it. In the debugger the gear opens
-  only the settings of the debugger. The list says how each
+  sections in groups, with the open one next to it: _Extras Configuration_, and one
+  for each component that has settings. In the debugger the gear opens only the
+  settings of the debugger. The list says how each
   stands: how the gateway is connected, whether the device scan and the packet log
   are on, how many devices are new or have a problem. Leaving a section with
   changes that are not saved asks first: save, discard or keep editing. On a phone
   the list comes first; ← or the browser's Back button returns to it.
-  - The features, the advanced settings, Heating Control and the Ramses Debugger are
-    **sentences**: press an underlined value to change it. A bar lists what is changed
-    in all of them, from what to what, and saves it in one go. A value that cannot be is
-    red at once. **Undo** after saving puts back what it was.
-  - The other sections are Home Assistant's own forms: each field has its help next to
-    it (behind an ⓘ on a phone), and **Save** is grey until something is changed.
+  - Every setting is a row: its name and help, and the field next to it. On a phone the
+    help is behind an ⓘ.
+  - For the features, the advanced settings, Heating Control and the Ramses Debugger a
+    bar lists what is changed in all of them, by section, from what to what, and saves
+    it in one go. × leaves one change, or a whole section, as it was. A value that
+    cannot be is red at once. **Undo** after saving puts back what it was. When a feature
+    is turned off, the bar says which of its changes are not saved.
+  - Settings that are used less are in groups that open in place.
+  - The other sections have their own **Save**, grey until something is changed.
 - **Open on**, in the settings, is what you see first: the overview, one of the
   components you have, or the page you used last. It is the overview until you pick
   something else, and when that component is no longer there. It is kept in the

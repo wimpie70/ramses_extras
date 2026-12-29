@@ -32,9 +32,9 @@ from .const import (
     INTEGRATION_DIR,
 )
 from .extras_registry import extras_registry
+from .features.default.settings import SECTION as GENERAL_SETTINGS
 from .features.sensor_control.const import SUPPORTED_METRICS
 from .framework.helpers.config.export import export_config_to_yaml
-from .framework.helpers.config.general import SECTION as GENERAL_SETTINGS
 from .framework.helpers.config.import_full import (
     parse_full_config_yaml,
     validate_full_config_import_detailed,
@@ -44,7 +44,7 @@ from .framework.helpers.config.model import (
     CONFIG_DEVICES_KEY,
     set_feature_section,
 )
-from .framework.helpers.config.settings import menu_steps
+from .framework.helpers.config.settings import async_contributions, grouped_steps
 from .framework.helpers.config_flow import ConfigFlowHelper
 from .framework.helpers.device.core import iter_registry_device_entries
 from .framework.helpers.device.filter import DeviceFilter
@@ -324,7 +324,13 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         )
         # Step IDs, which must match async_step_* method names; the labels
         # are provided via translations
-        menu_options = menu_steps(current_features)
+        menu_options = [
+            step
+            for _, steps in grouped_steps(
+                current_features, await async_contributions(self.hass)
+            )
+            for step in steps
+        ]
 
         # Get current configuration summary
         enabled_count = sum(

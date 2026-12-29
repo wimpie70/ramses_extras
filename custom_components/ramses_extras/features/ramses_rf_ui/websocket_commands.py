@@ -35,7 +35,7 @@
 - ``ramses_extras/ramses_rf_ui/faked/power_cycled``: the controller of a
   missing one was power cycled, so do not ask for it any more.
 - ``ramses_extras/ramses_rf_ui/settings``: the settings of Ramses Extras, as
-  the features describe them (see ``settings_page.py``).
+  the features describe them (see ``framework/helpers/config``).
 - ``ramses_extras/ramses_rf_ui/settings/save``: save what is changed in them.
 
 All read the coordinator of the loaded ramses_cc config entry.  Actions
@@ -71,6 +71,11 @@ from ...const import (
 from ...const import DOMAIN as EXTRAS_DOMAIN
 from ...feature_utils import get_enabled_features_dict
 from ...framework.helpers.config.model import get_sensor_control_device_section
+from ...framework.helpers.config.settings_store import (
+    SettingsRefusedError,
+    async_describe,
+    async_save,
+)
 from ...framework.helpers.fan_speed_arbiter import FanSpeedArbiter
 from ..sensor_control.resolver import SensorControlResolver
 from .accept_gate import (
@@ -119,7 +124,6 @@ from .health import (
     async_resolve_weak_signal,
 )
 from .layout import get_layout, sort_devices, sort_zones
-from .settings_page import SettingsRefusedError, async_describe, async_save
 from .system_tree import (
     build_system_tree,
     is_faked,

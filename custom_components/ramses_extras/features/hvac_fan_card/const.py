@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from ...framework.helpers.config.settings import Contribution, Section
+
 DOMAIN = "hvac_fan_card"
 
 # Feature identification
@@ -66,6 +68,11 @@ FEATURE_DEFINITION = {
     "number_configs": HVAC_FAN_CARD_NUMBER_CONFIGS,
     "boolean_configs": HVAC_FAN_CARD_BOOLEAN_CONFIGS,
     "device_entity_mapping": HVAC_FAN_CARD_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": Contribution(
+        sections=(
+            Section(step_id="feature_hvac_fan_card", group="ventilation", order=20),
+        ),
+    ),
     "websocket_commands": HVAC_FAN_CARD_WEBSOCKET_COMMANDS,
     "card_configs": HVAC_FAN_CARD_CONFIGS,
     "required_entities": {},

@@ -218,7 +218,7 @@ const EXTRAS_SETTINGS = {
   icon:
     "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
   endsInMenu: true,
-  // Those that are described by their feature, as sentences.
+  // Those that are described by their feature.
   page: (on) => new DescribedSettings(on),
   actions: {
     advanced_settings: [

@@ -1,14 +1,11 @@
 # Part of the Ramses Extra integration
 # See https://github.com/wimpie70/ramses_extras for more information
 #
-"""The settings of Ramses Extras, for the settings page of the RAMSES RF UI.
+"""All settings of Ramses Extras at once, to show and to save.
 
-The features describe their settings themselves (see
-``framework/helpers/config/settings.py``). The page shows all of those at once
-and saves what is changed in one go: which features are on, and their options.
-
-:platform: Home Assistant
-:feature: RAMSES RF UI
+The features describe their settings themselves (see ``settings.py``). They are
+all in the options of one config entry, so what is changed is saved in one go:
+which features are on, and their options.
 """
 
 from __future__ import annotations
@@ -20,15 +17,9 @@ import probatio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from ...config_flow import async_save_features
-from ...const import ALWAYS_ON_FEATURES, AVAILABLE_FEATURES, FEATURE_PARTS
-from ...framework.helpers.config.general import SECTION as GENERAL
-from ...framework.helpers.config.settings import (
-    Section,
-    Setting,
-    async_section,
-    menu_steps,
-)
+from ....config_flow import async_save_features
+from ....const import ALWAYS_ON_FEATURES, AVAILABLE_FEATURES, FEATURE_PARTS
+from .settings import Contribution, Section, Setting, async_contributions, grouped_steps
 
 
 class SettingsRefusedError(Exception):
@@ -43,10 +34,9 @@ class SettingsRefusedError(Exception):
         self.errors = errors
 
 
-async def _sections(hass: HomeAssistant) -> list[Section]:
-    """Return what is described: the general settings, then of the features."""
-    found = [await async_section(hass, feature_id) for feature_id in AVAILABLE_FEATURES]
-    return [GENERAL, *filter(None, found)]
+def _described(contributions: Mapping[str, Contribution]) -> list[Section]:
+    """Return the sections that describe their settings."""
+    return [s for c in contributions.values() for s in c.sections if s.settings]
 
 
 def _enabled(entry: ConfigEntry) -> Mapping[str, Any]:
@@ -61,15 +51,19 @@ async def async_describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, A
     :type hass: HomeAssistant
     :param entry: The config entry of Ramses Extras.
     :type entry: ConfigEntry
-    :returns: ``menu``, the steps to pick from; ``features``, those to turn on
-        and off; and ``sections``, what is described of the steps, also of the
-        features that are off. A step that is not in there is one of the
+    :returns: ``groups``, the steps to pick from; ``features``, those to turn
+        on and off; and ``sections``, what is described of the steps, also of
+        the features that are off. A step that is not in there is one of the
         options flow only.
     :rtype: dict[str, Any]
     """
     enabled = _enabled(entry)
+    contributions = await async_contributions(hass)
     return {
-        "menu": menu_steps(enabled),
+        "groups": [
+            {"name": group.name, "steps": steps}
+            for group, steps in grouped_steps(enabled, contributions)
+        ],
         "features": [
             {
                 "id": feature_id,
@@ -84,7 +78,7 @@ async def async_describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, A
         ],
         "sections": {
             section.step_id: section.describe(hass, entry.options)
-            for section in await _sections(hass)
+            for section in _described(contributions)
         },
     }
 
@@ -111,7 +105,7 @@ async def async_save(
     :raises SettingsRefusedError: When something is not allowed.
     """
     before = _enabled(entry)
-    sections = await _sections(hass)
+    sections = _described(await async_contributions(hass))
     known = {setting.key: setting for s in sections for setting in s.settings}
     errors: dict[str, str] = {}
 
