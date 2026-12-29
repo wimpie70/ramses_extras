@@ -690,7 +690,7 @@ async def test_weak_signal_unknown_device() -> None:
 async def test_keep_device() -> None:
     # Arrange
     coordinator = _coordinator()
-    coordinator.options = {"schema": {"03:000001": {}}}
+    coordinator.entry.options = {"schema": {"03:000001": {}}}
     meta = SimpleNamespace(status="lost", orphaned="not seen", set_status=MagicMock())
     coordinator.discovery_manager.metadata = {"03:000001": meta}
     coordinator.discovery_manager.days_to_keep.return_value = 9
@@ -708,7 +708,7 @@ async def test_keep_device() -> None:
 async def test_keep_device_refused(why: str) -> None:
     # Arrange
     coordinator = _coordinator()
-    coordinator.options = {"schema": {"03:000001": {}}}
+    coordinator.entry.options = {"schema": {"03:000001": {}}}
     if why == "too old":
         del coordinator.discovery_manager.days_to_keep
     conn = _FakeConnection()

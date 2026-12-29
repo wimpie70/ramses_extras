@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -201,6 +201,53 @@ async def test_keep_a_silent_device(status: _Status, orphaned: str | None) -> No
     coordinator.async_save_client_state.assert_awaited_once()
     # The schema that was handed in is not changed on the way.
     assert SZ_SUPPRESS_NOT_SEEN not in schema[DEV]
+
+
+@pytest.mark.parametrize("action", ["keep", "suppress"])
+async def test_nothing_that_was_saved_meanwhile_is_lost(action: str) -> None:
+    """The options of the coordinator are a copy, and can be behind."""
+    # Arrange: another device and another option were saved since
+    coordinator = _silent({DEV: {"_class": "TRV"}}, orphaned="not seen")
+    coordinator.discovery_manager.metadata[DEV].weak_signal = "RSSI -92"
+    saved = {
+        CONF_SCHEMA: {DEV: {"_class": "TRV", "_owner": "me"}, "04:000001": {}},
+        "scan_interval": 30,
+    }
+    coordinator.entry.options = MappingProxyType(saved)
+
+    # Act
+    if action == "keep":
+        await async_keep_device(coordinator, DEV)
+        added = {SZ_SUPPRESS_NOT_SEEN: 18}
+    else:
+        assert await async_resolve_weak_signal(coordinator, DEV, "suppress")
+        added = {SZ_SUPPRESS_WEAK_SIGNAL: True}
+
+    # Assert: all of it is saved, and the copy is up to date again
+    dev_entry = {"_class": "TRV", "_owner": "me", **added}
+    expected = {
+        CONF_SCHEMA: {DEV: dev_entry, "04:000001": {}},
+        "scan_interval": 30,
+    }
+    update = coordinator.hass.config_entries.async_update_entry
+    update.assert_called_once_with(coordinator.entry, options=expected)
+    assert coordinator.options == expected
+    assert SZ_SUPPRESS_NOT_SEEN not in saved[CONF_SCHEMA][DEV]
+
+
+@pytest.mark.parametrize("missing", ["options", "persist_options_no_reload"])
+async def test_keep_needs_a_ramses_cc_that_can_save(missing: str) -> None:
+    """It is refused before anything is changed."""
+    # Arrange
+    coordinator = _silent({DEV: {}}, orphaned="not seen")
+    delattr(coordinator, missing)
+
+    # Act / Assert
+    with pytest.raises(CcApiError):
+        await async_keep_device(coordinator, DEV)
+    meta = coordinator.discovery_manager.metadata[DEV]
+    assert (meta.status, meta.orphaned) == (_Status.LOST, "not seen")
+    coordinator.async_save_client_state.assert_not_awaited()
 
 
 async def test_keep_notes_when_the_status_changed() -> None:

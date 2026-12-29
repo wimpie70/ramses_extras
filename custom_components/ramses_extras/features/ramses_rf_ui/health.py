@@ -95,7 +95,8 @@ async def async_resolve_weak_signal(
     suppressed = False
 
     if action == ACTION_SUPPRESS:
-        options = deepcopy(dict(coordinator.options))
+        # Those of the entry: the copy of the coordinator can be behind.
+        options = deepcopy(dict(coordinator.entry.options))
         schema = options.get(CONF_SCHEMA)
         dev_entry = schema.get(device_id) if isinstance(schema, dict) else None
         if isinstance(dev_entry, dict):
@@ -140,13 +141,14 @@ async def async_keep_device(coordinator: CcCoordinator, device_id: str) -> None:
         the device.
     :raises CcApiError: If ramses_cc cannot keep it or save the options.
     """
+    require_cc_api(coordinator, "persist_options_no_reload", "options")
     manager = scan_manager(coordinator)
     meta = manager.metadata.get(device_id) if manager else None
-    options = deepcopy(dict(coordinator.options))
+    # Those of the entry: the copy of the coordinator can be behind.
+    options = deepcopy(dict(coordinator.entry.options))
     dev_entry = (options.get(CONF_SCHEMA) or {}).get(device_id)
     if manager is None or meta is None or not isinstance(dev_entry, dict):
         raise UnknownDeviceError(device_id)
-    require_cc_api(coordinator, "persist_options_no_reload")
     require_cc_api(manager, _DAYS_TO_KEEP)
 
     meta.orphaned = None
