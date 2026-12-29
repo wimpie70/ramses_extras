@@ -91,6 +91,7 @@ FEATURE_DEFINITION = {
     "device_entity_mapping": RAMSES_DEBUGGER_DEVICE_ENTITY_MAPPING,
     "websocket_commands": RAMSES_DEBUGGER_WEBSOCKET_COMMANDS,
     "card_configs": RAMSES_DEBUGGER_CARD_CONFIGS,
+    "panel_contribution": {"module": "panel-contribution.js"},
     "required_entities": {},
     "entity_mappings": {
         # Entities needed by the humidity diagnostics card

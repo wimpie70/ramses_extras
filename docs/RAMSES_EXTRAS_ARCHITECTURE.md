@@ -1574,6 +1574,93 @@ Instead of registering every custom card individually with Home Assistant, the i
 - **Framework Helpers**: Reusable JavaScript utilities (validation, translations, services) are shared across all cards.
 - **Real-time Updates**: WebSocket APIs and message listeners for immediate updates.
 
+### Unified Panel Feature Contributions
+
+The unified `ramses_rf_ui` panel is a shell, not the owner of feature UI.
+It owns panel registration, routing and browser history, lazy-loading
+lifecycle, shared topology fetching, refresh policy, error isolation, and the
+generic Home Assistant options-flow host. A feature owns the meaning and
+presentation of the parts it contributes.
+
+A feature declares its small panel entry module in `FEATURE_DEFINITION`:
+
+```python
+FEATURE_DEFINITION = {
+    # ...
+    "panel_contribution": {"module": "panel-contribution.js"},
+}
+```
+
+The module name must be a simple `.js` filename in that feature's deployed
+`www/<feature>/` directory. The backend registry validates the declaration and
+exposes only enabled features as `panel_contributions` in the systems-tree
+payload. It deliberately exposes a manifest, not feature implementation
+details.
+
+The deployed module exports one declarative object:
+
+```javascript
+export const panelContribution = {
+  featureId: "example_feature",
+  parts: [
+    {
+      id: "example",
+      name: "Example",
+      color: "#78909c",
+      icon: "M4 5h16v14H4z",
+      visible: (tree) => true,
+      badge: (tree) => "",
+      overviewRows: (hass, tree) => [],
+      overviewBackground: (hass) => "",
+      settingsTab: "example-settings",
+      settingsSection: "feature_example_feature",
+      pages: [
+        {
+          id: "example-log",
+          name: "Log",
+          element: "example-log-explorer",
+          module: "example-log-explorer.js",
+          badge: (tree) => "",
+        },
+      ],
+    },
+  ],
+};
+```
+
+Contract rules:
+
+- `featureId` must equal the feature id. Part and tab ids use lowercase
+  letters, digits and dashes, and must be unique in the panel. A feature
+  settings tab ends in `-settings`.
+- The contribution module stays small and synchronous to import. Heavy card
+  or editor modules are loaded later through each tab's `module`; do not
+  perform Home Assistant calls or start timers while the contribution module
+  is imported.
+- `visible`, `badge`, `overviewRows` and `overviewBackground` are optional,
+  synchronous and free of side effects. `overviewRows` returns overview rows
+  as `[label, value, look]`. Text fields are plain text; only HTML-producing
+  render hooks such as `badge` and `overviewBackground` may return markup.
+- Every tab names the custom element it uses and the simple `.js` module that
+  registers that element. The shell imports the module only when the page is
+  opened, creates/reuses the element, supplies `hass`, and keeps the element
+  alive across redraws so feature state is not lost.
+- `settingsTab` and `settingsSection` only say which feature-owned options
+  section the gear opens. The shell still hosts the standard options flow;
+  richer feature-owned configuration editors can later use the same
+  contribution boundary.
+- Feature modules must not import panel-shell internals. Reusable primitives
+  belong in framework frontend helpers or in the shell's documented
+  contribution loader. Feature-specific rendering, labels, examples,
+  translations and websocket behaviour belong in the feature.
+- The shell validates declarations and isolates load, validation and render
+  hook errors so one broken feature contribution cannot prevent the rest of
+  the panel from loading.
+
+`ramses_debugger` is the pilot implementation of this contract. Its panel
+module declares the debugger part and tabs; its explorer/analyser modules stay
+feature-owned and are imported lazily only when opened.
+
 ### Base Card Pattern (RamsesBaseCard)`)
 
 All Ramses Extras Lovelace cards extend the shared base class:

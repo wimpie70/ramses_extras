@@ -64,9 +64,13 @@ model — this strategy refines its "config flow is the main way" into
    initial setup and feature toggles, but rich configuration moves into
    the dashboard. No divergent duplicate paths: each thing is configured
    in exactly one place.
-3. **rf_ui owns topology/identity/binding; control features own
-   behaviour.** Schema, device placement, ownership, faked-device
-   registration vs. automation logic, arbiters, cards.
+3. **rf_ui owns the shell plus topology/identity/binding; features own
+   their behaviour and UI contributions.** Schema, device placement,
+   ownership, faked-device registration, navigation and lifecycle are
+   shell concerns. Feature tabs, examples, settings presentation,
+   translations, control rows, automation logic, arbiters and cards are
+   contributed by the owning feature through a registry, not hardcoded in
+   the shell.
 4. **No breaking change for existing card users.** Cards keep working
    as standalone Lovelace cards even where the dashboard embeds
    equivalent views.
@@ -171,11 +175,13 @@ the reduced tree those views need.
 
 Feature placement in the dashboard, as currently envisioned: the
 **ramses_debugger** belongs in it (a natural tab — debugging belongs
-next to the system view); the **floorplan helper** joins at a later
-stage (work in progress, its own direction); the **device simulator**
-should get its own lazily mounted tab when enabled. It is a development
-and testing tool, but precisely because it changes gateway communication,
-users must remain aware that it is active.
+next to the system view) and is the pilot for feature-owned panel
+contributions; the **floorplan helper** joins at a later stage (work in
+progress, its own direction); the **device simulator** should get its
+own lazily mounted tab when enabled through the same contribution
+registry. It is a development and testing tool, but precisely because it
+changes gateway communication, users must remain aware that it is
+active.
 
 ### C. HVAC-side faking (mostly upstream-dependent)
 
@@ -252,6 +258,12 @@ But I'm always open for new ideas and also on input on the roadmap.
    get translated (HA translation machinery does not cover custom panel
    JS), and who maintains them? Much harder to retrofit, so decide
    early.
+5. Contribution levels: when is a summary genuinely shell/topology-owned
+   (for example the ventilation summary) and when should a feature
+   contribute a nested section or detailed card below it (for example
+   the HVAC fan card)? The same question applies to overview examples
+   and enabled-feature overview blocks: the contribution contract may
+   need levels or placement types rather than only whole top-level tabs.
 
 ## Proposed roadmap
 
@@ -293,8 +305,9 @@ still open.
 | 2i | [ ] Settings grouping — adopt T's RF-settings grouping structure in the gear view; pairs with 2g since both touch how the panel composes sections | T | 2a | — | #442 (M) — gear exposes feature on/off + per-feature settings via the embedded options flow, including Heating Control's page/card/dashboard switches; presentation upgrade beyond the options-flow copy remains issue 437 |
 | 2j | [ ] Promote the unified UI — after the vision rows land: readmes/wiki adjustments, deprecate the standalone-cards-as-primary-entry framing | T | 2g, 2h, 2k | — | #442 (M) — README and user documentation landed with the implementation; release notes, wiki and forum promotion remain |
 | 2k | [x] Unified always-on panel shell — one admin-only `ramses-rf` panel; RAMSES RF UI itself always on; Heating Control optional with independent page/card/dashboard switches; overview examples + embedded settings; split dynamically loaded card/dashboard modules; reduced non-admin tree | T | 2g, 2h | — | #442 (M) — merged 2026-12-28; validated in ha-sim with R180 lifecycle coverage |
-| 2l | [ ] Device Simulator tab — lazily mount the existing simulator card in the unified panel when the feature is enabled, so users remain aware that simulation changes gateway communication | T | 2k | — | — |
+| 2l | [ ] Device Simulator tab — lazily mount the existing simulator card in the unified panel when the feature is enabled, so users remain aware that simulation changes gateway communication | T | 2k, 2n | — | — |
 | 2m | [ ] Heating migration maintenance — keep the upward `heating_control_dashboard` compatibility migration for several releases (not only the next one) and wire the existing pre-migration config backup around it for consistency | W | 2k | — | — |
+| 2n | [ ] Feature-owned panel contributions — ownership contract, reusable contribution loader, backend manifest/registry, enabled-feature filtering, lazy error-isolated panel modules, and the debugger as pilot. Follow-up slices migrate translations, overview examples, settings metadata, ventilation control rows and heating ownership so feature UI knowledge does not accumulate in `ramses_rf_ui` | W | 2k | https://github.com/wimpie70/ramses_extras/issues/445 | — |
 
 ### Phase 3 — unified configuration
 

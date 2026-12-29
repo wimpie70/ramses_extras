@@ -21,6 +21,7 @@ class RamsesEntityRegistry:
         self._device_mappings: dict[str, dict[str, Any]] = {}
         self._card_configs: dict[str, dict[str, dict[str, Any]]] = {}
         self._websocket_commands: dict[str, dict[str, str]] = {}
+        self._panel_contributions: dict[str, dict[str, str]] = {}
         self._lock = threading.Lock()
         self._loaded_features: set[str] = set()
 
@@ -193,6 +194,27 @@ class RamsesEntityRegistry:
                             feature_name,
                         )
 
+                panel_contribution = feature_definition.get("panel_contribution")
+                if panel_contribution is True:
+                    panel_contribution = {}
+                if isinstance(panel_contribution, dict):
+                    module = panel_contribution.get("module", "panel-contribution.js")
+                    if (
+                        isinstance(module, str)
+                        and module.endswith(".js")
+                        and "/" not in module
+                        and ".." not in module
+                    ):
+                        self._panel_contributions[feature_name] = {
+                            "feature_id": feature_name,
+                            "module": module,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid panel contribution module",
+                            feature_name,
+                        )
+
                 websocket_commands = feature_definition.get(
                     "websocket_commands",
                     {},
@@ -287,6 +309,7 @@ class RamsesEntityRegistry:
             self._device_mappings.clear()
             self._card_configs.clear()
             self._websocket_commands.clear()
+            self._panel_contributions.clear()
             self._loaded_features.clear()
             _LOGGER.debug("EntityRegistry state cleared")
 
@@ -383,6 +406,14 @@ class RamsesEntityRegistry:
                 if commands
             ]
 
+    def get_panel_contributions(self) -> list[dict[str, str]]:
+        """Return the panel contribution manifests of loaded features."""
+        with self._lock:
+            return [
+                contribution.copy()
+                for _, contribution in sorted(self._panel_contributions.items())
+            ]
+
     def clear_all(self) -> None:
         """Clear all configurations (useful for testing)."""
         with self._lock:
@@ -393,6 +424,7 @@ class RamsesEntityRegistry:
             self._boolean_configs.clear()
             self._device_mappings.clear()
             self._card_configs.clear()
+            self._panel_contributions.clear()
             self._loaded_features.clear()
 
 

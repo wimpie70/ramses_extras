@@ -12,6 +12,7 @@ import { readFileSync } from 'fs';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
+import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
 
 const { options: TEXTS } = JSON.parse(
   readFileSync(
@@ -20,6 +21,18 @@ const { options: TEXTS } = JSON.parse(
   )
 );
 const WS = 'ramses_extras/ramses_rf_ui';
+const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+
+/** Give the panel the contribution module the backend manifest points to. */
+const useDebuggerContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'ramses_debugger/panel-contribution.js': debuggerPanelModule,
+    },
+  };
+};
 const POLL = 'ramses_debugger_default_poll_ms';
 const DEBUGGER = 'Ramses Debugger';
 const FEATURES = 'Enable/Disable Features';
@@ -279,7 +292,9 @@ beforeEach(() => {
     device_names: {},
     zone_device_types: [],
     debugger: { errors: 0, warnings: 0, messages: 12 },
+    panel_contributions: [DEBUGGER_PANEL],
   };
+  useDebuggerContribution();
   saved = { log_level: 'info', path: '/config/home-assistant.log', [POLL]: 1000 };
   on = new Set(['hvac_fan_card', 'ramses_debugger', 'heating_control']);
   modified = 100;
@@ -1278,7 +1293,7 @@ describe('The gear in the debugger', () => {
 
     await click(gear());
     expect(window.location.hash).toBe('#traffic');
-    expect($('#debug-slot')).not.toBeNull();
+    expect($('#feature-slot')).not.toBeNull();
     panel.disconnectedCallback();
     await wait();
     expect(flows.size).toBe(0);
@@ -1302,7 +1317,7 @@ describe('The gear in the debugger', () => {
     await click(gear());
     expect($$('.nav-item')).toEqual([]);
     await goBack();
-    expect($('#debug-slot')).not.toBeNull();
+    expect($('#feature-slot')).not.toBeNull();
     await goBack();
     expect(labels()).toContain(FEATURES);
     await goBack(2);
@@ -1378,7 +1393,7 @@ describe('The gear in the debugger', () => {
     expect($('.settings-back')).toBeNull();
     expect(words($('h1'))).toBe('Debugger');
     await goBack();
-    expect($('#debug-slot')).not.toBeNull();
+    expect($('#feature-slot')).not.toBeNull();
 
     // From the overview: the list first.
     await click($('#to-overview'));

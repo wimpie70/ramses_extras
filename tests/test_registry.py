@@ -100,9 +100,14 @@ def test_clear(registry):
     """Test clearing the registry."""
     registry.register_feature("feature1")
     registry.register_sensor_configs({"s1": {}})
+    registry._panel_contributions["feature1"] = {
+        "feature_id": "feature1",
+        "module": "panel-contribution.js",
+    }
     registry.clear()
     assert registry.get_loaded_features() == []
     assert registry.get_all_sensor_configs() == {}
+    assert registry.get_panel_contributions() == []
 
 
 def test_load_feature_definitions_missing_module(registry):
@@ -123,6 +128,7 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
         "boolean_configs": {"b1": {"name": "B1"}},
         "device_entity_mapping": {"32": {"sensor": ["s1"]}},
         "card_configs": [{"card_id": "card1", "type": "card1"}],
+        "panel_contribution": {"module": "panel-contribution.js"},
         "websocket_commands": websocket_commands,
     }
 
@@ -142,6 +148,22 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
         registry.get_websocket_commands_for_feature("test_feature")
         == websocket_commands
     )
+    assert registry.get_panel_contributions() == [
+        {"feature_id": "test_feature", "module": "panel-contribution.js"}
+    ]
+
+
+def test_load_feature_definitions_invalid_panel_contribution(registry):
+    """Test an unsafe panel contribution module is not registered."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = {
+        "panel_contribution": {"module": "../panel-contribution.js"}
+    }
+
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_feature_definitions("test_feature", "path")
+
+    assert registry.get_panel_contributions() == []
 
 
 def test_load_feature_definitions_legacy_attributes(registry):

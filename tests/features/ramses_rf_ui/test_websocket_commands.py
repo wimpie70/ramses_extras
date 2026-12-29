@@ -108,6 +108,42 @@ def test_systems_tree_gateways_only_for_administrators(admin: bool) -> None:
         assert gwy["pool"]["port_name"] == "mqtt://***@broker"
 
 
+def test_systems_tree_includes_panel_contribution_manifests() -> None:
+    # Arrange
+    manifests = [{"feature_id": "ramses_debugger", "module": "panel-contribution.js"}]
+    conn = _FakeConnection()
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": {"ramses_debugger": True}}
+
+    # Act
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_contributions",
+        return_value=manifests,
+    ):
+        ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert
+    assert conn.results[0][1]["panel_contributions"] == manifests
+
+
+def test_systems_tree_omits_panel_contributions_of_disabled_features() -> None:
+    # Arrange
+    manifests = [{"feature_id": "ramses_debugger", "module": "panel-contribution.js"}]
+    conn = _FakeConnection()
+
+    # Act
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_contributions",
+        return_value=manifests,
+    ):
+        ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+
+    # Assert
+    assert conn.results[0][1]["panel_contributions"] == []
+
+
 def test_gateway_packets_only_for_administrators() -> None:
     coordinator = _coordinator()
     conn = _FakeConnection(admin=False)

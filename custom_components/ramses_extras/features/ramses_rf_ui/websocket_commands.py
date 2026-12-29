@@ -66,6 +66,7 @@ from ...const import (
     OPT_HEATING_PAGE,
 )
 from ...const import DOMAIN as EXTRAS_DOMAIN
+from ...extras_registry import extras_registry
 from ...feature_utils import get_enabled_features_dict
 from ...framework.helpers.config.model import get_sensor_control_device_section
 from ...framework.helpers.fan_speed_arbiter import FanSpeedArbiter
@@ -405,6 +406,12 @@ def ws_systems_tree(
         if enabled.get(DEBUGGER_FEATURE_ID)
         else None
     )
+    panel_contributions = []
+    for contribution in extras_registry.get_panel_contributions():
+        feature_id = contribution.get("feature_id")
+        if feature_id and enabled.get(feature_id):
+            panel_contributions.append(contribution)
+    tree["panel_contributions"] = panel_contributions
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]

@@ -5,8 +5,9 @@ End-to-end coverage of the unified UI architecture:
 - the ``ramses-rf`` sidebar panel is present without enabling a feature,
   and remains present while Heating Control is switched off;
 - ``systems/tree`` exposes the user-switchable feature list, excluding
-  the always-on ``default`` and ``ramses_rf_ui`` entries, and its
-  ``heating_enabled`` flag follows Heating Control;
+  the always-on ``default`` and ``ramses_rf_ui`` entries, its enabled
+  feature panel-contribution manifests, and its ``heating_enabled`` flag
+  follows Heating Control;
 - the rendered HA index dynamically contains the dashboard card module
   and dashboard strategy module as their feature/options change;
 - the retired monolithic ``ramses-rf-ui-cards.js`` loader never comes
@@ -32,6 +33,9 @@ from ..helpers import get_current_instance, ws_send
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
 _PANEL_PATH = "ramses-rf"
 _STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
+_DEBUGGER_CONTRIBUTION_URL = (
+    "/local/ramses_extras/features/ramses_debugger/panel-contribution.js"
+)
 _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/"
     "frontend/ramses-rf-ui-dashboard.js"
@@ -288,6 +292,16 @@ class R180UnifiedRfUiLifecycle(Recipe):
             tree.get("heating_enabled") is heating_enabled,
             f"heating_enabled={tree.get('heating_enabled')}",
         )
+        debugger_enabled = bool((features.get("ramses_debugger") or {}).get("enabled"))
+        manifests = tree.get("panel_contributions") or []
+        debugger_manifest = any(
+            item.get("feature_id") == "ramses_debugger" for item in manifests
+        )
+        ctx.check(
+            "systems/tree panel contributions follow enabled features",
+            debugger_manifest is debugger_enabled,
+            f"debugger enabled={debugger_enabled}, manifests={manifests}",
+        )
 
     def _check_panel(self, ctx: RecipeContext, panels: dict[str, Any]) -> None:
         """Check that the unified sidebar panel is present and admin-only."""
@@ -374,6 +388,12 @@ class R180UnifiedRfUiLifecycle(Recipe):
             "unified panel module is served",
             status == 200 and "ramses-extras-panel" in panel_js,
             f"HTTP {status}, {len(panel_js)} bytes",
+        )
+        status, contribution_js = _ha_get(ctx.token, _DEBUGGER_CONTRIBUTION_URL)
+        ctx.check(
+            "debugger panel contribution module is deployed",
+            status == 200 and "panelContribution" in contribution_js,
+            f"HTTP {status}, {len(contribution_js)} bytes",
         )
 
         restore_parts: dict[str, bool] | None = original_parts

@@ -7,8 +7,21 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
+import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
+const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+
+/** Give the panel the contribution module the backend manifest points to. */
+const useDebuggerContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'ramses_debugger/panel-contribution.js': debuggerPanelModule,
+    },
+  };
+};
 const [CTL, CTL2, FAN, FAN2, FAN3] = [
   '01:145038',
   '01:223344',
@@ -184,7 +197,9 @@ beforeEach(() => {
     device_names: {},
     zone_device_types: [],
     faked_restorable: [],
+    panel_contributions: [DEBUGGER_PANEL],
   };
+  useDebuggerContribution();
   scan = {
     scan_enabled: true,
     accepted: { hgi: true, controller: true },
@@ -1300,7 +1315,7 @@ describe('What is a small screen', () => {
 describe('The debugger', () => {
   // Stand-ins for the cards of the ramses_debugger feature.
   const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
-  const card = () => $('#debug-slot').firstElementChild;
+  const card = () => $('#feature-slot').firstElementChild;
   const tab = (name) => $(`nav:not(.parts) [data-tab="${name}"]`);
   let made;
   let known;
@@ -1432,12 +1447,12 @@ describe('The debugger', () => {
   test('a refresh changes the counts, and leaves the card where it is', async () => {
     await open();
     await click(box('Debugger'));
-    const slot = $('#debug-slot');
+    const slot = $('#feature-slot');
     const shown = card();
     tree.debugger = { errors: 1, warnings: 0, messages: 18350 };
     scan.devices.push({ device_id: '04:000003', status: 'new' });
     await wait(31_000);
-    expect($('#debug-slot')).toBe(slot);
+    expect($('#feature-slot')).toBe(slot);
     expect(card()).toBe(shown);
     // Both rows of tabs.
     expect($('.parts [data-tab="log"] .missing-count').textContent).toBe('1');
@@ -1447,7 +1462,7 @@ describe('The debugger', () => {
     await click(tab('traffic'));
     expect(card().id).toBe('ramses-traffic-analyser');
     await click($('.parts [data-tab="ventilation"]'));
-    expect($('#debug-slot')).toBeNull();
+    expect($('#feature-slot')).toBeNull();
   });
 
   test('is left for the overview when it is turned off', async () => {
@@ -1455,7 +1470,7 @@ describe('The debugger', () => {
     await click(box('Debugger'));
     tree.debugger = null;
     await wait(31_000);
-    expect($('#debug-slot')).toBeNull();
+    expect($('#feature-slot')).toBeNull();
     expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation']);
   });
 
@@ -1486,14 +1501,14 @@ describe('The debugger', () => {
     await click(box('Debugger'));
     // A real import of a file that is not there: that takes real time.
     jest.useRealTimers();
-    for (let i = 0; i < 100 && panel._debugLoads.log !== null; i += 1)
+    for (let i = 0; i < 100 && panel._contributionLoads.log !== null; i += 1)
       await new Promise((r) => {
         setTimeout(r, 10);
       });
-    expect(words($('#debug-slot'))).toBe('This page of the debugger could not be loaded.');
+    expect(words($('#feature-slot'))).toBe('This page of the debugger could not be loaded.');
     expect(made).toEqual([]);
     // Free for the next try.
-    expect(panel._debugLoads.log).toBeNull();
+    expect(panel._contributionLoads.log).toBeNull();
 
     jest.useFakeTimers();
     known = new Set(CARDS);
@@ -1506,11 +1521,11 @@ describe('The debugger', () => {
     known.delete('ramses-log-explorer');
     await open();
     let loaded;
-    panel._debugLoads.log = new Promise((resolve) => {
+    panel._contributionLoads.log = new Promise((resolve) => {
       loaded = resolve;
     });
     await click(box('Debugger'));
-    expect(words($('#debug-slot'))).toBe('Loading…');
+    expect(words($('#feature-slot'))).toBe('Loading…');
     await click(tab('traffic'));
     known.add('ramses-log-explorer');
     loaded();
@@ -1521,6 +1536,7 @@ describe('The debugger', () => {
 
   test('its cards believe that it is on when the browser has an old list', async () => {
     window.ramsesExtras = { features: { ramses_debugger: false, hvac_fan_card: false } };
+    useDebuggerContribution();
     await open();
     expect(window.ramsesExtras.features.ramses_debugger).toBe(false);
     await click(box('Debugger'));
