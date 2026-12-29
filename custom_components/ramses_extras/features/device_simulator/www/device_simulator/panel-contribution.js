@@ -1,9 +1,19 @@
 /**
  * Panel contribution of the Device Simulator feature.
  *
- * The simulator card already owns its internal tabs and heavy modules. The
- * unified panel only lazy-loads that card when the feature page is opened.
+ * The simulator is one stateful workspace. Its pages share one card instance;
+ * the card only hides its own standalone tab bar while the panel provides
+ * the navigation.
  */
+const page = (tab, name) => ({
+  id: `simulator-${tab}`,
+  name,
+  element: "device-simulator-card",
+  module: "device-simulator-card.js",
+  shared: "workspace",
+  config: { simulator_tab: tab, hide_tabs: true },
+});
+
 export const panelContribution = {
   featureId: "device_simulator",
   parts: [
@@ -13,12 +23,11 @@ export const panelContribution = {
       color: "#90a4ae",
       icon: "M5 4l14 8-14 8z",
       pages: [
-        {
-          id: "device-simulator",
-          name: "Simulator",
-          element: "device-simulator-card",
-          module: "device-simulator-card.js",
-        },
+        page("profiles", "Profiles"),
+        page("scenarios", "Scenarios"),
+        page("options", "Options"),
+        page("devices", "Devices"),
+        page("events", "Events"),
       ],
     },
   ],

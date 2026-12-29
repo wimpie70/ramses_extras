@@ -251,6 +251,20 @@ class DeviceSimulatorCard extends RamsesBaseCard {
     };
   }
 
+  setConfig(config) {
+    super.setConfig(config);
+    const tab = this._config?.simulator_tab;
+    if (
+      !["profiles", "scenarios", "options", "devices", "events"].includes(tab) ||
+      tab === this._tab
+    )
+      return;
+    this._tab = tab;
+    if (this._hass) void this._fetchData();
+    if (tab === "devices") void this._subscribeToMessageEvents();
+    this._scheduleRender();
+  }
+
   async _loadInitialState() {
     const ready = await this._waitForSimulatorReady();
     if (!ready) {
@@ -1256,13 +1270,14 @@ class DeviceSimulatorCard extends RamsesBaseCard {
           <div class="badge ${badgeClass}" title="${badgeTitle}">${badgeText}</div>
         </div>
 
+        ${this._config?.hide_tabs ? "" : `
         <div class="tabs">
           <div class="tab ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles">Profiles</div>
           <div class="tab ${this._tab === "scenarios" ? "active" : ""}" data-tab="scenarios">Scenarios</div>
           <div class="tab ${this._tab === "options" ? "active" : ""}" data-tab="options">Options</div>
           <div class="tab ${this._tab === "devices" ? "active" : ""}" data-tab="devices">Devices</div>
           <div class="tab ${this._tab === "events" ? "active" : ""}" data-tab="events">Events</div>
-        </div>
+        </div>`}
 
         <div class="content ${this._tab === "profiles" ? "active" : ""}" data-content="profiles">
           ${buildProfiles(this)}

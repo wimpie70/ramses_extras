@@ -110,6 +110,8 @@ const simpleModule = (name) =>
   !name.includes("..");
 const optionalFunction = (value) =>
   value === undefined || typeof value === "function";
+const plainObject = (value) =>
+  value && typeof value === "object" && !Array.isArray(value);
 
 /** Validate a page declaration; the page unchanged when it is valid. */
 const contributionPage = (page, partId) => {
@@ -120,7 +122,9 @@ const contributionPage = (page, partId) => {
     !page.name ||
     !ELEMENT_NAME.test(page.element) ||
     !simpleModule(page.module) ||
-    !optionalFunction(page.badge)
+    !optionalFunction(page.badge) ||
+    (page.shared !== undefined && !TAB_ID.test(page.shared)) ||
+    (page.config !== undefined && !plainObject(page.config))
   )
     throw new Error(`Invalid panel page in ${partId}`);
   return page;

@@ -385,8 +385,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._choosing = null;
     this._screen = window.matchMedia?.(SMALL_SCREEN);
     this._onScreen = () => this._render();
-    // Feature cards that were opened, by tab, and the loading of their modules.
+    // Opened feature cards by page or shared key, and their module loads.
     this._contributionCards = {};
+    this._contributionCardConfigs = {};
+    this._contributionCardKeys = {};
     this._contributionLoads = {};
     this._panelContributions = new Map();
     this._panelContributionErrors = new Map();
@@ -409,7 +411,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     for (const settings of this._featureSettings.values()) settings.hass = hass;
     super.hass = hass;
     // The others get it when they are opened.
-    const card = this._contributionCards[this._tab];
+    const card = this._contributionCards[this._contributionCardKeys[this._tab]];
     if (card) card.hass = this._hass;
     // Not every page is drawn again for a new state, the bar is.
     const isNew = (id) => this._hass.states[id] !== before?.states[id];
@@ -943,6 +945,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return part && page ? { part, page } : null;
   }
 
+  /** The cache key of the card of a feature page. */
+  _contributionCardKey({ part, page }) {
+    return `${part.featureId}:${page.shared ?? page.id}`;
+  }
+
   get _tabsSettled() {
     return !this._panelContributionLoading;
   }
@@ -961,7 +968,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _keepsPage() {
     return (
       super._keepsPage() ||
-      Boolean(this._contributionCards[this._tab]?.isConnected)
+      Boolean(
+        this._contributionCards[this._contributionCardKeys[this._tab]]
+          ?.isConnected,
+      )
     );
   }
 
@@ -983,13 +993,23 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       )} could not be loaded.</p>`;
       return;
     }
-    let card = this._contributionCards[tab];
+    const key = this._contributionCardKey(found);
+    let card = this._contributionCards[key];
     if (!card) {
       card = document.createElement(found.page.element);
-      card.setConfig(card.getDefaultConfig?.() ?? {});
-      this._contributionCards[tab] = card;
-      this._contributionCardFeatures[tab] = found.part.featureId;
+      this._contributionCards[key] = card;
+      this._contributionCardFeatures[key] = found.part.featureId;
     }
+    const config = {
+      ...(card.getDefaultConfig?.() ?? {}),
+      ...(found.page.config ?? {}),
+    };
+    const configKey = JSON.stringify(config);
+    if (this._contributionCardConfigs[key] !== configKey) {
+      card.setConfig(config);
+      this._contributionCardConfigs[key] = configKey;
+    }
+    this._contributionCardKeys[tab] = key;
     card.hass = this._hass;
     slot.replaceChildren(card);
   }

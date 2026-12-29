@@ -1574,11 +1574,13 @@ describe('The debugger', () => {
   });
 });
 
-describe('A contribution with one page', () => {
+describe('The Device Simulator contribution', () => {
   let create;
   let defaultGet;
+  let made;
 
   beforeEach(() => {
+    made = [];
     defaultGet = customElements.get.getMockImplementation();
     customElements.get.mockImplementation((name) =>
       name === 'device-simulator-card' ? class {} : defaultGet(name)
@@ -1590,8 +1592,11 @@ describe('A contribution with one page', () => {
       el.id = name;
       el.getDefaultConfig = () => ({});
       el.setConfig = jest.fn();
+      made.push(el);
       return el;
     });
+    tree.panel_contributions = [SIMULATOR_PANEL];
+    useSimulatorContribution();
   });
 
   afterEach(() => {
@@ -1599,15 +1604,47 @@ describe('A contribution with one page', () => {
     create.mockRestore();
   });
 
-  test('does not repeat the part as a second tab level', async () => {
-    tree.panel_contributions = [SIMULATOR_PANEL];
-    useSimulatorContribution();
+  test('a contribution with one page does not repeat it as a second tab level', async () => {
+    const part = simulatorPanelModule.panelContribution.parts[0];
+    window.ramsesExtras.featureModules['device_simulator/panel-contribution.js'] = {
+      panelContribution: {
+        ...simulatorPanelModule.panelContribution,
+        parts: [{ ...part, pages: [part.pages[0]] }],
+      },
+    };
     await open();
     expect(parts().at(-1)).toBe('Simulator');
 
     await click(box('Simulator'));
     expect(inner()).toEqual([]);
     expect($('#feature-slot').firstElementChild.id).toBe('device-simulator-card');
+  });
+
+  test('shares one configured workspace card across its shell pages', async () => {
+    await open();
+    await click(box('Simulator'));
+    expect(inner()).toEqual([
+      'simulator-profiles',
+      'simulator-scenarios',
+      'simulator-options',
+      'simulator-devices',
+      'simulator-events',
+    ]);
+    expect(innerNames()).toEqual(['Profiles', 'Scenarios', 'Options', 'Devices', 'Events']);
+    expect(made.length).toBe(1);
+    expect(made[0].setConfig).toHaveBeenLastCalledWith({
+      simulator_tab: 'profiles',
+      hide_tabs: true,
+    });
+
+    const tab = (name) => $(`nav:not(.parts) [data-tab="${name}"]`);
+    await click(tab('simulator-scenarios'));
+    expect($('#feature-slot').firstElementChild).toBe(made[0]);
+    expect(made.length).toBe(1);
+    expect(made[0].setConfig).toHaveBeenLastCalledWith({
+      simulator_tab: 'scenarios',
+      hide_tabs: true,
+    });
   });
 });
 

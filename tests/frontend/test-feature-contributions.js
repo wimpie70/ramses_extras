@@ -63,6 +63,20 @@ describe('panelContributionOf', () => {
       'with a duplicate tab',
       { featureId: 'feature_one', parts: [{ ...part, pages: [page, page] }] },
     ],
+    [
+      'with a bad shared key',
+      {
+        featureId: 'feature_one',
+        parts: [{ ...part, pages: [{ ...page, shared: 'not valid!' }] }],
+      },
+    ],
+    [
+      'with a non-object page config',
+      {
+        featureId: 'feature_one',
+        parts: [{ ...part, pages: [{ ...page, config: 'profiles' }] }],
+      },
+    ],
   ])('rejects one %s', (_name, bad) => {
     expect(() => panelContributionOf({ panelContribution: bad }, 'feature_one')).toThrow(
       /Invalid|Duplicate/
@@ -123,14 +137,36 @@ describe('feature translations', () => {
 });
 
 describe('device simulator contribution', () => {
-  test('declares its lazy panel card through the contribution contract', () => {
+  test('declares its shared workspace pages through the contribution contract', () => {
     expect(
       panelContributionOf({ panelContribution: simulatorContribution }, 'device_simulator')
     ).toBe(simulatorContribution);
-    expect(simulatorContribution.parts[0].pages[0]).toMatchObject({
-      element: 'device-simulator-card',
-      module: 'device-simulator-card.js',
-    });
+    const pages = simulatorContribution.parts[0].pages;
+    expect(pages.map(({ id }) => id)).toEqual([
+      'simulator-profiles',
+      'simulator-scenarios',
+      'simulator-options',
+      'simulator-devices',
+      'simulator-events',
+    ]);
+    expect(pages.map(({ name }) => name)).toEqual([
+      'Profiles',
+      'Scenarios',
+      'Options',
+      'Devices',
+      'Events',
+    ]);
+    for (const [index, page] of pages.entries()) {
+      expect(page).toMatchObject({
+        element: 'device-simulator-card',
+        module: 'device-simulator-card.js',
+        shared: 'workspace',
+        config: { hide_tabs: true },
+      });
+      expect(page.config.simulator_tab).toBe(
+        ['profiles', 'scenarios', 'options', 'devices', 'events'][index]
+      );
+    }
   });
 });
 

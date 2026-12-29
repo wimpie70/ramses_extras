@@ -1650,6 +1650,11 @@ Contract rules:
   registers that element. The shell imports the module only when the page is
   opened, creates/reuses the element, supplies `hass`, and keeps the element
   alive across redraws so feature state is not lost.
+- A page may declare a static `config` object that is merged into the card
+  configuration. Pages with the same feature-local `shared` key reuse one
+  card instance while receiving their own configuration; this is for one
+  stateful feature workspace with several shell-owned pages. The feature card
+  decides how it applies that configuration.
 - A part with one page does not get a second navigation row: its main panel
   tab already opens that page. Page-level badges for such contributions
   belong on the part instead.
