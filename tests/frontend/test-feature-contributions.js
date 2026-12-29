@@ -225,7 +225,6 @@ describe('loadPanelContributions', () => {
   });
 });
 
-
 describe('panel examples', () => {
   test('accepts a function or an object with a page function', () => {
     const page = () => '<span>Example</span>';

@@ -42,7 +42,12 @@ const PANEL_SETTINGS = [
 const PANEL_EXAMPLES = [
   { feature_id: 'hvac_fan_card', module: 'panel-example.js', order: 20 },
   { feature_id: 'ramses_debugger', module: 'panel-example.js', order: 90 },
-  { feature_id: 'device_simulator', module: 'panel-example.js', order: 100, turn_on_in_settings: true },
+  {
+    feature_id: 'device_simulator',
+    module: 'panel-example.js',
+    order: 100,
+    turn_on_in_settings: true,
+  },
   { feature_id: 'heating_control', module: 'panel-example.js', order: 10 },
 ];
 
