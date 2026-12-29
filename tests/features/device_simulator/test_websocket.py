@@ -1,11 +1,20 @@
 """Tests for device simulator WebSocket commands."""
 
 import asyncio
+import inspect
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.websocket_api.connection import ActiveConnection
+from homeassistant.exceptions import Unauthorized
 
+from custom_components.ramses_extras.features.device_simulator import (
+    websocket_commands as simulator_websocket_commands,
+)
+from custom_components.ramses_extras.features.device_simulator.const import (
+    DEVICE_SIMULATOR_WEBSOCKET_COMMANDS,
+)
 from custom_components.ramses_extras.features.device_simulator.websocket_commands import (  # noqa: E501
     _build_profile_zone_index,
     _get_config_store,
@@ -74,7 +83,7 @@ def hass():
 @pytest.fixture
 def connection():
     connection = MagicMock(spec=ActiveConnection)
-    connection.user = MagicMock()
+    connection.user = SimpleNamespace(is_admin=True)
     connection.context = MagicMock()
     connection.send_result = MagicMock()
     connection.send_error = MagicMock()
@@ -118,6 +127,40 @@ def config_store():
     store.BUILTIN_PROFILES = ["default"]
     store.delete_profile = MagicMock(return_value=True)
     return store
+
+
+class TestAdminGating:
+    """Tests that every simulator websocket command is administrator-only."""
+
+    def test_all_websocket_commands_reject_non_admin(self, hass):
+        """Non-admin users are rejected before any handler body runs."""
+        # Arrange
+        handlers = [
+            getattr(simulator_websocket_commands, name)
+            for name in dir(simulator_websocket_commands)
+            if callable(getattr(simulator_websocket_commands, name))
+            and isinstance(
+                getattr(
+                    getattr(simulator_websocket_commands, name),
+                    "_ws_command",
+                    None,
+                ),
+                str,
+            )
+        ]
+        assert len(handlers) == len(DEVICE_SIMULATOR_WEBSOCKET_COMMANDS)
+        connection = MagicMock(spec=ActiveConnection)
+        connection.user = SimpleNamespace(is_admin=False)
+        connection.send_result = MagicMock()
+        connection.send_error = MagicMock()
+
+        # Act / Assert
+        for handler in handlers:
+            with pytest.raises(Unauthorized):
+                handler(hass, connection, {"id": 1})
+
+        assert not connection.send_result.called
+        assert not connection.send_error.called
 
 
 class TestHelperFunctions:
@@ -763,8 +806,8 @@ class TestWsSubscribeDevices:
 
 
 def _unwrap(handler):
-    """Return the raw coroutine behind an @async_response handler."""
-    return handler.__wrapped__
+    """Return the raw coroutine behind the websocket decorators."""
+    return inspect.unwrap(handler)
 
 
 class TestWsSilenceDevices:

@@ -181,5 +181,10 @@
         "description": "Configure comfort temperature based bypass control (cooling + heat retention)"
       }
     }
+  },
+  "exceptions": {
+    "service_admin_required": {
+      "message": "Administrator privileges are required to call {service}."
+    }
   }
 }

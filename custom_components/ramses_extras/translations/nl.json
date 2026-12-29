@@ -156,5 +156,10 @@
       "title": "Temperature Control",
       "description": "Configureer comfort temperatuur bypass regeling (koelen + warmte vasthouden)"
     }
+  },
+  "exceptions": {
+    "service_admin_required": {
+      "message": "Beheerdersrechten zijn vereist om {service} aan te roepen."
+    }
   }
 }
