@@ -110,6 +110,11 @@ FEATURE_DEFINITION: dict[str, Any] = {
             "M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0"
         ),
     },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 60,
+        "requires_fan": True,
+    },
     "websocket_commands": SENSOR_CONTROL_WEBSOCKET_COMMANDS,
     "card_configs": SENSOR_CONTROL_CARD_CONFIGS,
 }

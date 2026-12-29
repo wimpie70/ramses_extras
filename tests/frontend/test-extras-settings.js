@@ -39,6 +39,12 @@ const PANEL_SETTINGS = [
     icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
   },
 ];
+const PANEL_EXAMPLES = [
+  { feature_id: 'hvac_fan_card', module: 'panel-example.js', order: 20 },
+  { feature_id: 'ramses_debugger', module: 'panel-example.js', order: 90 },
+  { feature_id: 'device_simulator', module: 'panel-example.js', order: 100, turn_on_in_settings: true },
+  { feature_id: 'heating_control', module: 'panel-example.js', order: 10 },
+];
 
 /** Give the panel the contribution module the backend manifest points to. */
 const useDebuggerContribution = () => {
@@ -311,6 +317,7 @@ beforeEach(() => {
     debugger: { errors: 0, warnings: 0, messages: 12 },
     panel_contributions: [DEBUGGER_PANEL],
     panel_settings: PANEL_SETTINGS,
+    panel_examples: PANEL_EXAMPLES,
   };
   useDebuggerContribution();
   saved = { log_level: 'info', path: '/config/home-assistant.log', [POLL]: 1000 };

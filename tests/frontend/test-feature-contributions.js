@@ -13,7 +13,9 @@ import {
   featureModuleUrl,
   featureTranslator,
   loadPanelContributions,
+  loadPanelExamples,
   panelContributionOf,
+  panelExampleOf,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/feature-contributions.js';
 
 const page = {
@@ -220,6 +222,42 @@ describe('loadPanelContributions', () => {
     expect([...contributions.keys()]).toEqual(['feature_one']);
     expect(errors.get('feature_two').message).toContain('Duplicate');
     expect(errors.get('feature_three').message).toContain('reserved');
+  });
+});
+
+
+describe('panel examples', () => {
+  test('accepts a function or an object with a page function', () => {
+    const page = () => '<span>Example</span>';
+    expect(panelExampleOf(page, 'feature_one')).toBe(page);
+    expect(panelExampleOf({ page }, 'feature_one')).toBe(page);
+    expect(() => panelExampleOf({}, 'feature_one')).toThrow('Invalid panel example');
+  });
+
+  test('loads feature-owned examples with shared shell fixtures and isolates errors', async () => {
+    const support = { card: jest.fn() };
+    const page = () => '<span>Example</span>';
+    const factory = jest.fn(() => page);
+    window.ramsesExtras = {
+      featureModules: {
+        'feature_one/panel-example.js': { createOverviewExample: factory },
+        'broken/panel-example.js': { overviewExample: 'not a function' },
+      },
+    };
+
+    const { examples, errors } = await loadPanelExamples(
+      [
+        { feature_id: 'feature_one', module: 'panel-example.js' },
+        { feature_id: 'broken', module: 'panel-example.js' },
+        { feature_id: 'missing', module: 'panel-example.js' },
+      ],
+      support
+    );
+
+    expect(factory).toHaveBeenCalledWith(support);
+    expect(examples.get('feature_one')).toBe(page);
+    expect(errors.has('broken')).toBe(true);
+    expect(errors.has('missing')).toBe(true);
   });
 });
 

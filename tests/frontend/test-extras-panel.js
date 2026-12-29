@@ -9,10 +9,87 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
 import * as simulatorPanelModule from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-contribution.js';
+import * as heatingExampleModule from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/panel-example.js';
+import * as hvacExampleModule from '../../custom_components/ramses_extras/features/hvac_fan_card/www/hvac_fan_card/panel-example.js';
+import * as humidityExampleModule from '../../custom_components/ramses_extras/features/humidity_control/www/humidity_control/panel-example.js';
+import * as co2ExampleModule from '../../custom_components/ramses_extras/features/co2_control/www/co2_control/panel-example.js';
+import * as tempExampleModule from '../../custom_components/ramses_extras/features/temp_control/www/temp_control/panel-example.js';
+import * as sensorExampleModule from '../../custom_components/ramses_extras/features/sensor_control/www/sensor_control/panel-example.js';
+import * as deviceStatusExampleModule from '../../custom_components/ramses_extras/features/device_status_card/www/device_status_card/panel-example.js';
+import * as floorplanExampleModule from '../../custom_components/ramses_extras/features/floorplan_helper/www/floorplan_helper/panel-example.js';
+import * as debuggerExampleModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-example.js';
+import * as simulatorExampleModule from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-example.js';
+import * as helloExampleModule from '../../custom_components/ramses_extras/features/hello_world/www/hello_world/panel-example.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
 const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
 const SIMULATOR_PANEL = { feature_id: 'device_simulator', module: 'panel-contribution.js' };
+const CONTROL = {
+  humidity_control: {
+    label: 'Dehumidify',
+    boost_label: 'Humidity boost',
+    switch_template: 'switch.dehumidify_{slug}',
+    active_template: 'binary_sensor.dehumidifying_active_{slug}',
+    trigger_templates: ['binary_sensor.dehumidifying_active_{slug}'],
+    knob_templates: [
+      'number.relative_humidity_minimum_{slug}',
+      'number.relative_humidity_maximum_{slug}',
+    ],
+    knob_kind: 'pct-range',
+  },
+  co2_control: {
+    label: 'CO2 control',
+    boost_label: 'CO2 boost',
+    switch_template: 'switch.co2_control_{slug}',
+    active_template: 'binary_sensor.co2_active_{slug}',
+    trigger_templates: ['sensor.co2_zone_status_{slug}'],
+    knob_templates: ['number.co2_threshold_{slug}'],
+    knob_kind: 'ppm',
+  },
+  temp_control: {
+    label: 'Temp control',
+    boost_label: 'Temperature boost',
+    switch_template: 'switch.temp_control_{slug}',
+    active_template: 'binary_sensor.temp_control_active_{slug}',
+    trigger_templates: ['sensor.temp_control_status_{slug}'],
+    knob_templates: ['select.temp_control_desired_speed_{slug}'],
+    knob_kind: 'select',
+  },
+};
+const panelExample = (feature_id, order, extra = {}) => ({
+  feature_id,
+  module: 'panel-example.js',
+  order,
+  ...(CONTROL[feature_id] ? { ventilation_control: CONTROL[feature_id] } : {}),
+  ...extra,
+});
+const PANEL_EXAMPLES = [
+  panelExample('heating_control', 10),
+  panelExample('hvac_fan_card', 20, { requires_fan: true }),
+  panelExample('humidity_control', 30, { requires_fan: true }),
+  panelExample('co2_control', 40, { requires_fan: true }),
+  panelExample('temp_control', 50, { requires_fan: true }),
+  panelExample('sensor_control', 60, { requires_fan: true }),
+  panelExample('device_status_card', 70),
+  panelExample('floorplan_helper', 80),
+  panelExample('ramses_debugger', 90),
+  panelExample('device_simulator', 100, { turn_on_in_settings: true }),
+  panelExample('hello_world', 110),
+];
+const EXAMPLE_MODULES = {
+  'heating_control/panel-example.js': heatingExampleModule,
+  'hvac_fan_card/panel-example.js': hvacExampleModule,
+  'humidity_control/panel-example.js': humidityExampleModule,
+  'co2_control/panel-example.js': co2ExampleModule,
+  'temp_control/panel-example.js': tempExampleModule,
+  'sensor_control/panel-example.js': sensorExampleModule,
+  'device_status_card/panel-example.js': deviceStatusExampleModule,
+  'floorplan_helper/panel-example.js': floorplanExampleModule,
+  'ramses_debugger/panel-example.js': debuggerExampleModule,
+  'device_simulator/panel-example.js': simulatorExampleModule,
+  'hello_world/panel-example.js': helloExampleModule,
+};
+
 const PANEL_SETTINGS = [
   {
     feature_id: 'heating_control',
@@ -51,6 +128,17 @@ const useSimulatorContribution = () => {
     },
   };
 };
+/** Give the panel the feature-owned example modules. */
+const useExampleModules = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      ...EXAMPLE_MODULES,
+    },
+  };
+};
+
 const [CTL, CTL2, FAN, FAN2, FAN3] = [
   '01:145038',
   '01:223344',
@@ -228,8 +316,10 @@ beforeEach(() => {
     faked_restorable: [],
     panel_contributions: [DEBUGGER_PANEL],
     panel_settings: PANEL_SETTINGS,
+    panel_examples: PANEL_EXAMPLES,
   };
   useDebuggerContribution();
+  useExampleModules();
   scan = {
     scan_enabled: true,
     accepted: { hgi: true, controller: true },
@@ -1139,6 +1229,29 @@ describe('The features that are off', () => {
     await later();
     expect(examples().length).toBe(11);
     expect(tick()).toBeNull();
+  });
+
+  test('are not loaded while they are hidden', async () => {
+    setFeatures('heating_control');
+    window.localStorage.setItem('ramses_cc.examples', '0');
+    const key = 'hvac_fan_card/panel-example.js';
+    const module = window.ramsesExtras.featureModules[key];
+    let reads = 0;
+    Object.defineProperty(window.ramsesExtras.featureModules, key, {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return module;
+      },
+    });
+
+    await open();
+    onlyTheTick();
+    expect(reads).toBe(0);
+
+    await setTick(true);
+    expect(reads).toBeGreaterThan(0);
+    expect(example('hvac_fan_card').querySelector('.example-page')).not.toBeNull();
   });
 
   test('are not there when all are on', async () => {

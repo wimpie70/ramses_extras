@@ -413,6 +413,7 @@ def ws_systems_tree(
             panel_contributions.append(contribution)
     tree["panel_contributions"] = panel_contributions
     tree["panel_settings"] = extras_registry.get_panel_settings()
+    tree["panel_examples"] = extras_registry.get_panel_examples()
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]

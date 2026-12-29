@@ -72,6 +72,11 @@ FEATURE_DEFINITION = {
             "M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0"
         ),
     },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 20,
+        "requires_fan": True,
+    },
     "websocket_commands": HVAC_FAN_CARD_WEBSOCKET_COMMANDS,
     "card_configs": HVAC_FAN_CARD_CONFIGS,
     "required_entities": {},

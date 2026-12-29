@@ -32,6 +32,10 @@ FEATURE_DEFINITION: dict[str, Any] = {
         "needs_change": True,
         "bare": True,
     },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 10,
+    },
     "websocket_commands": {},
     "card_configs": [],
     "required_entities": {},

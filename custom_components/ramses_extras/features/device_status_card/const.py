@@ -69,6 +69,10 @@ FEATURE_DEFINITION = {
     "boolean_configs": DEVICE_STATUS_CARD_BOOLEAN_CONFIGS,
     "binary_sensor_configs": DEVICE_STATUS_CARD_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": DEVICE_STATUS_CARD_DEVICE_ENTITY_MAPPING,
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 70,
+    },
     "websocket_commands": DEVICE_STATUS_CARD_WEBSOCKET_COMMANDS,
     "card_configs": DEVICE_STATUS_CARD_CARD_CONFIGS,
     "required_entities": {},

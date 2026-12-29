@@ -255,3 +255,40 @@ export const contributionParts = (contributions) =>
       contribution,
     })),
   );
+
+/** Validate and return the overview example exported by a feature module. */
+export const panelExampleOf = (example, featureId) => {
+  const page = typeof example === "function" ? example : example?.page;
+  if (typeof page !== "function")
+    throw new Error(`Invalid panel example for ${featureId}`);
+  return page;
+};
+
+/**
+ * Load the overview examples declared for features without failing the panel.
+ * `support` is the shell-owned fixture/drawing context passed to factories.
+ */
+export const loadPanelExamples = async (manifests, support) => {
+  const loaded = await Promise.all(
+    manifests.map(async (manifest) => {
+      const featureId = manifest.feature_id;
+      const moduleName = manifest.module || "panel-example.js";
+      try {
+        const module = await importFeatureModule(featureId, moduleName);
+        const example = module.createOverviewExample
+          ? await module.createOverviewExample(support)
+          : module.overviewExample;
+        return [featureId, panelExampleOf(example, featureId), null];
+      } catch (err) {
+        return [featureId, null, err];
+      }
+    }),
+  );
+  const examples = new Map();
+  const errors = new Map();
+  for (const [featureId, page, error] of loaded) {
+    if (page) examples.set(featureId, page);
+    else errors.set(featureId, error);
+  }
+  return { examples, errors };
+};

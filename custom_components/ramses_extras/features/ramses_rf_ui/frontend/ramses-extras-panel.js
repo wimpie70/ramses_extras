@@ -47,17 +47,20 @@ const {
   missingCount,
   perRowSwitch,
   readings,
+  renderHome,
+  renderVentilation,
   statesOf,
   systemName,
   zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
-const { BEHIND, EXAMPLES, EXAMPLE_STYLE } = await load(
-  "ramses-extras-examples.js"
+const { createExampleSupport, EXAMPLE_STYLE } = await load(
+  "example-fixtures.js"
 );
 const {
   contributionParts,
   ensureCustomElement,
   loadPanelContributions,
+  loadPanelExamples,
 } = await load("feature-contributions.js");
 
 const isGateway = (d) => d.device_id.startsWith("18:");
@@ -69,6 +72,16 @@ const contributionValue = (fn, ...args) => {
   } catch {
     return undefined;
   }
+};
+
+// Shell-owned artwork behind the operational core boxes. Feature-owned boxes
+// use the overviewBackground hook of their contribution instead.
+const shellExampleSupport = createExampleSupport(renderHome, renderVentilation);
+const CORE_BEHIND = {
+  devices: shellExampleSupport.deviceStatus,
+  heating: shellExampleSupport.heating,
+  ventilation: shellExampleSupport.fanCard,
+  gateways: shellExampleSupport.gateways,
 };
 
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
@@ -395,6 +408,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._panelContributionKey = null;
     this._panelContributionLoading = false;
     this._panelContributionRetryAt = 0;
+    this._panelExamples = new Map();
+    this._panelExampleErrors = new Map();
+    this._panelExampleKey = null;
+    this._panelExampleLoading = false;
+    this._panelExampleRetryAt = 0;
     this._featureSettings = new Map();
     this._contributionCardFeatures = {};
     applyPanelSettings(this._tree);
@@ -535,6 +553,66 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         if (this._panelContributionKey === loading)
           this._panelContributionLoading = false;
       });
+  }
+
+  /** Load the small example modules declared for features that are off. */
+  _syncPanelExamples() {
+    const features = this._tree?.features ?? [];
+    const off = new Set(
+      features.filter((feature) => !feature.enabled).map(({ id }) => id),
+    );
+    const all = Array.isArray(this._tree?.panel_examples)
+      ? this._tree.panel_examples.filter((m) => m?.feature_id)
+      : [];
+    const manifests = all.filter(({ feature_id }) => off.has(feature_id));
+    const key = JSON.stringify(manifests);
+    if (key === this._panelExampleKey) {
+      const failed = manifests.some(({ feature_id }) =>
+        this._panelExampleErrors.has(feature_id),
+      );
+      const wait = Date.now() - this._panelExampleRetryAt < 10000;
+      if (!failed || wait) return;
+    }
+    this._panelExampleKey = key;
+    this._panelExampleRetryAt = Date.now();
+    if (!manifests.length) {
+      this._panelExamples = new Map();
+      this._panelExampleErrors = new Map();
+      this._panelExampleLoading = false;
+      return;
+    }
+    this._panelExampleLoading = true;
+    const loading = key;
+    const controls = all
+      .filter((manifest) => manifest.ventilation_control)
+      .map((manifest) => ({
+        ...manifest.ventilation_control,
+        feature_id: manifest.feature_id,
+      }));
+    const support = createExampleSupport(
+      renderHome,
+      renderVentilation,
+      controls,
+    );
+    loadPanelExamples(manifests, support)
+      .then(({ examples, errors }) => {
+        if (this._gone || this._panelExampleKey !== loading) return;
+        this._panelExamples = examples;
+        this._panelExampleErrors = errors;
+        this._panelExampleLoading = false;
+        this._render();
+      })
+      .catch(() => {
+        if (this._panelExampleKey === loading)
+          this._panelExampleLoading = false;
+      });
+  }
+
+  /** The panel example metadata of a feature, when it declares one. */
+  _exampleManifest(id) {
+    return (this._tree?.panel_examples ?? []).find(
+      (manifest) => manifest.feature_id === id,
+    );
   }
 
   /** The visible parts contributed by enabled features. */
@@ -1042,7 +1120,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
           (part.contribution && part.overviewBackground
             ? contributionValue(part.overviewBackground, this._hass)
             : undefined) ??
-          BEHIND[part.id]?.(this._hass) ??
+          CORE_BEHIND[part.id]?.(this._hass) ??
           ""
         }</div>
         <button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
@@ -1091,8 +1169,14 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const off = features.filter((f) => !f.enabled);
     if (!off.length) return "";
     const hidden = canHide && !this._examples;
-    const order = Object.keys(EXAMPLES);
-    const place = ({ id }) => (id in EXAMPLES ? order.indexOf(id) : order.length);
+    if (!hidden) this._syncPanelExamples();
+    const order = (this._tree.panel_examples ?? []).map(
+      ({ feature_id }) => feature_id,
+    );
+    const place = ({ id }) => {
+      const index = order.indexOf(id);
+      return index === -1 ? order.length : index;
+    };
     off.sort((a, b) => place(a) - place(b));
     // Hidden: only the tick is left, to have them back.
     return `<section class="more">
@@ -1121,7 +1205,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   _example({ id, name, description }) {
-    const { page, fan, asks } = EXAMPLES[id] ?? {};
+    const manifest = this._exampleManifest(id);
+    const page = this._panelExamples.get(id);
+    const fan = Boolean(manifest?.requires_fan);
+    const asks = Boolean(manifest?.turn_on_in_settings);
     // It is there once Ramses Extras has reloaded. Else it can be tried again.
     const since = Date.now() - (this._turningOn?.at ?? -Infinity);
     const busy = since < RELOAD_MS ? this._turningOn.id : null;
@@ -1217,7 +1304,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** A button of an example. */
   async _turnOn(id) {
-    if (EXAMPLES[id]?.asks) {
+    if (this._exampleManifest(id)?.turn_on_in_settings) {
       this._chooseFeatures();
       return;
     }

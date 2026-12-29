@@ -1,3 +1,5 @@
+import { logArtwork } from "./panel-example.js";
+
 /**
  * Panel contribution of the Ramses Debugger feature.
  *
@@ -50,6 +52,7 @@ export const createPanelContribution = ({ t }) => ({
       visible: (tree) => Boolean(tree?.debugger),
       badge,
       overviewRows: (hass, tree) => debuggerRows(t, hass, tree?.debugger ?? {}),
+      overviewBackground: logArtwork,
       settingsTab: "debugger-settings",
       settingsSection: "feature_ramses_debugger",
       pages: [

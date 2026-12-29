@@ -89,6 +89,10 @@ FEATURE_DEFINITION = {
     "number_configs": RAMSES_DEBUGGER_NUMBER_CONFIGS,
     "boolean_configs": RAMSES_DEBUGGER_BOOLEAN_CONFIGS,
     "device_entity_mapping": RAMSES_DEBUGGER_DEVICE_ENTITY_MAPPING,
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 90,
+    },
     "websocket_commands": RAMSES_DEBUGGER_WEBSOCKET_COMMANDS,
     "card_configs": RAMSES_DEBUGGER_CARD_CONFIGS,
     "panel_settings": {

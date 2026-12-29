@@ -161,6 +161,25 @@ def test_systems_tree_includes_panel_settings_metadata() -> None:
     assert conn.results[0][1]["panel_settings"] == metadata
 
 
+def test_systems_tree_includes_panel_example_manifests() -> None:
+    manifests = [
+        {
+            "feature_id": "humidity_control",
+            "module": "panel-example.js",
+            "order": 30,
+            "requires_fan": True,
+        }
+    ]
+    conn = _FakeConnection()
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_examples",
+        return_value=manifests,
+    ):
+        ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+    assert conn.results[0][1]["panel_examples"] == manifests
+
+
 def test_gateway_packets_only_for_administrators() -> None:
     coordinator = _coordinator()
     conn = _FakeConnection(admin=False)

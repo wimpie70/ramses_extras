@@ -1,9 +1,14 @@
 """Tests for extras_registry.py."""
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from custom_components.ramses_extras.const import (
+    ALWAYS_ON_FEATURES,
+    AVAILABLE_FEATURES,
+)
 from custom_components.ramses_extras.extras_registry import RamsesEntityRegistry
 
 
@@ -106,12 +111,14 @@ def test_clear(registry):
     }
     registry._ventilation_controls["feature1"] = {"feature_id": "feature1"}
     registry._panel_settings["feature1"] = {"feature_id": "feature1"}
+    registry._panel_examples["feature1"] = {"feature_id": "feature1"}
     registry.clear()
     assert registry.get_loaded_features() == []
     assert registry.get_all_sensor_configs() == {}
     assert registry.get_panel_contributions() == []
     assert registry.get_ventilation_controls() == []
     assert registry.get_panel_settings() == []
+    assert registry.get_panel_examples() == []
 
 
 def test_load_feature_definitions_missing_module(registry):
@@ -217,8 +224,46 @@ def test_load_panel_settings_metadata_without_loading_feature(registry):
             "icon": "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
         }
     ]
+    (example,) = registry.get_panel_examples()
+    assert example["feature_id"] == "humidity_control"
+    assert example["module"] == "panel-example.js"
+    assert example["order"] == 30
+    assert example["requires_fan"] is True
+    assert example["ventilation_control"]["label"] == "Dehumidify"
     assert "humidity_control" not in registry.get_loaded_features()
     assert registry.get_all_switch_configs() == {}
+
+
+def test_every_switchable_feature_has_a_deployed_panel_example(registry):
+    """Feature example manifests point at files in their own folders."""
+    registry.load_panel_settings_metadata(list(AVAILABLE_FEATURES))
+    examples = registry.get_panel_examples()
+
+    expected = set(AVAILABLE_FEATURES) - set(ALWAYS_ON_FEATURES)
+    assert {example["feature_id"] for example in examples} == expected
+    for example in examples:
+        feature_id = example["feature_id"]
+        path = (
+            Path("custom_components/ramses_extras/features")
+            / feature_id
+            / "www"
+            / feature_id
+            / example["module"]
+        )
+        assert path.is_file(), f"{feature_id}: {path}"
+
+
+def test_load_panel_settings_metadata_rejects_an_unsafe_example(registry):
+    """An unsafe example module path is not registered."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = {
+        "panel_example": {"module": "../panel-example.js"}
+    }
+
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_panel_settings_metadata(["test_feature"])
+
+    assert registry.get_panel_examples() == []
 
 
 def test_load_feature_definitions_legacy_attributes(registry):

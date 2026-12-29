@@ -246,6 +246,11 @@ FEATURE_DEFINITION = {
     "panel_settings": {
         "icon": "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
     },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 30,
+        "requires_fan": True,
+    },
     "websocket_commands": HUMIDITY_CONTROL_WEBSOCKET_COMMANDS,
     "required_entities": {  # created/owned by self
         "number": [

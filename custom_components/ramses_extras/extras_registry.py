@@ -24,6 +24,7 @@ class RamsesEntityRegistry:
         self._panel_contributions: dict[str, dict[str, str]] = {}
         self._ventilation_controls: dict[str, dict[str, Any]] = {}
         self._panel_settings: dict[str, dict[str, Any]] = {}
+        self._panel_examples: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._loaded_features: set[str] = set()
 
@@ -345,6 +346,7 @@ class RamsesEntityRegistry:
             self._panel_contributions.clear()
             self._ventilation_controls.clear()
             self._panel_settings.clear()
+            self._panel_examples.clear()
             self._loaded_features.clear()
             _LOGGER.debug("EntityRegistry state cleared")
 
@@ -457,12 +459,51 @@ class RamsesEntityRegistry:
                 for _, control in sorted(self._ventilation_controls.items())
             ]
 
+    @staticmethod
+    def _valid_panel_example(
+        feature_name: str,
+        example: dict[str, Any],
+        definition: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Validate and normalize feature-owned panel example metadata."""
+        module = example.get("module", "panel-example.js")
+        order = example.get("order", 100)
+        requires_fan = example.get("requires_fan", False)
+        in_settings = example.get("turn_on_in_settings", False)
+        if not (
+            isinstance(module, str)
+            and module.endswith(".js")
+            and "/" not in module
+            and ".." not in module
+            and isinstance(order, int)
+            and not isinstance(order, bool)
+            and isinstance(requires_fan, bool)
+            and isinstance(in_settings, bool)
+        ):
+            _LOGGER.warning(
+                "Feature '%s' has invalid panel example metadata", feature_name
+            )
+            return None
+        normalized = {
+            **example,
+            "feature_id": feature_name,
+            "module": module,
+            "order": order,
+            "requires_fan": requires_fan,
+            "turn_on_in_settings": in_settings,
+        }
+        control = definition.get("ventilation_control")
+        if isinstance(control, dict):
+            normalized["ventilation_control"] = control.copy()
+        return normalized
+
     def load_panel_settings_metadata(self, feature_names: list[str]) -> None:
-        """Load feature-owned panel settings metadata without enabling features.
+        """Load feature-owned panel presentation metadata without enablement.
 
         Entity and service definitions stay limited to enabled features. Panel
-        settings metadata is presentation-only, so it may be read for every
-        available feature: the overview needs an icon before a feature is on.
+        settings and overview example manifests are presentation-only, so they
+        may be read for every available feature: the overview needs their
+        icons and examples before those features are on.
         """
         for feature_name in feature_names:
             with self._lock:
@@ -478,15 +519,17 @@ class RamsesEntityRegistry:
             if not isinstance(definition, dict):
                 continue
             settings = definition.get("panel_settings")
-            if not isinstance(settings, dict) or not isinstance(
-                settings.get("icon"), str
-            ):
-                continue
+            example = definition.get("panel_example")
             with self._lock:
-                self._panel_settings.setdefault(
-                    feature_name,
-                    {**settings, "feature_id": feature_name},
-                )
+                if isinstance(settings, dict) and isinstance(settings.get("icon"), str):
+                    self._panel_settings.setdefault(
+                        feature_name,
+                        {**settings, "feature_id": feature_name},
+                    )
+                if isinstance(example, dict):
+                    valid = self._valid_panel_example(feature_name, example, definition)
+                    if valid is not None:
+                        self._panel_examples.setdefault(feature_name, valid)
 
     def get_panel_settings(self) -> list[dict[str, Any]]:
         """Return the panel settings metadata of loaded features."""
@@ -494,6 +537,18 @@ class RamsesEntityRegistry:
             return [
                 settings.copy() for _, settings in sorted(self._panel_settings.items())
             ]
+
+    def get_panel_examples(self) -> list[dict[str, Any]]:
+        """Return the panel example manifests of all available features."""
+        with self._lock:
+            examples = [example.copy() for example in self._panel_examples.values()]
+        return sorted(
+            examples,
+            key=lambda example: (
+                example.get("order", 100),
+                example["feature_id"],
+            ),
+        )
 
     def clear_all(self) -> None:
         """Clear all configurations (useful for testing)."""
@@ -508,6 +563,7 @@ class RamsesEntityRegistry:
             self._panel_contributions.clear()
             self._ventilation_controls.clear()
             self._panel_settings.clear()
+            self._panel_examples.clear()
             self._loaded_features.clear()
 
 

@@ -36,6 +36,7 @@ _STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
 _DEBUGGER_CONTRIBUTION_URL = (
     "/local/ramses_extras/features/ramses_debugger/panel-contribution.js"
 )
+_HEATING_EXAMPLE_URL = "/local/ramses_extras/features/heating_control/panel-example.js"
 _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/"
     "frontend/ramses-rf-ui-dashboard.js"
@@ -292,7 +293,8 @@ class R180UnifiedRfUiLifecycle(Recipe):
             tree.get("heating_enabled") is heating_enabled,
             f"heating_enabled={tree.get('heating_enabled')}",
         )
-        debugger_enabled = bool((features.get("ramses_debugger") or {}).get("enabled"))
+        debugger = features.get("ramses_debugger") or {}
+        debugger_enabled = bool(debugger.get("enabled"))
         manifests = tree.get("panel_contributions") or []
         debugger_manifest = any(
             item.get("feature_id") == "ramses_debugger" for item in manifests
@@ -301,6 +303,21 @@ class R180UnifiedRfUiLifecycle(Recipe):
             "systems/tree panel contributions follow enabled features",
             debugger_manifest is debugger_enabled,
             f"debugger enabled={debugger_enabled}, manifests={manifests}",
+        )
+        examples = {
+            item.get("feature_id"): item for item in tree.get("panel_examples") or []
+        }
+        heating_example = examples.get("heating_control") or {}
+        humidity_example = examples.get("humidity_control") or {}
+        simulator_example = examples.get("device_simulator") or {}
+        ctx.check(
+            "systems/tree exposes feature-owned panel examples",
+            heating_example.get("module") == "panel-example.js"
+            and heating_example.get("order") == 10
+            and humidity_example.get("requires_fan") is True
+            and "ventilation_control" in humidity_example
+            and simulator_example.get("turn_on_in_settings") is True,
+            f"panel_examples={tree.get('panel_examples')}",
         )
 
     def _check_panel(self, ctx: RecipeContext, panels: dict[str, Any]) -> None:
@@ -394,6 +411,12 @@ class R180UnifiedRfUiLifecycle(Recipe):
             "debugger panel contribution module is deployed",
             status == 200 and "panelContribution" in contribution_js,
             f"HTTP {status}, {len(contribution_js)} bytes",
+        )
+        status, example_js = _ha_get(ctx.token, _HEATING_EXAMPLE_URL)
+        ctx.check(
+            "feature-owned overview example module is deployed",
+            status == 200 and "createOverviewExample" in example_js,
+            f"HTTP {status}, {len(example_js)} bytes",
         )
 
         restore_parts: dict[str, bool] | None = original_parts

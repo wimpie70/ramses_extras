@@ -1690,6 +1690,40 @@ Feature-owned panel metadata uses the same boundary:
   templates, trigger templates, knob templates, knob kind and knob title.
   The backend resolves those templates per fan and sends them as data; the
   shared renderer does not hardcode control-feature entity names or labels.
+- `panel_example` declares the feature-owned overview example shown while
+  the feature is disabled:
+
+  ```python
+  "panel_example": {
+      "module": "panel-example.js",
+      "order": 30,
+      "requires_fan": True,
+      "turn_on_in_settings": False,
+  },
+  ```
+
+  `module` follows the same simple-filename rule as a panel contribution.
+  `order` only sorts the examples. `requires_fan` lets the shell show the
+  generic “needs a fan” hint when no fan is present, and
+  `turn_on_in_settings` means the feature's enablement needs choices that
+  the shell cannot make itself. The backend reads these presentation-only
+  manifests for all available features, including disabled ones, and exposes
+  them as `panel_examples` in the systems tree. When the feature also has a
+  `ventilation_control` declaration, that declaration travels with the
+  example manifest so example ventilation rows use the same feature-owned
+  labels and entity templates as real ventilation rows.
+
+The deployed example module exports `createOverviewExample(support)` (or a
+direct `overviewExample` function/object). The factory receives shell-owned
+fixture and drawing helpers: the made-up house, `hassOf`, `renderHome`,
+`renderVentilation`, `fanWith`, `drives`, and small markup/artwork helpers.
+It returns the page renderer. The feature module chooses and composes those
+primitives; it does not import panel-shell internals. The shell imports the
+module lazily only when examples are visible, validates the renderer, and
+isolates failures so one broken example does not break the overview. Core
+shell boxes may use shell-owned background artwork; backgrounds of
+feature-contributed boxes belong in that feature's `overviewBackground`
+contribution hook.
 
 These declarations are data contracts, not panel-shell imports. They let the
 shell render shared layout while the feature keeps ownership of its meaning,
