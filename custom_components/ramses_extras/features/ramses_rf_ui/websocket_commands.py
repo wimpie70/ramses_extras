@@ -9,6 +9,8 @@
   the ramses_cc passive device scan, with their status.
 - ``ramses_extras/ramses_rf_ui/health/weak_signal``: suppress or dismiss a
   device's weak-signal warning (see ``health.py``).
+- ``ramses_extras/ramses_rf_ui/health/keep``: stop reporting a silent
+  device for some days (see ``health.py``).
 - ``ramses_extras/ramses_rf_ui/zones/assign``: put a device in a zone, or
   move it to another, as a given device type (``zone_assign.py``).
 - ``ramses_extras/ramses_rf_ui/zones/delete``: delete a zone; its devices
@@ -113,7 +115,9 @@ from .health import (
     WEAK_SIGNAL_ACTIONS,
     UnknownDeviceError,
     active_weak_signals,
+    async_keep_device,
     async_resolve_weak_signal,
+    can_keep,
 )
 from .layout import get_layout, sort_devices, sort_zones
 from .system_tree import (
@@ -147,6 +151,7 @@ _LOGGER = logging.getLogger(__name__)
 WS_SYSTEMS_TREE: Final = "ramses_extras/ramses_rf_ui/systems/tree"
 WS_DISCOVERY_DEVICES: Final = "ramses_extras/ramses_rf_ui/discovery/devices"
 WS_WEAK_SIGNAL: Final = "ramses_extras/ramses_rf_ui/health/weak_signal"
+WS_KEEP_DEVICE: Final = "ramses_extras/ramses_rf_ui/health/keep"
 WS_ZONE_ASSIGN: Final = "ramses_extras/ramses_rf_ui/zones/assign"
 WS_ZONE_REMOVE: Final = "ramses_extras/ramses_rf_ui/zones/remove"
 WS_ZONE_DELETE: Final = "ramses_extras/ramses_rf_ui/zones/delete"
@@ -309,6 +314,7 @@ def ws_discovery_devices(
             "other_gateway": has_other_gateway(schema, running),
             "adoptable_owners": adoptable_owners(schema),
             "settings": settings,
+            "can_keep": can_keep(coordinator),
         },
     )
 
@@ -736,6 +742,48 @@ async def ws_weak_signal(
         connection.send_error(msg["id"], ERR_CC_TOO_OLD, str(err))
         return
     connection.send_result(msg["id"], {"suppressed": suppressed})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): WS_KEEP_DEVICE,
+        probatio.Required("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_keep_device(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Keep a silent device: stop reporting it for some days.
+
+    The same choice as ramses_cc Settings -> Review device health.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; the result is sent on the connection.
+    :rtype: None
+    """
+    if (coordinator := _coordinator_for(hass, connection, msg)) is None:
+        return
+
+    try:
+        await async_keep_device(coordinator, msg["device_id"])
+    except UnknownDeviceError:
+        connection.send_error(
+            msg["id"],
+            ERR_NOT_FOUND,
+            f"Device {msg['device_id']} is not in the scan or the schema",
+        )
+        return
+    except CcApiError as err:
+        connection.send_error(msg["id"], ERR_CC_TOO_OLD, str(err))
+        return
+    connection.send_result(msg["id"])
 
 
 @websocket_api.require_admin

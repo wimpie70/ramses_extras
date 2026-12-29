@@ -840,7 +840,7 @@ next to the status of the device, with every filter:
 | Problem            | Meaning                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------- |
 | **Lost**           | Not heard for longer than the _Days without traffic before marking a device as lost_ setting. |
-| **Orphaned**       | Accepted, but in no zone or system.                                                           |
+| **Orphaned**       | In the schema, but not heard for longer than that setting.                                    |
 | **Weak signal**    | Poor reception. Its type badge in Heating turns orange.                                       |
 | **Class mismatch** | The class in the schema differs from what `ramses_cc` sees.                                   |
 | **Missing class**  | `ramses_cc` cannot tell the device's class from the schema.                                   |
@@ -857,6 +857,14 @@ health_:
 - **Dismiss**: hide this warning; it comes back if the signal gets worse
   again.
 
+A **Lost** or **Orphaned** device has a **Keep** button, for a device that is silent
+and that you still want, for example one with an empty battery. It stays in the
+schema, and is reported again only when it is still silent after 7 more days. When it
+is heard again before that, there is nothing to report. It is the same **Keep** as in
+`ramses_cc` _Review device health_. Without a `ramses_cc` that can keep a silent
+device, the button is not there. To take the device out of the schema instead, use
+**Remove**.
+
 With nothing wrong, the filter says **No health problems. 🎉**
 
 ### The table
@@ -869,7 +877,7 @@ With nothing wrong, the filter says **No health problems. 🎉**
 | **Bound to**  | The controller and **zone** of the device: see [Bound to](#bound-to).                                                                                                          |
 | **Owner**     | See [Owners](#owners).                                                                                                                                                         |
 | **RSSI**      | Signal strength in dBm (closer to 0 is better): **green** is good (-75 or better), **orange** is weak (-76 to -95), **red** is very weak. The limits are those of `ramses_rf`. |
-| **Last seen** | How long ago it was heard. Hover for the packets sent and received.                                                                                                            |
+| **Last seen** | How long ago it was heard. **Orange** for a device that is silent for too long (**lost** or **orphaned**). Hover for the packets sent and received.                            |
 
 New devices come first, as they wait for **Accept**. With every filter the
 devices are in order of type, then of name.
@@ -896,7 +904,7 @@ devices and are not listed.
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | new            | **Accept**: add it to the schema. **Discard**: ignore it (after a confirmation).                                                        |
 | discarded      | **Accept**: use it after all. Not when it [never sent anything](#a-discarded-device-that-never-sent-anything).                          |
-| accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation). |
+| accepted, lost | **Disable** / **Enable**: stop or start using it, it stays in the schema. **Remove**: take it out of the schema (after a confirmation). Silent: also [**Keep**](#problems). |
 
 **Accept** and **Discard** are next to the status, the other buttons at the end of
 the row. Discarded one by mistake? Choose the **Discarded** filter and press
@@ -920,8 +928,8 @@ _Bound to_ column). If it is not, you would have to correct it by hand in
 It has no **Accept**, but the text _It never sent anything_ next to its status.
 Mostly it is what is left of a [faked sensor](#restore-a-faked-sensor) you removed:
 RAMSES RF does not know any more that it was faked, so **Accept** would add it as a
-real sensor that never sends. Its **Last seen** can have a time: that is when the
-controller last sent something to it. When the device sends something after all,
+real sensor that never sends. Its **Last seen** can have a time: that is of a
+packet the controller sent to it. When the device sends something after all,
 **Accept** shows. A discarded gateway always has **Accept**, under **Actions** of
 [the gateways](#the-gateways).
 
