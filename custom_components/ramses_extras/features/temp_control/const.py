@@ -98,6 +98,19 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "select_configs": TEMP_CONTROL_SELECT_CONFIGS,
     "boolean_configs": TEMP_CONTROL_BOOLEAN_CONFIGS,
     "device_entity_mapping": TEMP_CONTROL_DEVICE_ENTITY_MAPPING,
+    "ventilation_control": {
+        "label": "Temp control",
+        "boost_label": "Temperature boost",
+        "switch_template": "switch.temp_control_{slug}",
+        "active_template": "binary_sensor.temp_control_active_{slug}",
+        "trigger_templates": ["sensor.temp_control_status_{slug}"],
+        "knob_templates": ["select.temp_control_desired_speed_{slug}"],
+        "knob_title": "Desired speed — open to change",
+        "knob_kind": "select",
+    },
+    "panel_settings": {
+        "icon": "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z",
+    },
     "websocket_commands": TEMP_CONTROL_WEBSOCKET_COMMANDS,
     "required_entities": {
         "switch": ["temp_control"],

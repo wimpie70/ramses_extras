@@ -563,6 +563,7 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "websocket_commands_module": "websocket_commands",
     "websocket_commands": DEVICE_SIMULATOR_WEBSOCKET_COMMANDS,
     "card_configs": DEVICE_SIMULATOR_CARD_CONFIGS,
+    "panel_contribution": {"module": "panel-contribution.js"},
 }
 
 __all__ = [

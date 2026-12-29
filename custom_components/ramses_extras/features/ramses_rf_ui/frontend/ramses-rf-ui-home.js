@@ -1505,29 +1505,6 @@ const airflowBlock = (hass, fan) => {
  * gives the number input or the speed dropdown — deeper tuning stays
  * in the fan card's settings.
  */
-const CONTROL_ROWS = [
-  {
-    labelText: "Dehumidify",
-    switchSuffix: "switch.dehumidify_",
-    activeSuffix: "binary_sensor.dehumidifying_active_",
-    knobSuffixes: ["number.relative_humidity_minimum_", "number.relative_humidity_maximum_"],
-    knobKind: "pct-range",
-  },
-  {
-    labelText: "CO2 control",
-    switchSuffix: "switch.co2_control_",
-    activeSuffix: "binary_sensor.co2_active_",
-    knobSuffixes: ["number.co2_threshold_"],
-    knobKind: "ppm",
-  },
-  {
-    labelText: "Temp control",
-    switchSuffix: "switch.temp_control_",
-    activeSuffix: "binary_sensor.temp_control_active_",
-    knobSuffixes: ["select.temp_control_desired_speed_"],
-    knobKind: "select",
-  },
-];
 
 /** The state of the fan entity whose id starts with the prefix. */
 const fanPrefixed = (hass, fan, prefix) => {
@@ -1537,26 +1514,26 @@ const fanPrefixed = (hass, fan, prefix) => {
 
 /** The knob text of a control row, with the entities it comes from. */
 const knobCell = (hass, fan, row) => {
-  const states = row.knobSuffixes
+  const states = row.knob_prefixes
     .map((prefix) => fanPrefixed(hass, fan, prefix))
     .filter(Boolean);
   if (!states.length) return "";
-  if (row.knobKind === "pct-range" && states.length === 2) {
+  if (row.knob_kind === "pct-range" && states.length === 2) {
     const [lo, hi] = states;
     const loV = isNone(lo.state) ? null : num(lo.state);
     const hiV = isNone(hi.state) ? null : num(hi.state);
     if (loV === null || hiV === null) return "";
     return `<span class="ctl-knob" data-more-info="${esc(lo.entity_id)}"
-        title="Humidity range — open to adjust (minimum, then maximum)">${loV.toFixed(0)}–${hiV.toFixed(0)}%</span>`;
+        title="${esc(row.knob_title ?? "")}">${loV.toFixed(0)}–${hiV.toFixed(0)}%</span>`;
   }
   const s = states[0];
   if (isNone(s.state)) return "";
   const text =
-    row.knobKind === "ppm"
+    row.knob_kind === "ppm"
       ? `${Math.round(num(s.state) ?? 0)} ppm`
       : esc(words(s.state));
   return `<span class="ctl-knob" data-more-info="${esc(s.entity_id)}"
-      title="${row.knobKind === "ppm" ? "CO2 threshold — open to adjust" : "Desired speed — open to change"}">${text}</span>`;
+      title="${esc(row.knob_title ?? "")}">${text}</span>`;
 };
 
 /**
@@ -1565,16 +1542,16 @@ const knobCell = (hass, fan, row) => {
  * enabled — its switch exists — appear.
  */
 const controlRows = (hass, fan) =>
-  CONTROL_ROWS.map((row) => {
-    const sw = fanPrefixed(hass, fan, row.switchSuffix);
+  (fan.control_rows ?? []).map((row) => {
+    const sw = fanPrefixed(hass, fan, row.switch_prefix);
     if (!sw) return "";
     const on = sw.state === "on";
-    const active = fanPrefixed(hass, fan, row.activeSuffix);
+    const active = fanPrefixed(hass, fan, row.active_prefix);
     const busy = active && active.state === "on";
     return `<div class="ctl-row">
       <button class="ctl-toggle${on ? " on" : ""}" data-fan-toggle="${esc(sw.entity_id)}"
         title="${on ? "Switch off" : "Switch on"} — the fan stays under this control while it is on">
-        ${esc(row.labelText)}</button>
+        ${esc(row.label)}</button>
       ${busy ? '<span class="ctl-active" title="This control is driving the fan speed now">active</span>' : ""}
       ${knobCell(hass, fan, row)}
     </div>`;
@@ -1603,12 +1580,10 @@ const triggerKeys = (hass, fan) => {
     if (m) add(m[1]);
   }
   const attrsOf = (prefix) => fanPrefixed(hass, fan, prefix)?.attributes ?? {};
-  const dehum = attrsOf("binary_sensor.dehumidifying_active_");
-  add(dehum.active_trigger_area_id);
-  add(dehum.active_trigger_source_id);
-  addList(dehum.active_trigger_source_ids);
-  addList(dehum.active_trigger_entity_ids);
-  for (const prefix of ["sensor.co2_zone_status_", "sensor.temp_control_status_"]) {
+  const triggerPrefixes = (fan.control_rows ?? []).flatMap(
+    (row) => row.trigger_prefixes ?? [],
+  );
+  for (const prefix of triggerPrefixes) {
     const attrs = attrsOf(prefix);
     add(attrs.active_trigger_source_id);
     addList(attrs.active_trigger_source_ids);
@@ -1712,13 +1687,6 @@ const areasBlock = (hass, fan, opts = {}) => {
     </div>`;
 };
 
-/** The labels of the control features, for the fan's control chip. */
-const CONTROL_FEATURE_LABELS = {
-  humidity_control: "Humidity boost",
-  co2_control: "CO2 boost",
-  temp_control: "Temperature boost",
-};
-
 const CONTROL_MODE_LABELS = {
   manual_override: "Manual",
   auto_by_extras: "Extras auto",
@@ -1736,8 +1704,10 @@ const controlChip = (hass, fan) => {
   }
   const demand = c?.winning_demand ?? c?.active_demands?.[0];
   if (demand) {
-    const text =
-      CONTROL_FEATURE_LABELS[demand.feature_id] ?? words(demand.feature_id);
+    const row = (fan.control_rows ?? []).find(
+      ({ feature_id }) => feature_id === demand.feature_id,
+    );
+    const text = row?.boost_label ?? words(demand.feature_id);
     return `<span class="chip on" title="${esc(
       words(demand.reason || "Driving the fan speed"),
     )}">${esc(text)}</span>`;

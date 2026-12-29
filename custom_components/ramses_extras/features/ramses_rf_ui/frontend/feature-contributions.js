@@ -54,6 +54,53 @@ export const ensureCustomElement = async (featureId, page) => {
   return Boolean(customElements.get(element));
 };
 
+const translationCache = new Map();
+
+const languageOf = (language) =>
+  (language || navigator.language || "en").split("-")[0].toLowerCase();
+
+const interpolate = (text, params = {}) =>
+  text.replace(/\{(\w+)\}/g, (match, key) => params[key] ?? match);
+
+const lookup = (translations, key) =>
+  key.split(".").reduce((value, part) => value?.[part], translations);
+
+/** Fetch one translation file; null means that language is not there. */
+const fetchTranslations = async (featureId, language) => {
+  const base = window.ramsesExtras?.assetBase ?? "/local/ramses_extras";
+  const params = new URLSearchParams();
+  if (window.ramsesExtras?.version)
+    params.set("v", window.ramsesExtras.version);
+  params.set("_", loadStamp);
+  const url = `${base}/features/${featureId}/translations/${language}.json?${params}`;
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  return response.json();
+};
+
+/** The translator of a feature panel module, with English as fallback. */
+export const featureTranslator = async (featureId, language) => {
+  const lang = languageOf(language);
+  const key = `${featureId}/${lang}`;
+  if (!translationCache.has(key)) {
+    translationCache.set(
+      key,
+      (async () => {
+        const selected = await fetchTranslations(featureId, lang);
+        const fallback =
+          lang === "en" ? null : await fetchTranslations(featureId, "en");
+        return { selected, fallback };
+      })().catch(() => ({ selected: null, fallback: null })),
+    );
+  }
+  const { selected, fallback } = await translationCache.get(key);
+  return (translationKey, params) => {
+    const value =
+      lookup(selected, translationKey) ?? lookup(fallback, translationKey);
+    return typeof value === "string" ? interpolate(value, params) : translationKey;
+  };
+};
+
 const TAB_ID = /^[a-z0-9][a-z0-9-]*$/;
 const ELEMENT_NAME = /^[a-z][a-z0-9-]*-[a-z0-9-]+$/;
 const simpleModule = (name) =>
@@ -158,14 +205,27 @@ const rejectIdConflicts = (contributions, errors, reservedIds) => {
 };
 
 /** Load all contribution modules of enabled features without failing the panel. */
-export const loadPanelContributions = async (manifests, reservedIds = []) => {
+export const loadPanelContributions = async (
+  manifests,
+  reservedIds = [],
+  language = undefined,
+) => {
   const loaded = await Promise.all(
     manifests.map(async (manifest) => {
       const featureId = manifest.feature_id;
       const moduleName = manifest.module || "panel-contribution.js";
       try {
         const module = await importFeatureModule(featureId, moduleName);
-        return [featureId, panelContributionOf(module, featureId), null];
+        const contribution = module.createPanelContribution
+          ? await module.createPanelContribution({
+              t: await featureTranslator(featureId, language),
+            })
+          : module.panelContribution;
+        return [
+          featureId,
+          panelContributionOf({ panelContribution: contribution }, featureId),
+          null,
+        ];
       } catch (err) {
         return [featureId, null, err];
       }

@@ -14,6 +14,42 @@ import {
 
 const [FAN, FAN2, REM, CO2] = ['32:155617', '32:200000', '37:168270', '29:099990'];
 
+const controlRows = () => [
+  {
+    feature_id: 'humidity_control',
+    label: 'Dehumidify',
+    boost_label: 'Humidity boost',
+    switch_prefix: 'switch.dehumidify_32_155617',
+    active_prefix: 'binary_sensor.dehumidifying_active_32_155617',
+    trigger_prefixes: ['binary_sensor.dehumidifying_active_32_155617'],
+    knob_prefixes: [
+      'number.relative_humidity_minimum_32_155617',
+      'number.relative_humidity_maximum_32_155617',
+    ],
+    knob_kind: 'pct-range',
+  },
+  {
+    feature_id: 'co2_control',
+    label: 'CO2 control',
+    boost_label: 'CO2 boost',
+    switch_prefix: 'switch.co2_control_32_155617',
+    active_prefix: 'binary_sensor.co2_active_32_155617',
+    trigger_prefixes: ['sensor.co2_zone_status_32_155617'],
+    knob_prefixes: ['number.co2_threshold_32_155617'],
+    knob_kind: 'ppm',
+  },
+  {
+    feature_id: 'temp_control',
+    label: 'Temp control',
+    boost_label: 'Temperature boost',
+    switch_prefix: 'switch.temp_control_32_155617',
+    active_prefix: 'binary_sensor.temp_control_active_32_155617',
+    trigger_prefixes: ['sensor.temp_control_status_32_155617'],
+    knob_prefixes: ['select.temp_control_desired_speed_32_155617'],
+    knob_kind: 'select',
+  },
+];
+
 /** A fan node as the systems tree has it. */
 const fan = (extra = {}) => ({
   id: FAN,
@@ -48,6 +84,7 @@ const fan = (extra = {}) => ({
   sensors: [{ id: CO2, type: 'CO2', role: 'sensor', schema_name: '', entities: [] }],
   areas: [],
   control: null,
+  control_rows: controlRows(),
   ...extra,
 });
 
@@ -582,7 +619,11 @@ describe('panel fan-cards view', () => {
 
 describe('airflow enrichment rows', () => {
   const fanWith = (entities, statesExtra) => {
-    const f = fan({ entities: [...fan().entities, ...entities] });
+    const rows = controlRows().filter((row) => entities.includes(row.switch_prefix));
+    const f = fan({
+      entities: [...fan().entities, ...entities],
+      control_rows: rows,
+    });
     const h = {
       ...hass,
       states: { ...hass.states, ...statesExtra },

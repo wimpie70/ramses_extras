@@ -104,10 +104,14 @@ def test_clear(registry):
         "feature_id": "feature1",
         "module": "panel-contribution.js",
     }
+    registry._ventilation_controls["feature1"] = {"feature_id": "feature1"}
+    registry._panel_settings["feature1"] = {"feature_id": "feature1"}
     registry.clear()
     assert registry.get_loaded_features() == []
     assert registry.get_all_sensor_configs() == {}
     assert registry.get_panel_contributions() == []
+    assert registry.get_ventilation_controls() == []
+    assert registry.get_panel_settings() == []
 
 
 def test_load_feature_definitions_missing_module(registry):
@@ -129,6 +133,16 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
         "device_entity_mapping": {"32": {"sensor": ["s1"]}},
         "card_configs": [{"card_id": "card1", "type": "card1"}],
         "panel_contribution": {"module": "panel-contribution.js"},
+        "panel_settings": {
+            "icon": "M0 0h1v1H0z",
+            "needs_change": True,
+        },
+        "ventilation_control": {
+            "label": "Test control",
+            "boost_label": "Test boost",
+            "switch_template": "switch.test_{slug}",
+            "active_template": "binary_sensor.test_active_{slug}",
+        },
         "websocket_commands": websocket_commands,
     }
 
@@ -151,6 +165,22 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
     assert registry.get_panel_contributions() == [
         {"feature_id": "test_feature", "module": "panel-contribution.js"}
     ]
+    assert registry.get_panel_settings() == [
+        {
+            "feature_id": "test_feature",
+            "icon": "M0 0h1v1H0z",
+            "needs_change": True,
+        }
+    ]
+    assert registry.get_ventilation_controls() == [
+        {
+            "feature_id": "test_feature",
+            "label": "Test control",
+            "boost_label": "Test boost",
+            "switch_template": "switch.test_{slug}",
+            "active_template": "binary_sensor.test_active_{slug}",
+        }
+    ]
 
 
 def test_load_feature_definitions_invalid_panel_contribution(registry):
@@ -164,6 +194,31 @@ def test_load_feature_definitions_invalid_panel_contribution(registry):
         registry.load_feature_definitions("test_feature", "path")
 
     assert registry.get_panel_contributions() == []
+
+
+def test_load_feature_definitions_invalid_ventilation_control(registry):
+    """An incomplete ventilation control declaration is not registered."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = {"ventilation_control": {"label": "Test control"}}
+
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_feature_definitions("test_feature", "path")
+
+    assert registry.get_ventilation_controls() == []
+
+
+def test_load_panel_settings_metadata_without_loading_feature(registry):
+    """Panel presentation metadata is available for disabled features too."""
+    registry.load_panel_settings_metadata(["humidity_control"])
+
+    assert registry.get_panel_settings() == [
+        {
+            "feature_id": "humidity_control",
+            "icon": "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
+        }
+    ]
+    assert "humidity_control" not in registry.get_loaded_features()
+    assert registry.get_all_switch_configs() == {}
 
 
 def test_load_feature_definitions_legacy_attributes(registry):

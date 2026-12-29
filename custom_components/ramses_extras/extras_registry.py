@@ -22,6 +22,8 @@ class RamsesEntityRegistry:
         self._card_configs: dict[str, dict[str, dict[str, Any]]] = {}
         self._websocket_commands: dict[str, dict[str, str]] = {}
         self._panel_contributions: dict[str, dict[str, str]] = {}
+        self._ventilation_controls: dict[str, dict[str, Any]] = {}
+        self._panel_settings: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._loaded_features: set[str] = set()
 
@@ -215,6 +217,37 @@ class RamsesEntityRegistry:
                             feature_name,
                         )
 
+                ventilation_control = feature_definition.get("ventilation_control")
+                if isinstance(ventilation_control, dict):
+                    if (
+                        isinstance(ventilation_control.get("label"), str)
+                        and isinstance(ventilation_control.get("switch_template"), str)
+                        and isinstance(ventilation_control.get("active_template"), str)
+                    ):
+                        self._ventilation_controls[feature_name] = {
+                            **ventilation_control,
+                            "feature_id": feature_name,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid ventilation control "
+                            "definition",
+                            feature_name,
+                        )
+
+                panel_settings = feature_definition.get("panel_settings")
+                if isinstance(panel_settings, dict):
+                    if isinstance(panel_settings.get("icon"), str):
+                        self._panel_settings[feature_name] = {
+                            **panel_settings,
+                            "feature_id": feature_name,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has invalid panel settings metadata",
+                            feature_name,
+                        )
+
                 websocket_commands = feature_definition.get(
                     "websocket_commands",
                     {},
@@ -310,6 +343,8 @@ class RamsesEntityRegistry:
             self._card_configs.clear()
             self._websocket_commands.clear()
             self._panel_contributions.clear()
+            self._ventilation_controls.clear()
+            self._panel_settings.clear()
             self._loaded_features.clear()
             _LOGGER.debug("EntityRegistry state cleared")
 
@@ -414,6 +449,52 @@ class RamsesEntityRegistry:
                 for _, contribution in sorted(self._panel_contributions.items())
             ]
 
+    def get_ventilation_controls(self) -> list[dict[str, Any]]:
+        """Return the ventilation control definitions of loaded features."""
+        with self._lock:
+            return [
+                control.copy()
+                for _, control in sorted(self._ventilation_controls.items())
+            ]
+
+    def load_panel_settings_metadata(self, feature_names: list[str]) -> None:
+        """Load feature-owned panel settings metadata without enabling features.
+
+        Entity and service definitions stay limited to enabled features. Panel
+        settings metadata is presentation-only, so it may be read for every
+        available feature: the overview needs an icon before a feature is on.
+        """
+        for feature_name in feature_names:
+            with self._lock:
+                if feature_name in self._panel_settings:
+                    continue
+            try:
+                module = importlib.import_module(
+                    f"custom_components.ramses_extras.features.{feature_name}.const"
+                )
+            except ImportError:
+                continue
+            definition = getattr(module, "FEATURE_DEFINITION", None)
+            if not isinstance(definition, dict):
+                continue
+            settings = definition.get("panel_settings")
+            if not isinstance(settings, dict) or not isinstance(
+                settings.get("icon"), str
+            ):
+                continue
+            with self._lock:
+                self._panel_settings.setdefault(
+                    feature_name,
+                    {**settings, "feature_id": feature_name},
+                )
+
+    def get_panel_settings(self) -> list[dict[str, Any]]:
+        """Return the panel settings metadata of loaded features."""
+        with self._lock:
+            return [
+                settings.copy() for _, settings in sorted(self._panel_settings.items())
+            ]
+
     def clear_all(self) -> None:
         """Clear all configurations (useful for testing)."""
         with self._lock:
@@ -425,6 +506,8 @@ class RamsesEntityRegistry:
             self._device_mappings.clear()
             self._card_configs.clear()
             self._panel_contributions.clear()
+            self._ventilation_controls.clear()
+            self._panel_settings.clear()
             self._loaded_features.clear()
 
 

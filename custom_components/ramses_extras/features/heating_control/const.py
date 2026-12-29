@@ -24,6 +24,14 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "number_configs": {},
     "boolean_configs": {},
     "device_entity_mapping": {},
+    "panel_settings": {
+        "icon": (
+            "M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1 2 2 2 "
+            "0-3-.5-5 1-8z"
+        ),
+        "needs_change": True,
+        "bare": True,
+    },
     "websocket_commands": {},
     "card_configs": [],
     "required_entities": {},

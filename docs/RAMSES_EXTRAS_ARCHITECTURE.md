@@ -1597,10 +1597,12 @@ exposes only enabled features as `panel_contributions` in the systems-tree
 payload. It deliberately exposes a manifest, not feature implementation
 details.
 
-The deployed module exports one declarative object:
+The deployed module exports either one declarative object or a factory for
+one. The factory receives a feature-local translator and is used when labels
+must follow the Home Assistant language:
 
 ```javascript
-export const panelContribution = {
+export const createPanelContribution = ({ t }) => ({
   featureId: "example_feature",
   parts: [
     {
@@ -1625,8 +1627,11 @@ export const panelContribution = {
       ],
     },
   ],
-};
+});
 ```
+
+A module without translated labels may instead export the object directly as
+`panelContribution`.
 
 Contract rules:
 
@@ -1653,6 +1658,10 @@ Contract rules:
   belong in framework frontend helpers or in the shell's documented
   contribution loader. Feature-specific rendering, labels, examples,
   translations and websocket behaviour belong in the feature.
+- Panel contribution translations live in the feature's deployed
+  `translations/<language>.json` files. The shell's contribution loader
+  fetches the selected language first and English as fallback, then passes
+  the translator to `createPanelContribution`.
 - The shell validates declarations and isolates load, validation and render
   hook errors so one broken feature contribution cannot prevent the rest of
   the panel from loading.
@@ -1660,6 +1669,23 @@ Contract rules:
 `ramses_debugger` is the pilot implementation of this contract. Its panel
 module declares the debugger part and tabs; its explorer/analyser modules stay
 feature-owned and are imported lazily only when opened.
+
+Feature-owned panel metadata uses the same boundary:
+
+- `panel_settings` declares presentation metadata for the feature's options
+  section (`icon`, and optional shell hints such as `needs_change` and
+  `bare`). It is presentation-only, so the backend reads it for available
+  features even when the feature itself is disabled. The shell must not
+  hardcode feature icons or settings behaviour.
+- `ventilation_control` declares how a ventilation control feature appears
+  in the shared fan summary: its label, boost label, switch/active entity
+  templates, trigger templates, knob templates, knob kind and knob title.
+  The backend resolves those templates per fan and sends them as data; the
+  shared renderer does not hardcode control-feature entity names or labels.
+
+These declarations are data contracts, not panel-shell imports. They let the
+shell render shared layout while the feature keeps ownership of its meaning,
+entities and labels.
 
 ### Base Card Pattern (RamsesBaseCard)`)
 

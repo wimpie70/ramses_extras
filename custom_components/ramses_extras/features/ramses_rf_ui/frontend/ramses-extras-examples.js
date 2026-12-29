@@ -83,6 +83,42 @@ const HEATING = {
   ],
 };
 
+const exampleControlRows = () => [
+  {
+    feature_id: "humidity_control",
+    label: "Dehumidify",
+    boost_label: "Humidity boost",
+    switch_prefix: "switch.dehumidify_example",
+    active_prefix: "binary_sensor.dehumidifying_active_example",
+    trigger_prefixes: ["binary_sensor.dehumidifying_active_example"],
+    knob_prefixes: [
+      "number.relative_humidity_minimum_example",
+      "number.relative_humidity_maximum_example",
+    ],
+    knob_kind: "pct-range",
+  },
+  {
+    feature_id: "co2_control",
+    label: "CO2 control",
+    boost_label: "CO2 boost",
+    switch_prefix: "switch.co2_control_example",
+    active_prefix: "binary_sensor.co2_active_example",
+    trigger_prefixes: ["sensor.co2_zone_status_example"],
+    knob_prefixes: ["number.co2_threshold_example"],
+    knob_kind: "ppm",
+  },
+  {
+    feature_id: "temp_control",
+    label: "Temp control",
+    boost_label: "Temperature boost",
+    switch_prefix: "switch.temp_control_example",
+    active_prefix: "binary_sensor.temp_control_active_example",
+    trigger_prefixes: ["sensor.temp_control_status_example"],
+    knob_prefixes: ["select.temp_control_desired_speed_example"],
+    knob_kind: "select",
+  },
+];
+
 /** A fan with areas, and what a feature adds to it. */
 const fanWith = (own, control) => ({
   ventilation: [
@@ -101,6 +137,7 @@ const fanWith = (own, control) => ({
         humidity_entity: put(`sensor.example_${n}_humidity`, humidity),
       })),
       control,
+      control_rows: exampleControlRows(),
       entities: [
         put("sensor.example_fan_mode", "medium"),
         ...[

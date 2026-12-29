@@ -142,7 +142,6 @@ const CORE_PANEL_IDS = [
   "gateways",
   "settings",
 ];
-const FAN_ICON = PARTS.ventilation.icon;
 const FEATURES_ICON = "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01";
 const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
 
@@ -206,29 +205,31 @@ const EXTRAS_SETTINGS = {
       {
         features: FEATURES_ICON,
         advanced_settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-        feature_heating_control: PARTS.heating.icon,
-        feature_ramses_debugger: "M4 5h16v14H4zM7 9l3 3-3 3M13 15h4",
-        feature_hvac_fan_card: FAN_ICON,
-        feature_sensor_control: FAN_ICON,
-        feature_co2_control: FAN_ICON,
-        feature_temp_control: "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z",
-        feature_humidity_control: WATER_ICON,
       },
     ],
   ],
   // A piece of a puzzle, for the other features.
   icon:
     "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
-  needsAChange: new Set([
-    "features",
-    "feature_heating_control",
-    "feature_ramses_debugger",
-  ]),
+  needsAChange: new Set(["features"]),
   endsInMenu: true,
-  bare: new Set(["features", "feature_heating_control"]),
+  bare: new Set(["features"]),
   asks: { features: "confirm" },
   // "Feature: Ramses Debugger" is in a list of only those.
   drop: /^[^:]+: /,
+};
+
+
+/** Add the feature-owned settings metadata of the systems tree. */
+const applyPanelSettings = (tree) => {
+  const icons = EXTRAS_SETTINGS.groups[0][1];
+  for (const meta of tree?.panel_settings ?? []) {
+    if (!meta?.feature_id || !meta.icon) continue;
+    const key = `feature_${meta.feature_id}`;
+    icons[key] = meta.icon;
+    if (meta.needs_change) EXTRAS_SETTINGS.needsAChange.add(key);
+    if (meta.bare) EXTRAS_SETTINGS.bare.add(key);
+  }
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
 const NEXT_PATH = "M9 5l7 7-7 7";
@@ -394,6 +395,13 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._panelContributionRetryAt = 0;
     this._featureSettings = new Map();
     this._contributionCardFeatures = {};
+    applyPanelSettings(this._tree);
+  }
+
+  /** Draw with the latest feature-owned settings metadata. */
+  _refresh() {
+    applyPanelSettings(this._tree);
+    super._refresh();
   }
 
   set hass(hass) {
@@ -506,7 +514,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     }
     this._panelContributionLoading = true;
     const loading = key;
-    loadPanelContributions(manifests, CORE_PANEL_IDS)
+    loadPanelContributions(
+      manifests,
+      CORE_PANEL_IDS,
+      this._hass?.locale?.language,
+    )
       .then(({ contributions, errors }) => {
         if (this._gone || this._panelContributionKey !== loading) return;
         this._panelContributions = contributions;

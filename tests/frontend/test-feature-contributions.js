@@ -5,10 +5,13 @@
 
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
 
+import { panelContribution as simulatorContribution } from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-contribution.js';
+import { createPanelContribution as createDebuggerContribution } from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
 import {
   contributionParts,
   ensureCustomElement,
   featureModuleUrl,
+  featureTranslator,
   loadPanelContributions,
   panelContributionOf,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/feature-contributions.js';
@@ -64,6 +67,72 @@ describe('panelContributionOf', () => {
     expect(() => panelContributionOf({ panelContribution: bad }, 'feature_one')).toThrow(
       /Invalid|Duplicate/
     );
+  });
+});
+
+
+
+describe('feature translations', () => {
+  test('builds the debugger contribution with feature-local translations', () => {
+    const contribution = createDebuggerContribution({
+      t: (key) =>
+        ({
+          'panel.part.name': 'Debugger-NL',
+          'panel.pages.log': 'Log-NL',
+          'panel.pages.traffic': 'Verkeer',
+          'panel.pages.packet_log': 'Pakketlog',
+        })[key] ?? key,
+    });
+
+    expect(panelContributionOf({ panelContribution: contribution }, 'ramses_debugger')).toBe(
+      contribution
+    );
+    expect(contribution.parts[0].name).toBe('Debugger-NL');
+    expect(contribution.parts[0].pages.map(({ name }) => name)).toEqual([
+      'Log-NL',
+      'Verkeer',
+      'Pakketlog',
+    ]);
+  });
+
+  test('uses the selected language first and English as fallback', async () => {
+    window.ramsesExtras = { assetBase: '/local/ramses_extras' };
+    const responses = {
+      '/local/ramses_extras/features/feature_one/translations/nl.json': {
+        panel: { present: 'aanwezig', interpolation: 'Hallo {name}' },
+      },
+      '/local/ramses_extras/features/feature_one/translations/en.json': {
+        panel: { fallback: 'fallback', present: 'present' },
+      },
+    };
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn(async (url) => {
+      const path = String(url).split('?')[0];
+      return {
+        ok: path in responses,
+        json: async () => responses[path],
+      };
+    });
+
+    const t = await featureTranslator('feature_one', 'nl-NL');
+
+    expect(t('panel.present')).toBe('aanwezig');
+    expect(t('panel.fallback')).toBe('fallback');
+    expect(t('panel.interpolation', { name: 'Willem' })).toBe('Hallo Willem');
+    expect(t('panel.missing')).toBe('panel.missing');
+    globalThis.fetch = previousFetch;
+  });
+});
+
+describe('device simulator contribution', () => {
+  test('declares its lazy panel card through the contribution contract', () => {
+    expect(
+      panelContributionOf({ panelContribution: simulatorContribution }, 'device_simulator')
+    ).toBe(simulatorContribution);
+    expect(simulatorContribution.parts[0].pages[0]).toMatchObject({
+      element: 'device-simulator-card',
+      module: 'device-simulator-card.js',
+    });
   });
 });
 

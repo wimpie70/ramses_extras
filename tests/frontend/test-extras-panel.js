@@ -11,6 +11,24 @@ import * as debuggerPanelModule from '../../custom_components/ramses_extras/feat
 
 const WS = 'ramses_extras/ramses_rf_ui';
 const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+const PANEL_SETTINGS = [
+  {
+    feature_id: 'heating_control',
+    icon: 'M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1 2 2 2 0-3-.5-5 1-8z',
+    needs_change: true,
+    bare: true,
+  },
+  {
+    feature_id: 'ramses_debugger',
+    icon: 'M4 5h16v14H4zM7 9l3 3-3 3M13 15h4',
+    needs_change: true,
+  },
+  {
+    feature_id: 'hvac_fan_card',
+    icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
+  },
+];
+
 
 /** Give the panel the contribution module the backend manifest points to. */
 const useDebuggerContribution = () => {
@@ -198,6 +216,7 @@ beforeEach(() => {
     zone_device_types: [],
     faked_restorable: [],
     panel_contributions: [DEBUGGER_PANEL],
+    panel_settings: PANEL_SETTINGS,
   };
   useDebuggerContribution();
   scan = {

@@ -144,6 +144,23 @@ def test_systems_tree_omits_panel_contributions_of_disabled_features() -> None:
     assert conn.results[0][1]["panel_contributions"] == []
 
 
+def test_systems_tree_includes_panel_settings_metadata() -> None:
+    metadata = [
+        {
+            "feature_id": "humidity_control",
+            "icon": "M12 3s6 6.5 6 11a6 6 0 0 1-12 0",
+        }
+    ]
+    conn = _FakeConnection()
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_settings",
+        return_value=metadata,
+    ):
+        ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+    assert conn.results[0][1]["panel_settings"] == metadata
+
+
 def test_gateway_packets_only_for_administrators() -> None:
     coordinator = _coordinator()
     conn = _FakeConnection(admin=False)
@@ -1786,6 +1803,15 @@ def test_systems_tree_has_the_debugger_without_its_counts() -> None:
 def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     # Arrange: a FAN in schema with hvac_fan_card enabled, an area sensor,
     # an extras entity in hass.states, and an active arbiter demand
+    from custom_components.ramses_extras.features.co2_control.const import (
+        FEATURE_DEFINITION as CO2_DEFINITION,
+    )
+    from custom_components.ramses_extras.features.humidity_control.const import (
+        FEATURE_DEFINITION as HUMIDITY_DEFINITION,
+    )
+    from custom_components.ramses_extras.features.temp_control.const import (
+        FEATURE_DEFINITION as TEMP_DEFINITION,
+    )
     from custom_components.ramses_extras.framework.helpers.fan_speed_arbiter import (
         FanSpeedArbiter,
     )
@@ -1802,8 +1828,13 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
         "37:168270": {"_class": "REM", "_faked": True, "_owner": "me"},
     }
     hass = _hass(coordinator)
+    control_features = {
+        "humidity_control": True,
+        "co2_control": True,
+        "temp_control": True,
+    }
     extras_entry = SimpleNamespace(
-        data={"enabled_features": {"hvac_fan_card": True}},
+        data={"enabled_features": {"hvac_fan_card": True, **control_features}},
         options={
             "sensor_control": {
                 "area_sensors": {
@@ -1828,7 +1859,11 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     )
     hass.data["ramses_extras"] = {
         "config_entry": extras_entry,
-        "enabled_features": {"hvac_fan_card": True, "sensor_control": True},
+        "enabled_features": {
+            "hvac_fan_card": True,
+            "sensor_control": True,
+            **control_features,
+        },
         "fan_speed_arbiter": arbiter,
     }
     state_map = {
@@ -1845,8 +1880,21 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
     conn = _FakeConnection()
 
+    control_definitions = [
+        {
+            **definition["ventilation_control"],
+            "feature_id": definition["feature_id"],
+        }
+        for definition in (HUMIDITY_DEFINITION, CO2_DEFINITION, TEMP_DEFINITION)
+    ]
+
     # Act
-    ws_systems_tree(hass, conn, {"id": 42})
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_ventilation_controls",
+        return_value=control_definitions,
+    ):
+        ws_systems_tree(hass, conn, {"id": 42})
 
     # Assert
     (_, tree) = conn.results[0]
@@ -1864,6 +1912,57 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     assert "number.relative_humidity_maximum_32_153289" in fan["entities"]
     assert "number.co2_threshold_32_153289" in fan["entities"]
     assert "select.temp_control_desired_speed_32_153289" in fan["entities"]
+    rows = {row["feature_id"]: row for row in fan["control_rows"]}
+    assert rows["humidity_control"]["label"] == "Dehumidify"
+    assert rows["co2_control"]["boost_label"] == "CO2 boost"
+    assert rows["temp_control"]["knob_prefixes"] == [
+        "select.temp_control_desired_speed_32_153289"
+    ]
+
+
+def test_systems_tree_omits_disabled_ventilation_control_entities() -> None:
+    """A disabled control feature contributes neither entities nor rows."""
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "_owner": "me",
+        "32:153289": {"_class": "FAN", "_owner": "me"},
+    }
+    hass = _hass(coordinator)
+    extras_entry = SimpleNamespace(
+        data={"enabled_features": {}},
+        options={},
+    )
+    hass.data["ramses_extras"] = {
+        "config_entry": extras_entry,
+        "enabled_features": {},
+    }
+    state_map = {
+        "switch.dehumidify_32_153289": SimpleNamespace(state="on"),
+    }
+    hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
+    conn = _FakeConnection()
+
+    from custom_components.ramses_extras.features.humidity_control.const import (
+        FEATURE_DEFINITION as HUMIDITY_DEFINITION,
+    )
+
+    control_definitions = [
+        {
+            **HUMIDITY_DEFINITION["ventilation_control"],
+            "feature_id": HUMIDITY_DEFINITION["feature_id"],
+        }
+    ]
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_ventilation_controls",
+        return_value=control_definitions,
+    ):
+        ws_systems_tree(hass, conn, {"id": 42})
+
+    (_, tree) = conn.results[0]
+    (fan,) = tree["ventilation"]
+    assert fan["control_rows"] == []
+    assert "switch.dehumidify_32_153289" not in fan["entities"]
 
 
 def test_systems_tree_when_the_features_cannot_be_read() -> None:

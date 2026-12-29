@@ -7,16 +7,16 @@
  */
 
 /** The problems in the log, and how many messages were heard. */
-const debuggerRows = (hass, { errors, warnings, messages }) => {
+const debuggerRows = (t, hass, { errors, warnings, messages }) => {
   const rows = [];
   const add = (name, n, look) => {
     if (n === null || n === undefined) return;
     const text = new Intl.NumberFormat(hass.locale?.language).format(n);
     rows.push([name, text, n ? look : ""]);
   };
-  add("Errors", errors, "bad");
-  add("Warnings", warnings, "warn");
-  add("Messages", messages, "");
+  add(t("panel.rows.errors"), errors, "bad");
+  add(t("panel.rows.warnings"), warnings, "warn");
+  add(t("panel.rows.messages"), messages, "");
   return rows;
 };
 
@@ -39,40 +39,40 @@ const debuggerBadge = ({ errors, warnings }) => {
 const badge = (tree) =>
   tree?.debugger ? debuggerBadge(tree.debugger) : "";
 
-export const panelContribution = {
+export const createPanelContribution = ({ t }) => ({
   featureId: "ramses_debugger",
   parts: [
     {
       id: "debugger",
-      name: "Debugger",
+      name: t("panel.part.name"),
       color: "#b39ddb",
       icon: "M4 5h16v14H4zM7 9l3 3-3 3M13 15h4",
       visible: (tree) => Boolean(tree?.debugger),
       badge,
-      overviewRows: (hass, tree) => debuggerRows(hass, tree?.debugger ?? {}),
+      overviewRows: (hass, tree) => debuggerRows(t, hass, tree?.debugger ?? {}),
       settingsTab: "debugger-settings",
       settingsSection: "feature_ramses_debugger",
       pages: [
         {
           id: "log",
-          name: "Log",
+          name: t("panel.pages.log"),
           element: "ramses-log-explorer",
           module: "ramses-log-explorer.js",
           badge,
         },
         {
           id: "traffic",
-          name: "Traffic",
+          name: t("panel.pages.traffic"),
           element: "ramses-traffic-analyser",
           module: "ramses-traffic-analyser.js",
         },
         {
           id: "packet-log",
-          name: "Packet log",
+          name: t("panel.pages.packet_log"),
           element: "ramses-packet-log-explorer",
           module: "ramses-packet-log-explorer.js",
         },
       ],
     },
   ],
-};
+});

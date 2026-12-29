@@ -66,6 +66,12 @@ FEATURE_DEFINITION = {
     "number_configs": HVAC_FAN_CARD_NUMBER_CONFIGS,
     "boolean_configs": HVAC_FAN_CARD_BOOLEAN_CONFIGS,
     "device_entity_mapping": HVAC_FAN_CARD_DEVICE_ENTITY_MAPPING,
+    "panel_settings": {
+        "icon": (
+            "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4"
+            "M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0"
+        ),
+    },
     "websocket_commands": HVAC_FAN_CARD_WEBSOCKET_COMMANDS,
     "card_configs": HVAC_FAN_CARD_CONFIGS,
     "required_entities": {},

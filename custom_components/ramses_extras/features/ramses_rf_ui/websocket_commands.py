@@ -412,6 +412,7 @@ def ws_systems_tree(
         if feature_id and enabled.get(feature_id):
             panel_contributions.append(contribution)
     tree["panel_contributions"] = panel_contributions
+    tree["panel_settings"] = extras_registry.get_panel_settings()
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]
@@ -430,26 +431,54 @@ def ws_systems_tree(
     connection.send_result(msg["id"], tree)
 
 
-_EXTRAS_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
+_SHARED_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
     "sensor.indoor_absolute_humidity_{slug}",
     "sensor.outdoor_absolute_humidity_{slug}",
     "sensor.fan_control_mode_{slug}",
     "binary_sensor.transport_state_{slug}",
-    "switch.dehumidify_{slug}",
-    "binary_sensor.dehumidifying_active_{slug}",
-    "switch.co2_control_{slug}",
-    "binary_sensor.co2_active_{slug}",
-    "sensor.co2_zone_status_{slug}",
-    "switch.temp_control_{slug}",
-    "binary_sensor.temp_control_active_{slug}",
-    "sensor.temp_control_status_{slug}",
-    # The knobs of the control rows: the day-to-day settings next to
-    # their toggles. Deeper tuning stays in the fan card's settings.
-    "number.relative_humidity_minimum_{slug}",
-    "number.relative_humidity_maximum_{slug}",
-    "number.co2_threshold_{slug}",
-    "select.temp_control_desired_speed_{slug}",
 )
+
+
+def _control_templates(control: Mapping[str, Any]) -> list[str]:
+    """Return every entity template a ventilation control contributes."""
+    templates = [
+        control.get("switch_template"),
+        control.get("active_template"),
+    ]
+    for key in ("knob_templates", "trigger_templates"):
+        value = control.get(key, [])
+        if isinstance(value, list):
+            templates.extend(value)
+    return [template for template in templates if isinstance(template, str)]
+
+
+def _fan_control_row(control: Mapping[str, Any], slug: str) -> dict[str, Any]:
+    """Resolve a feature-owned ventilation control declaration for one fan."""
+
+    def resolve(template: Any) -> str | None:
+        return template.format(slug=slug) if isinstance(template, str) else None
+
+    def resolve_list(key: str) -> list[str]:
+        templates = control.get(key, [])
+        if not isinstance(templates, list):
+            return []
+        return [
+            template.format(slug=slug)
+            for template in templates
+            if isinstance(template, str)
+        ]
+
+    return {
+        "feature_id": control["feature_id"],
+        "label": control["label"],
+        "boost_label": control.get("boost_label", control["label"]),
+        "switch_prefix": resolve(control.get("switch_template")),
+        "active_prefix": resolve(control.get("active_template")),
+        "trigger_prefixes": resolve_list("trigger_templates"),
+        "knob_prefixes": resolve_list("knob_templates"),
+        "knob_kind": control.get("knob_kind"),
+        "knob_title": control.get("knob_title"),
+    }
 
 
 def _enabled_features(hass: HomeAssistant) -> Mapping[str, Any]:
@@ -493,13 +522,23 @@ def _enrich_ventilation(
         else None
     )
 
+    controls = [
+        control
+        for control in extras_registry.get_ventilation_controls()
+        if isinstance(control.get("feature_id"), str)
+        and enabled.get(control["feature_id"])
+    ]
     for fan in ventilation:
         fan_id = str(fan["id"])
         slug = fan_id.replace(":", "_").lower()
+        fan["control_rows"] = [_fan_control_row(control, slug) for control in controls]
         if callable(get_state):
+            templates = list(_SHARED_FAN_ENTITY_TEMPLATES)
+            for control in controls:
+                templates.extend(_control_templates(control))
             extra_ids = [
                 eid
-                for tpl in _EXTRAS_FAN_ENTITY_TEMPLATES
+                for tpl in templates
                 if get_state(eid := tpl.format(slug=slug)) is not None
             ]
             if extra_ids:

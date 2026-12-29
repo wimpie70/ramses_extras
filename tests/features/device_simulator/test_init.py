@@ -746,3 +746,14 @@ class TestRestoreGatewayTopic:
         assert updated_options["mqtt_hgi_id"] == "18:ABCDEF"
         assert updated_options["serial_port"]["port_name"] == "mqtt_ha"
         hass.config_entries.async_reload.assert_awaited_once()
+
+
+def test_device_simulator_declares_panel_contribution() -> None:
+    """The simulator panel tab is loaded through the feature contract."""
+    from custom_components.ramses_extras.features.device_simulator.const import (
+        FEATURE_DEFINITION,
+    )
+
+    assert FEATURE_DEFINITION["panel_contribution"] == {
+        "module": "panel-contribution.js"
+    }
