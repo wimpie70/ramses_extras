@@ -21,6 +21,8 @@ creates no entities of its own besides optional derived binary sensors.
 import json
 from typing import Any
 
+from ...framework.helpers.config.settings import Contribution, Section
+
 DOMAIN = "floorplan_helper"
 
 # Feature identification
@@ -370,6 +372,11 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "number_configs": FLOORPLAN_NUMBER_CONFIGS,
     "boolean_configs": FLOORPLAN_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": FLOORPLAN_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": Contribution(
+        sections=(
+            Section(step_id="feature_floorplan_helper", group="other", order=10),
+        ),
+    ),
     "panel_example": {
         "module": "panel-example.js",
         "order": 80,

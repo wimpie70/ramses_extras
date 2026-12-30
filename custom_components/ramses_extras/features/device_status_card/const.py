@@ -72,6 +72,8 @@ FEATURE_DEFINITION = {
     "panel_example": {
         "module": "panel-example.js",
         "order": 70,
+        # There is no page of it in the panel, and there are no settings.
+        "card_only": True,
     },
     "websocket_commands": DEVICE_STATUS_CARD_WEBSOCKET_COMMANDS,
     "card_configs": DEVICE_STATUS_CARD_CARD_CONFIGS,

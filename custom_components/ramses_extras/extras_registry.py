@@ -609,6 +609,7 @@ class RamsesEntityRegistry:
         order = example.get("order", 100)
         requires_fan = example.get("requires_fan", False)
         in_settings = example.get("turn_on_in_settings", False)
+        card_only = example.get("card_only", False)
         if not (
             isinstance(module, str)
             and module.endswith(".js")
@@ -618,6 +619,7 @@ class RamsesEntityRegistry:
             and not isinstance(order, bool)
             and isinstance(requires_fan, bool)
             and isinstance(in_settings, bool)
+            and isinstance(card_only, bool)
         ):
             _LOGGER.warning(
                 "Feature '%s' has invalid panel example metadata", feature_name
@@ -630,6 +632,7 @@ class RamsesEntityRegistry:
             "order": order,
             "requires_fan": requires_fan,
             "turn_on_in_settings": in_settings,
+            "card_only": card_only,
         }
         control = definition.get("ventilation_control")
         if isinstance(control, dict):

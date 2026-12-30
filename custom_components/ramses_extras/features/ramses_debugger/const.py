@@ -1,5 +1,6 @@
 from typing import Any
 
+from .settings import CONTRIBUTION
 from .systems_tree import systems_tree_status
 
 DOMAIN = "ramses_debugger"
@@ -92,6 +93,7 @@ FEATURE_DEFINITION = {
     "number_configs": RAMSES_DEBUGGER_NUMBER_CONFIGS,
     "boolean_configs": RAMSES_DEBUGGER_BOOLEAN_CONFIGS,
     "device_entity_mapping": RAMSES_DEBUGGER_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": CONTRIBUTION,
     "panel_example": {
         "module": "panel-example.js",
         "order": 90,
@@ -101,7 +103,6 @@ FEATURE_DEFINITION = {
     "card_configs": RAMSES_DEBUGGER_CARD_CONFIGS,
     "panel_settings": {
         "icon": "M4 5h16v14H4zM7 9l3 3-3 3M13 15h4",
-        "needs_change": True,
     },
     "panel_contribution": {"module": "panel-contribution.js"},
     "required_entities": {},

@@ -241,10 +241,89 @@ test('the card and the dashboard work with only what every user gets', async () 
   expect([...read]).toEqual(['systems']);
 });
 
+describe('the mode and the preset of a controller', () => {
+  const states = {
+    'climate.ctl': {
+      ...controller,
+      attributes: {
+        ...controller.attributes,
+        preset_mode: 'eco',
+        preset_modes: ['none', 'eco', 'away'],
+      },
+    },
+  };
+  const stats = (root) =>
+    [...root.querySelectorAll('.system-head .stat')]
+      .slice(0, 2)
+      .map((s) => [s.querySelector('small'), s.querySelector('span, option[selected]')])
+      .map((pair) => pair.map((el) => el.textContent.trim().toLowerCase()));
+
+  test('are only shown on the page, also to who may edit', async () => {
+    const { root } = await open(openPanel, withStates(makeHass(), states));
+
+    expect(root.querySelector('[data-add-zone]')).not.toBeNull();
+    expect(stats(root)).toEqual([
+      ['mode', 'heat'],
+      ['preset', 'eco'],
+    ]);
+    expect(root.querySelectorAll('.system select')).toHaveLength(0);
+  });
+
+  test('follow on the page what the controller does', async () => {
+    const hass = withStates(makeHass(), states);
+    const { panel, root } = await open(openPanel, hass);
+    const ctl = states['climate.ctl'];
+
+    panel.hass = withStates(hass, {
+      'climate.ctl': {
+        ...ctl,
+        state: 'off',
+        attributes: { ...ctl.attributes, preset_mode: 'none' },
+      },
+    });
+    await jest.advanceTimersByTimeAsync(1100);
+    expect(stats(root)).toEqual([
+      ['mode', 'off'],
+      ['preset', 'none'],
+    ]);
+
+    panel.hass = withStates(hass, { 'climate.ctl': { ...ctl, state: 'unavailable' } });
+    await jest.advanceTimersByTimeAsync(1100);
+    expect(stats(root)).toEqual([
+      ['mode', '--'],
+      ['preset', '--'],
+    ]);
+  });
+
+  test('can be changed on the card', async () => {
+    const hass = withStates(makeHass(), states);
+    const { root } = await open(openCard, hass);
+    expect(stats(root)).toEqual([
+      ['mode', 'heat'],
+      ['preset', 'eco'],
+    ]);
+
+    for (const [kind, value] of [
+      ['hvac', 'off'],
+      ['preset', 'away'],
+    ]) {
+      const list = root.querySelector(`select[data-kind="${kind}"]`);
+      list.value = value;
+      press(list, 'change');
+      await jest.advanceTimersByTimeAsync(10);
+    }
+    expect(hass.callService.mock.calls).toEqual([
+      ['climate', 'set_hvac_mode', { entity_id: 'climate.ctl', hvac_mode: 'off' }],
+      ['climate', 'set_preset_mode', { entity_id: 'climate.ctl', preset_mode: 'away' }],
+    ]);
+  });
+});
+
 describe.each([
-  ['panel', openPanel, 'panel'],
-  ['card', openCard, 'card'],
-])('%s: redraws by itself', (_name, make, key) => {
+  // The list that is there to open: how often to refresh, or the mode.
+  ['panel', openPanel, 'panel', '#refresh-every'],
+  ['card', openCard, 'card', 'select[data-climate]'],
+])('%s: redraws by itself', (_name, make, key, LIST) => {
   const start = async (hass = makeHass()) => {
     const made = await open(make, hass);
     await jest.advanceTimersByTimeAsync(1100);
@@ -285,7 +364,7 @@ describe.each([
     expect(root.querySelector('.zone .big').textContent).toBe('21.5°');
   });
 
-  test('not under an open mode list, also not by its own refresh', async () => {
+  test('not under an open list, also not by its own refresh', async () => {
     const { root, hass } = await start();
     hass.callWS.mockImplementation(async (msg) => {
       const tree = makeTree();
@@ -294,10 +373,10 @@ describe.each([
     });
     // Opened just before the refresh of 30 s (panel) or 60 s (card).
     await jest.advanceTimersByTimeAsync((key === 'panel' ? 30000 : 60000) - 3000);
-    root.querySelector('select[data-climate]').focus();
-    const open = root.querySelector('select[data-climate]');
+    root.querySelector(LIST).focus();
+    const open = root.querySelector(LIST);
     await jest.advanceTimersByTimeAsync(5000);
-    expect(root.querySelector('select[data-climate]')).toBe(open);
+    expect(root.querySelector(LIST)).toBe(open);
     expect(root.textContent).not.toContain('Loft');
 
     await jest.advanceTimersByTimeAsync(20000);
@@ -305,7 +384,7 @@ describe.each([
   });
 
   test.each(['pointerdown', 'keydown', 'click'])(
-    'not under a mode list opened again (%s) without leaving it',
+    'not under a list opened again (%s) without leaving it',
     async (type) => {
       const { root, hass } = await start();
       hass.callWS.mockImplementation(async (msg) => {
@@ -314,13 +393,13 @@ describe.each([
         return msg.type.endsWith('tree') ? tree : scan();
       });
       // Opened, closed with Escape, and left focused.
-      const list = root.querySelector('select[data-climate]');
+      const list = root.querySelector(LIST);
       list.focus();
       await jest.advanceTimersByTimeAsync((key === 'panel' ? 30000 : 60000) - 3000);
       expect(root.activeElement).toBe(list);
       press(list, type);
       await jest.advanceTimersByTimeAsync(5000);
-      expect(root.querySelector('select[data-climate]')).toBe(list);
+      expect(root.querySelector(LIST)).toBe(list);
       expect(root.textContent).not.toContain('Loft');
 
       await jest.advanceTimersByTimeAsync(20000);

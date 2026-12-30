@@ -32,6 +32,7 @@ from .const import (
     INTEGRATION_DIR,
 )
 from .extras_registry import extras_registry
+from .features.default.settings import SECTION as GENERAL_SETTINGS
 from .features.sensor_control.const import SUPPORTED_METRICS
 from .framework.helpers.config.export import export_config_to_yaml
 from .framework.helpers.config.import_full import (
@@ -43,6 +44,7 @@ from .framework.helpers.config.model import (
     CONFIG_DEVICES_KEY,
     set_feature_section,
 )
+from .framework.helpers.config.settings import async_contributions, grouped_steps
 from .framework.helpers.config_flow import ConfigFlowHelper
 from .framework.helpers.device.core import iter_registry_device_entries
 from .framework.helpers.device.filter import DeviceFilter
@@ -124,6 +126,69 @@ async def _manage_cards_config_flow(
         else:
             # Remove card from community folder if it exists
             await _remove_card_config_flow(hass, card_dest_path)
+
+
+async def async_save_features(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    enabled_features: dict[str, bool],
+    options: Mapping[str, Any],
+) -> None:
+    """Save which features are on, with options to change.
+
+    :param hass: Home Assistant instance.
+    :param entry: The config entry of Ramses Extras.
+    :param enabled_features: All features, and whether they are on.
+    :param options: The options to change; the others stay as they are.
+    """
+    new_data = dict(entry.data)
+    new_data["enabled_features"] = enabled_features
+
+    # Clean up device_feature_matrix to remove disabled features
+    device_feature_matrix = new_data.get("device_feature_matrix", {})
+    for device_id in device_feature_matrix:
+        device_features = device_feature_matrix[device_id]
+        # Remove features that are now disabled
+        device_feature_matrix[device_id] = {
+            feature_id: enabled
+            for feature_id, enabled in device_features.items()
+            if enabled_features.get(feature_id, False)
+        }
+    new_data["device_feature_matrix"] = device_feature_matrix
+
+    new_options = {**entry.options, **options}
+
+    # Sync enabled_features to options.ramses_extras.enabled_features
+    if "ramses_extras" not in new_options:
+        new_options["ramses_extras"] = {}
+    new_options["ramses_extras"]["enabled_features"] = enabled_features
+
+    options_matrix = new_options.get("device_feature_matrix")
+    if isinstance(options_matrix, Mapping):
+        cleaned_matrix: dict[str, dict[str, bool]] = {}
+        for device_id, device_features in options_matrix.items():
+            if not isinstance(device_features, Mapping):
+                continue
+            cleaned_matrix[str(device_id)] = {
+                feature_id: bool(enabled)
+                for feature_id, enabled in device_features.items()
+                if enabled_features.get(feature_id, False)
+            }
+        new_options["device_feature_matrix"] = cleaned_matrix
+
+    hass.config_entries.async_update_entry(
+        entry,
+        data=new_data,
+        options=new_options,
+    )
+
+    # Update cards based on new feature set
+    await _manage_cards_config_flow(hass, enabled_features)
+
+    # Clean up orphaned devices after feature changes
+    from .framework.setup.devices import cleanup_orphaned_devices
+
+    await cleanup_orphaned_devices(hass, entry)
 
 
 async def _install_card_config_flow(
@@ -254,51 +319,18 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
 
         self._refresh_config_entry(self.hass)
 
-        # Build main menu options with ramses_cc style (links/buttons, not dropdowns)
-        # Menu options must be a list of step IDs; labels are provided via translations
-        menu_options: list[str] = []
-
-        # Add static menu options; step IDs must match async_step_* method names
-        static_menu_items = {
-            "features": "Enable/Disable Features",
-            "advanced_settings": "Advanced Settings",
-        }
-
-        for static_item, static_label in static_menu_items.items():
-            menu_options.append(static_item)
-
-        # Add dynamic feature options for features with config flows
-        # Only list features that are actually enabled in the config entry
-        dynamic_features_found = []
         current_features = dict(self._config_entry.data or {}).get(
             "enabled_features", {}
         )
-        for feature_id, feature_config in AVAILABLE_FEATURES.items():
-            if feature_id in ("ramses_debugger", FEATURE_ID_HEATING_CONTROL):
-                if current_features.get(feature_id):
-                    step_id = f"feature_{feature_id}"
-                    menu_options.append(step_id)
-                    dynamic_features_found.append(feature_id)
-                continue
-
-            # Only add features that have device configuration (has_device_config: True)
-            if feature_config.get("has_device_config", False):
-                # Skip features that are not enabled
-                if not current_features.get(feature_id):
-                    continue
-
-                # Use feature-specific step IDs that map to
-                # async_step_feature_* handlers
-                step_id = f"feature_{feature_id}"
-                menu_options.append(step_id)
-                dynamic_features_found.append(feature_id)
-            else:
-                _LOGGER.debug(
-                    f"Feature {feature_id} does not have "
-                    f"has_device_config=True, skipping"
-                )
-
-        _LOGGER.debug(f"Dynamic features found: {dynamic_features_found}")
+        # Step IDs, which must match async_step_* method names; the labels
+        # are provided via translations
+        menu_options = [
+            step
+            for _, steps in grouped_steps(
+                current_features, await async_contributions(self.hass)
+            )
+            for step in steps
+        ]
 
         # Get current configuration summary
         enabled_count = sum(
@@ -470,29 +502,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
             }
         )
 
-        warning_text = (
-            "⚠️ **Warning: Advanced Feature**\n\n"
-            "The **Device Simulator** is an advanced feature designed for developers "
-            "and testing purposes. It simulates RAMSES devices at the MQTT/serial "
-            "endpoint and can interact with your actual RF network.\n\n"
-            "**Important:**\n"
-            "The Device Simulator should **not** be used on your normal HA install, "
-            "but you should create a **dedicated sim environment** for it. "
-            "The simulator will simulate devices and communicate with Ramses RF "
-            "(_rf and _cc) on a very low level.\n\n"
-            "**Additional considerations:**\n"
-            "• This feature is for advanced users and developers only\n"
-            "• You will not need it for normal use\n"
-            "• Improper use may affect your RF network or connected devices\n"
-            "• Simulated devices may conflict with real devices if misconfigured\n"
-            "• Understanding of RAMSES protocol is required\n\n"
-            "Please confirm you understand these risks before enabling this feature."
-        )
-
         return self.async_show_form(
             step_id="device_simulator_warning",
             data_schema=schema,
-            description_placeholders={"info": warning_text},
+            description_placeholders={
+                "info": AVAILABLE_FEATURES["device_simulator"]["warning"]
+            },
         )
 
     async def async_step_sensor_control_overview(
@@ -641,20 +656,9 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
                 return await self.async_step_advanced_yaml_import(user_input)
 
             # Handle save action (default)
-            frontend_log_level = user_input.get("frontend_log_level")
-            if isinstance(frontend_log_level, str) and frontend_log_level:
-                new_options["frontend_log_level"] = frontend_log_level
-            else:
-                new_options["frontend_log_level"] = "info"
-
-            # Keep legacy boolean for compatibility with older configs/tests.
-            new_options["debug_mode"] = new_options["frontend_log_level"] == "debug"
-
-            log_level = user_input.get("log_level")
-            if isinstance(log_level, str) and log_level:
-                new_options["log_level"] = log_level
-            else:
-                new_options["log_level"] = "info"
+            for setting in GENERAL_SETTINGS.settings:
+                new_options[setting.key] = setting.value(self.hass, user_input)
+            new_options.update(GENERAL_SETTINGS.follow(new_options))
 
             self.hass.config_entries.async_update_entry(
                 self._config_entry,
@@ -663,48 +667,10 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
 
             return await self.async_step_main_menu()
 
-        current_options = dict(self._config_entry.options)
-        frontend_log_default_raw = current_options.get("frontend_log_level")
-        if isinstance(frontend_log_default_raw, str) and frontend_log_default_raw:
-            frontend_log_default = frontend_log_default_raw
-        else:
-            # Migrate default from legacy boolean.
-            frontend_log_default = (
-                "debug" if bool(current_options.get("debug_mode", False)) else "info"
-            )
-        log_default = str(current_options.get("log_level", "info"))
-
         # Show advanced settings form
         data_schema = probatio.Schema(
             {
-                probatio.Optional(
-                    "frontend_log_level",
-                    default=frontend_log_default,
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[
-                            selector.SelectOptionDict(value="debug", label="Debug"),
-                            selector.SelectOptionDict(value="info", label="Info"),
-                            selector.SelectOptionDict(value="warning", label="Warning"),
-                            selector.SelectOptionDict(value="error", label="Error"),
-                        ],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                probatio.Optional(
-                    "log_level",
-                    default=log_default,
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[
-                            selector.SelectOptionDict(value="debug", label="Debug"),
-                            selector.SelectOptionDict(value="info", label="Info"),
-                            selector.SelectOptionDict(value="warning", label="Warning"),
-                            selector.SelectOptionDict(value="error", label="Error"),
-                        ],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                **GENERAL_SETTINGS.fields(self.hass, self._config_entry.options),
                 probatio.Required("action", default="save"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
@@ -1049,56 +1015,12 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         if user_input is not None:
             # Apply staged feature changes, if any
             if staged_enabled_features != current_features or changed_options:
-                new_data = dict(self._config_entry.data)
-                new_data["enabled_features"] = staged_enabled_features
-
-                # Clean up device_feature_matrix to remove disabled features
-                device_feature_matrix = new_data.get("device_feature_matrix", {})
-                for device_id in device_feature_matrix:
-                    device_features = device_feature_matrix[device_id]
-                    # Remove features that are now disabled
-                    device_feature_matrix[device_id] = {
-                        feature_id: enabled
-                        for feature_id, enabled in device_features.items()
-                        if staged_enabled_features.get(feature_id, False)
-                    }
-                new_data["device_feature_matrix"] = device_feature_matrix
-
-                new_options = {**self._config_entry.options, **changed_options}
-
-                # Sync enabled_features to options.ramses_extras.enabled_features
-                if "ramses_extras" not in new_options:
-                    new_options["ramses_extras"] = {}
-                new_options["ramses_extras"]["enabled_features"] = (
-                    staged_enabled_features
-                )
-
-                options_matrix = new_options.get("device_feature_matrix")
-                if isinstance(options_matrix, Mapping):
-                    cleaned_matrix: dict[str, dict[str, bool]] = {}
-                    for device_id, device_features in options_matrix.items():
-                        if not isinstance(device_features, Mapping):
-                            continue
-                        cleaned_matrix[str(device_id)] = {
-                            feature_id: bool(enabled)
-                            for feature_id, enabled in device_features.items()
-                            if staged_enabled_features.get(feature_id, False)
-                        }
-                    new_options["device_feature_matrix"] = cleaned_matrix
-
-                self.hass.config_entries.async_update_entry(
+                await async_save_features(
+                    self.hass,
                     self._config_entry,
-                    data=new_data,
-                    options=new_options,
+                    staged_enabled_features,
+                    changed_options,
                 )
-
-                # Update cards based on new feature set
-                await _manage_cards_config_flow(self.hass, staged_enabled_features)
-
-                # Clean up orphaned devices after feature changes
-                from .framework.setup.devices import cleanup_orphaned_devices
-
-                await cleanup_orphaned_devices(self.hass, self._config_entry)
 
             # Reset pending state and return to main menu
             self._pending_data = {}

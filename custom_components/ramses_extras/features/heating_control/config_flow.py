@@ -8,6 +8,7 @@ import probatio
 
 from ...const import AVAILABLE_FEATURES, FEATURE_PARTS
 from .const import DOMAIN
+from .settings import SECTION
 
 
 async def async_step_heating_control_config(
@@ -42,13 +43,9 @@ async def async_step_heating_control_config(
         )
         return await flow.async_step_main_menu()
 
-    fields = {
-        probatio.Optional(option, default=bool(entry.options.get(option, True))): bool
-        for option in FEATURE_PARTS[DOMAIN]
-    }
     name = AVAILABLE_FEATURES.get(DOMAIN, {}).get("name", DOMAIN)
     return flow.async_show_form(
         step_id="feature_heating_control",
-        data_schema=probatio.Schema(fields),
+        data_schema=probatio.Schema(SECTION.fields(flow.hass, entry.options)),
         description_placeholders={"info": f"🖥️ **{name}**\n\nChoose what to show."},
     )

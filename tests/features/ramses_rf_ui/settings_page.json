@@ -1,0 +1,271 @@
+{
+  "groups": [
+    {
+      "name": "Extras Configuration",
+      "steps": ["features", "advanced_settings"]
+    }
+  ],
+  "features": [
+    {
+      "id": "humidity_control",
+      "name": "Humidity Control",
+      "description": "Automatic humidity control and dehumidification management",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "temp_control",
+      "name": "Temperature Control",
+      "description": "Comfort temperature based bypass control (cooling + heat retention)",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "hvac_fan_card",
+      "name": "HVAC Fan Card",
+      "description": "Advanced fan card for control and configuration",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "hello_world",
+      "name": "Hello World Switch Card",
+      "description": "Template feature demonstrating complete Ramses Extras architecture",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "sensor_control",
+      "name": "FAN Configuration",
+      "description": "Configure FAN sensors: indoor/outdoor temp & humidity, CO2, and absolute humidity inputs",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "co2_control",
+      "name": "CO2 Control",
+      "description": "CO2-based ventilation control with multi-zone monitoring",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "ramses_debugger",
+      "name": "Ramses Debugger",
+      "description": "Traffic analyser + log explorer cards for debugging",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "device_status_card",
+      "name": "Ramses Device Status Card",
+      "description": "Fleet overview: all devices with status and communication quality",
+      "on": false,
+      "parts": [],
+      "warning": null
+    },
+    {
+      "id": "device_simulator",
+      "name": "Device Simulator",
+      "description": "Simulate RAMSES devices at the MQTT/serial endpoint for developer testing",
+      "on": false,
+      "parts": [],
+      "warning": "⚠️ **Warning: Advanced Feature**\n\nThe **Device Simulator** is an advanced feature designed for developers and testing purposes. It simulates RAMSES devices at the MQTT/serial endpoint and can interact with your actual RF network.\n\n**Important:**\nThe Device Simulator should **not** be used on your normal HA install, but you should create a **dedicated sim environment** for it. The simulator will simulate devices and communicate with Ramses RF (_rf and _cc) on a very low level.\n\n**Additional considerations:**\n• This feature is for advanced users and developers only\n• You will not need it for normal use\n• Improper use may affect your RF network or connected devices\n• Simulated devices may conflict with real devices if misconfigured\n• Understanding of RAMSES protocol is required\n\nPlease confirm you understand these risks before enabling this feature."
+    },
+    {
+      "id": "heating_control",
+      "name": "Heating Configuration",
+      "description": "Heating and its dashboard card",
+      "on": false,
+      "parts": ["heating_control_page", "ramses_rf_ui_card", "heating_control_dashboard"],
+      "warning": null
+    },
+    {
+      "id": "floorplan_helper",
+      "name": "Floorplan Helper",
+      "description": "Generate a managed ha-floorplan bundle (icons, CSS, rules YAML) from the discovered RAMSES system",
+      "on": false,
+      "parts": [],
+      "warning": null
+    }
+  ],
+  "sections": {
+    "advanced_settings": {
+      "settings": [
+        {
+          "key": "frontend_log_level",
+          "name": "Console of the browser",
+          "help": "What the cards of Ramses Extras write there.",
+          "default": "info",
+          "value": "info",
+          "choices": [
+            ["debug", "Everything, also for debugging"],
+            ["info", "Information, warnings and errors"],
+            ["warning", "Warnings and errors"],
+            ["error", "Only errors"]
+          ]
+        },
+        {
+          "key": "log_level",
+          "name": "Log of Home Assistant",
+          "help": "What Ramses Extras writes there. Debugging makes it a lot longer.",
+          "default": "info",
+          "value": "info",
+          "choices": [
+            ["debug", "Everything, also for debugging"],
+            ["info", "Information, warnings and errors"],
+            ["warning", "Warnings and errors"],
+            ["error", "Only errors"]
+          ]
+        }
+      ],
+      "groups": []
+    },
+    "feature_ramses_debugger": {
+      "settings": [
+        {
+          "key": "ramses_debugger_log_path",
+          "name": "Log file",
+          "help": "The whole path. Home Assistant OS has no such file: there the log comes from the Supervisor.",
+          "default": "/config/home-assistant.log",
+          "value": "/config/home-assistant.log",
+          "empty": ""
+        },
+        {
+          "key": "ramses_debugger_packet_log_path",
+          "name": "Packet log",
+          "help": "A file or a folder. Leave it empty to find it by itself.",
+          "default": "",
+          "value": "",
+          "empty": "Where RAMSES RF writes it"
+        },
+        {
+          "key": "ramses_debugger_cache_ttl_ms",
+          "name": "Answers used again for",
+          "help": "So that two pages that ask the same do not read it twice.",
+          "default": 1000,
+          "value": 1000,
+          "minimum": 0,
+          "maximum": 30000,
+          "unit": "s",
+          "factor": 1000
+        },
+        {
+          "key": "ramses_debugger_cache_max_entries",
+          "name": "Answers in the cache",
+          "help": "Used from the next start of Home Assistant.",
+          "default": 256,
+          "value": 256,
+          "minimum": 1,
+          "maximum": 10000,
+          "unit": "",
+          "factor": 1
+        },
+        {
+          "key": "ramses_debugger_max_flows",
+          "name": "Pairs of devices counted",
+          "help": "In the traffic. Used from the next start of Home Assistant.",
+          "default": 2000,
+          "value": 2000,
+          "minimum": 1,
+          "maximum": 50000,
+          "unit": "",
+          "factor": 1
+        },
+        {
+          "key": "ramses_debugger_buffer_max_global",
+          "name": "Messages kept",
+          "help": "More messages take more memory. Used from the next start of Home Assistant.",
+          "default": 5000,
+          "value": 5000,
+          "minimum": 1,
+          "maximum": 200000,
+          "unit": "",
+          "factor": 1
+        },
+        {
+          "key": "ramses_debugger_buffer_max_per_flow",
+          "name": "Messages kept of each pair",
+          "help": "Used from the next start of Home Assistant.",
+          "default": 500,
+          "value": 500,
+          "minimum": 1,
+          "maximum": 50000,
+          "unit": "",
+          "factor": 1
+        },
+        {
+          "key": "ramses_debugger_buffer_max_flows",
+          "name": "Pairs of devices with messages",
+          "help": "Used from the next start of Home Assistant.",
+          "default": 2000,
+          "value": 2000,
+          "minimum": 1,
+          "maximum": 50000,
+          "unit": "",
+          "factor": 1
+        },
+        {
+          "key": "ramses_debugger_default_poll_ms",
+          "name": "Refresh every",
+          "help": "The traffic and the packet log. Less than 1 second counts as 1 second.",
+          "default": 1000,
+          "value": 1000,
+          "minimum": 250,
+          "maximum": 60000,
+          "unit": "s",
+          "factor": 1000
+        }
+      ],
+      "groups": [
+        {
+          "name": "How much is kept",
+          "summary": "{ramses_debugger_buffer_max_global} messages, {ramses_debugger_buffer_max_per_flow} of each pair of devices",
+          "keys": [
+            "ramses_debugger_buffer_max_global",
+            "ramses_debugger_buffer_max_per_flow",
+            "ramses_debugger_buffer_max_flows",
+            "ramses_debugger_max_flows"
+          ]
+        },
+        {
+          "name": "Cache",
+          "summary": "{ramses_debugger_cache_max_entries} answers, for {ramses_debugger_cache_ttl_ms}",
+          "keys": ["ramses_debugger_cache_ttl_ms", "ramses_debugger_cache_max_entries"]
+        }
+      ]
+    },
+    "feature_heating_control": {
+      "settings": [
+        {
+          "key": "heating_control_page",
+          "name": "Heating page in the RAMSES RF UI",
+          "help": "With its box on the overview.",
+          "default": true,
+          "value": true
+        },
+        {
+          "key": "ramses_rf_ui_card",
+          "name": "Heating card for Home Assistant dashboards",
+          "help": "",
+          "default": true,
+          "value": true
+        },
+        {
+          "key": "heating_control_dashboard",
+          "name": "Heating dashboard in Home Assistant",
+          "help": "In the list when you add a dashboard.",
+          "default": true,
+          "value": true
+        }
+      ],
+      "groups": []
+    }
+  }
+}

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...framework.helpers.config.settings import Contribution, Section, SectionGroup
 from .ventilation import resolve_ventilation_fan_areas
 
 DOMAIN = "sensor_control"
@@ -106,6 +107,12 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "number_configs": SENSOR_CONTROL_NUMBER_CONFIGS,
     "boolean_configs": SENSOR_CONTROL_BOOLEAN_CONFIGS,
     "device_entity_mapping": SENSOR_CONTROL_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": Contribution(
+        groups=(SectionGroup(id="ventilation", name="Ventilation", order=20),),
+        sections=(
+            Section(step_id="feature_sensor_control", group="ventilation", order=10),
+        ),
+    ),
     "panel_settings": {
         "icon": (
             "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4"

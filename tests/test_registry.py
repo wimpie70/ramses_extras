@@ -329,6 +329,30 @@ def test_every_switchable_feature_has_a_deployed_panel_example(registry):
         assert path.is_file(), f"{feature_id}: {path}"
 
 
+def test_only_the_device_status_card_has_just_a_card(registry):
+    """The overview says of this one that there is no page or setting."""
+    registry.load_panel_settings_metadata(list(AVAILABLE_FEATURES))
+
+    assert [
+        example["feature_id"]
+        for example in registry.get_panel_examples()
+        if example["card_only"]
+    ] == ["device_status_card"]
+
+
+def test_panel_example_with_an_invalid_card_only_is_rejected(registry):
+    """What is only a card is said with a boolean."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = {
+        "panel_example": {"module": "panel-example.js", "card_only": "yes"}
+    }
+
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_panel_settings_metadata(["test_feature"])
+
+    assert registry.get_panel_examples() == []
+
+
 def test_load_panel_settings_metadata_rejects_an_unsafe_example(registry):
     """An unsafe example module path is not registered."""
     mock_module = MagicMock()

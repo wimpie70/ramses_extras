@@ -189,9 +189,28 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "allowed_device_slugs": ["*"],
         "has_device_config": False,
         "platforms": ["sensor"],
+        # To be read before it can be turned on
+        "warning": (
+            "⚠️ **Warning: Advanced Feature**\n\n"
+            "The **Device Simulator** is an advanced feature designed for developers "
+            "and testing purposes. It simulates RAMSES devices at the MQTT/serial "
+            "endpoint and can interact with your actual RF network.\n\n"
+            "**Important:**\n"
+            "The Device Simulator should **not** be used on your normal HA install, "
+            "but you should create a **dedicated sim environment** for it. "
+            "The simulator will simulate devices and communicate with Ramses RF "
+            "(_rf and _cc) on a very low level.\n\n"
+            "**Additional considerations:**\n"
+            "• This feature is for advanced users and developers only\n"
+            "• You will not need it for normal use\n"
+            "• Improper use may affect your RF network or connected devices\n"
+            "• Simulated devices may conflict with real devices if misconfigured\n"
+            "• Understanding of RAMSES protocol is required\n\n"
+            "Please confirm you understand these risks before enabling this feature."
+        ),
     },
     "heating_control": {
-        "name": "Heating Control",
+        "name": "Heating Configuration",
         "description": "Heating and its dashboard card",
         "feature_module": "features.heating_control",
         "handler": None,

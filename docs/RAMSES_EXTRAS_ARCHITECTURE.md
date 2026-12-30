@@ -1681,10 +1681,13 @@ feature-owned and are imported lazily only when opened.
 Feature-owned panel metadata uses the same boundary:
 
 - `panel_settings` declares presentation metadata for the feature's options
-  section (`icon`, and optional shell hints such as `needs_change` and
-  `bare`). It is presentation-only, so the backend reads it for available
-  features even when the feature itself is disabled. The shell must not
-  hardcode feature icons or settings behaviour.
+  section (its `icon`). It is presentation-only, so the backend reads it for
+  available features even when the feature itself is disabled. The shell must
+  not hardcode feature icons or settings behaviour.
+- `settings_contribution` declares the feature's sections on the settings
+  page and the group they are in, and optionally its own settings as rows
+  (see `framework/helpers/config/settings.py`). A section without rows stays
+  a form of the options flow.
 - `ventilation_control` declares how a ventilation control feature appears
   in the shared fan summary: its label, boost label, switch/active entity
   templates, trigger templates, knob templates, knob kind and knob title.
@@ -1728,6 +1731,7 @@ Feature-owned panel metadata uses the same boundary:
       "order": 30,
       "requires_fan": True,
       "turn_on_in_settings": False,
+      "card_only": False,
   },
   ```
 
@@ -1735,9 +1739,11 @@ Feature-owned panel metadata uses the same boundary:
   `order` only sorts the examples. `requires_fan` lets the shell show the
   generic “needs a fan” hint when no fan is present, and
   `turn_on_in_settings` means the feature's enablement needs choices that
-  the shell cannot make itself. The backend reads these presentation-only
-  manifests for all available features, including disabled ones, and exposes
-  them as `panel_examples` in the systems tree. When the feature also has a
+  the shell cannot make itself. `card_only` is for a feature that is only a
+  dashboard card, without a page in the panel and without settings: once it
+  is on, the overview has a box that says so. The backend reads these
+  presentation-only manifests for all available features, including disabled
+  ones, and exposes them as `panel_examples` in the systems tree. When the feature also has a
   `ventilation_control` declaration, that declaration travels with the
   example manifest so example ventilation rows use the same feature-owned
   labels and entity templates as real ventilation rows.
