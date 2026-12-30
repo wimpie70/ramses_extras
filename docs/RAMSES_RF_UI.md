@@ -1282,6 +1282,9 @@ temperature, with a line at the time it is now:
 - drag the line to another time. Each zone then says what its schedule has at that
   time. **Back to now** returns.
 
+The tick **Show the day of the house** at the top of the card hides it, in this browser only.
+The zones keep their own schedule.
+
 Each zone also has a small bar with its own day, and what comes next: _Next 22:30 → 16.5°_.
 It says _In the schedule_ instead while the zone does not follow its schedule.
 

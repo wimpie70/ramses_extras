@@ -1,4 +1,4 @@
-/* global AbortController, URL */
+/* global AbortController, URL, localStorage */
 /**
  * Setpoints and schedules on the heating card and dashboard: the day of the
  * house, the day of each zone, the setpoint, and the window to change the 7
@@ -38,6 +38,8 @@ const CC = "ramses_cc";
 /** The temperatures at the bottom and the top of the chart. */
 const [LOW, HIGH] = [8, 27];
 const FOLLOW = "follow_schedule";
+/** Whether the day of the house is shown, kept in this browser. */
+const SHOWN_KEY = "ramses_extras.day_of_the_house";
 
 const text = (value) =>
   typeof value === "boolean" ? (value ? "On" : "Off") : fmtTemp(value);
@@ -104,6 +106,7 @@ export const shared = {
   basis: {}, // What each draft was made from.
   past: [],
   got: {}, // Read or sent weeks the entity does not show yet.
+  shown: localStorage.getItem(SHOWN_KEY) !== "0",
   busy: "",
   message: null, // {text, bad}
 };
@@ -198,8 +201,17 @@ export class Schedules {
     return live ? "Now" : `${DAYS[day]} ${clock(minute)}`;
   }
 
+  /** At the top of the card: show the day of the house, or not. */
+  top() {
+    if (!this._places.size) return "";
+    return `<label class="sch-top" title="The zones keep their own schedule"><input
+        type="checkbox" data-sch="show" ${shared.shown ? "checked" : ""}>
+        Show the day of the house</label>`;
+  }
+
   /** The day of all zones of a controller under each other. */
   house(sys) {
+    if (!shared.shown) return "";
     const places = [...this._places.values()].filter((p) => p.system === sys.id);
     if (!places.length) return "";
     const { day, live } = this._at();
@@ -435,13 +447,14 @@ export class Schedules {
 
   _act(action, arg) {
     // While something is sent, only look around.
-    if (shared.busy && !["day", "now", "close", "look"].includes(action)) return;
+    if (shared.busy && !["day", "now", "show", "close", "look"].includes(action)) return;
     const act = {
       day: () => {
         const today = Number(arg) === this._now().day && this._minute === null;
         this._day = today ? null : Number(arg);
       },
       now: () => (this._day = this._minute = null),
+      show: () => this._show(!shared.shown),
       read: () => this._readAll(arg),
       set: () => this._openSetting(arg),
       step: () => (this._setting.value += Number(arg)),
@@ -468,6 +481,17 @@ export class Schedules {
     }[action];
     act?.();
     this._refresh();
+  }
+
+  _show(on) {
+    shared.shown = on;
+    try {
+      localStorage.setItem(SHOWN_KEY, on ? "1" : "0");
+    } catch {
+      // Then only until the page is loaded again.
+    }
+    // Without its line, there is no other time to look at.
+    if (!on) this._day = this._minute = null;
   }
 
   _openSetting(id) {
@@ -1177,6 +1201,11 @@ export const SCHEDULE_STYLE = `
     border: 1px solid var(--primary-color); border-radius: 10px;
     background: var(--card-background-color); font-size: 14px;
   }
+  .sch-top {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    min-height: 36px; font-size: 14px; cursor: pointer;
+  }
+  .sch-top input { width: 18px; height: 18px; margin: 0; }
   .sch-actions { display: flex; gap: 8px; }
   .sch-bad { color: var(--error-color, #db4437); font-size: 13px; }
 

@@ -870,6 +870,13 @@ const nameAndId = (hass, dev) => {
   }<span class="mono ${name ? "dev-id" : ""}">${esc(dev.id)}</span></span>`;
 };
 
+/**
+ * The schedules, for an entity that can be controlled. Not known is fine: the
+ * mode of a zone can come in long after its temperature.
+ */
+const planFor = (state, schedules) =>
+  state?.state === "unavailable" ? null : (schedules ?? null);
+
 /** The setpoint: a button where it can be changed (the dashboard card). */
 const targetOf = (state, r, schedules) =>
   state && schedules
@@ -887,6 +894,7 @@ const zoneBox = (hass, zone, opts = {}) => {
   const r = readings(statesOf(hass, zone.entities));
   const c = r.climate;
   const unavailable = isNone(c?.state) && c !== null;
+  const plan = planFor(c, opts.schedules);
   const action = c?.attributes?.hvac_action;
   const heating = isHeating(r);
   // Shown only when the zone is overridden, not when it follows its
@@ -956,7 +964,7 @@ const zoneBox = (hass, zone, opts = {}) => {
       )}
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
-        ${targetOf(c, r, unavailable ? null : opts.schedules)}
+        ${targetOf(c, r, plan)}
         ${r.windowOpen ? '<span class="chip warn">window open</span>' : ""}
       </div>
       ${demandBar(r.heatDemand)}
@@ -967,7 +975,7 @@ const zoneBox = (hass, zone, opts = {}) => {
             }</div>`
           : ""
       }
-      ${unavailable ? "" : (opts.schedules?.zone(c) ?? "")}
+      ${plan?.zone(c) ?? ""}
       <ul class="devs">${
         zone.devices.length
           ? zone.devices
@@ -988,7 +996,7 @@ const zoneBox = (hass, zone, opts = {}) => {
 const dhwBox = (hass, dhw, edit = false, missing = false, schedules = null) => {
   const r = readings(statesOf(hass, dhw.entities));
   const w = r.waterHeater;
-  const plan = isNone(w?.state) ? null : schedules;
+  const plan = planFor(w, schedules);
   return `<div class="zone dhw ${missing ? "missing-sensor" : ""}">
       <div class="zone-head ${w ? "click" : ""}" ${moreInfo(w)}>
         <div>

@@ -525,7 +525,8 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 **Schedules and setpoints**, on the card and the dashboard:
 
 - **The day of the house**: the schedules of all zones and the hot water under each other,
-  coloured by temperature. Pick a day, or drag the line to see another time.
+  coloured by temperature. Pick a day, or drag the line to see another time. The tick at the
+  top of the card hides it, in this browser.
 - Each zone shows its own day and what comes next. A tap on it opens its 7 days: drag a part
   up or down for the temperature, a line sideways for the time, or say it in words
   ("weekdays 21 from 6:30 to 8, else 17"). Copy a day to other days of the room, or the

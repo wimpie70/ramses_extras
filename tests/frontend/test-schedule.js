@@ -268,6 +268,10 @@ const makeHouse = async ({ known = true, config = {}, attic = {}, pulls = true }
       return {};
     },
   };
+  house.set = (id, state) => {
+    house.hass.states[id] = { ...house.hass.states[id], ...state };
+    show(id, {});
+  };
   const card = new (customElements.get('ramses-rf-ui-home-card'))();
   house.card = card;
   // The suite setup mocks the shadow root: use a real element.
@@ -317,7 +321,15 @@ afterEach(() => {
   house?.card.disconnectedCallback();
   house = null;
   document.body.replaceChildren();
-  Object.assign(shared, { drafts: {}, basis: {}, past: [], got: {}, busy: '', message: null });
+  Object.assign(shared, {
+    drafts: {},
+    basis: {},
+    past: [],
+    got: {},
+    shown: true,
+    busy: '',
+    message: null,
+  });
   jest.useRealTimers();
 });
 
@@ -381,6 +393,37 @@ describe('The card', () => {
     await house.press('[data-sch="warm"][data-arg="0.5"]');
     await house.press('[data-sch="send"]');
     expect(house.sent().map(([name]) => name)).toEqual(['ramses_cc.set_zone_schedule']);
+  });
+
+  test('has no less for a zone or hot water whose mode is not known yet', async () => {
+    await open();
+    house.set(ATTIC, { state: 'unknown' });
+    house.set(WATER, { state: 'unknown' });
+    await jest.advanceTimersByTimeAsync(1100);
+    for (const id of [ATTIC, WATER])
+      for (const what of ['open', 'set'])
+        expect(house.root.querySelector(`[data-sch="${what}"][data-arg="${id}"]`)).not.toBeNull();
+    // One that is gone can not be controlled.
+    house.set(ATTIC, { state: 'unavailable' });
+    await jest.advanceTimersByTimeAsync(1100);
+    expect(house.root.querySelector(`[data-arg="${ATTIC}"]`)).toBeNull();
+  });
+
+  test('can hide the day of the house, and keeps the schedule of each zone', async () => {
+    await open();
+    const tick = () => house.root.querySelector('[data-sch="show"]');
+    expect(tick().checked).toBe(true);
+    await house.click('[data-sch="day"][data-arg="6"]');
+
+    await house.click('[data-sch="show"]');
+    expect(tick().checked).toBe(false);
+    expect(house.root.querySelector('.house')).toBeNull();
+    expect(text(house.root, '.sch-next')).toBe('Next 22:30 → 16.5°');
+    expect(localStorage.getItem('ramses_extras.day_of_the_house')).toBe('0');
+
+    await house.click('[data-sch="show"]');
+    expect(house.root.querySelectorAll('.house-name')).toHaveLength(3);
+    expect(localStorage.getItem('ramses_extras.day_of_the_house')).toBe('1');
   });
 
   test('says which schedules could not be read', async () => {
