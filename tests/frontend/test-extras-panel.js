@@ -7,8 +7,138 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
+import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
+import * as simulatorPanelModule from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-contribution.js';
+import * as heatingExampleModule from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/panel-example.js';
+import * as hvacExampleModule from '../../custom_components/ramses_extras/features/hvac_fan_card/www/hvac_fan_card/panel-example.js';
+import * as humidityExampleModule from '../../custom_components/ramses_extras/features/humidity_control/www/humidity_control/panel-example.js';
+import * as co2ExampleModule from '../../custom_components/ramses_extras/features/co2_control/www/co2_control/panel-example.js';
+import * as tempExampleModule from '../../custom_components/ramses_extras/features/temp_control/www/temp_control/panel-example.js';
+import * as sensorExampleModule from '../../custom_components/ramses_extras/features/sensor_control/www/sensor_control/panel-example.js';
+import * as deviceStatusExampleModule from '../../custom_components/ramses_extras/features/device_status_card/www/device_status_card/panel-example.js';
+import * as floorplanExampleModule from '../../custom_components/ramses_extras/features/floorplan_helper/www/floorplan_helper/panel-example.js';
+import * as debuggerExampleModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-example.js';
+import * as simulatorExampleModule from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-example.js';
+import * as helloExampleModule from '../../custom_components/ramses_extras/features/hello_world/www/hello_world/panel-example.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
+const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+const SIMULATOR_PANEL = { feature_id: 'device_simulator', module: 'panel-contribution.js' };
+const CONTROL = {
+  humidity_control: {
+    label: 'Dehumidify',
+    boost_label: 'Humidity boost',
+    switch_template: 'switch.dehumidify_{slug}',
+    active_template: 'binary_sensor.dehumidifying_active_{slug}',
+    trigger_templates: ['binary_sensor.dehumidifying_active_{slug}'],
+    knob_templates: [
+      'number.relative_humidity_minimum_{slug}',
+      'number.relative_humidity_maximum_{slug}',
+    ],
+    knob_kind: 'pct-range',
+  },
+  co2_control: {
+    label: 'CO2 control',
+    boost_label: 'CO2 boost',
+    switch_template: 'switch.co2_control_{slug}',
+    active_template: 'binary_sensor.co2_active_{slug}',
+    trigger_templates: ['sensor.co2_zone_status_{slug}'],
+    knob_templates: ['number.co2_threshold_{slug}'],
+    knob_kind: 'ppm',
+  },
+  temp_control: {
+    label: 'Temp control',
+    boost_label: 'Temperature boost',
+    switch_template: 'switch.temp_control_{slug}',
+    active_template: 'binary_sensor.temp_control_active_{slug}',
+    trigger_templates: ['sensor.temp_control_status_{slug}'],
+    knob_templates: ['select.temp_control_desired_speed_{slug}'],
+    knob_kind: 'select',
+  },
+};
+const panelExample = (feature_id, order, extra = {}) => ({
+  feature_id,
+  module: 'panel-example.js',
+  order,
+  ...(CONTROL[feature_id] ? { ventilation_control: CONTROL[feature_id] } : {}),
+  ...extra,
+});
+const PANEL_EXAMPLES = [
+  panelExample('heating_control', 10),
+  panelExample('hvac_fan_card', 20, { requires_fan: true }),
+  panelExample('humidity_control', 30, { requires_fan: true }),
+  panelExample('co2_control', 40, { requires_fan: true }),
+  panelExample('temp_control', 50, { requires_fan: true }),
+  panelExample('sensor_control', 60, { requires_fan: true }),
+  panelExample('device_status_card', 70),
+  panelExample('floorplan_helper', 80),
+  panelExample('ramses_debugger', 90),
+  panelExample('device_simulator', 100, { turn_on_in_settings: true }),
+  panelExample('hello_world', 110),
+];
+const EXAMPLE_MODULES = {
+  'heating_control/panel-example.js': heatingExampleModule,
+  'hvac_fan_card/panel-example.js': hvacExampleModule,
+  'humidity_control/panel-example.js': humidityExampleModule,
+  'co2_control/panel-example.js': co2ExampleModule,
+  'temp_control/panel-example.js': tempExampleModule,
+  'sensor_control/panel-example.js': sensorExampleModule,
+  'device_status_card/panel-example.js': deviceStatusExampleModule,
+  'floorplan_helper/panel-example.js': floorplanExampleModule,
+  'ramses_debugger/panel-example.js': debuggerExampleModule,
+  'device_simulator/panel-example.js': simulatorExampleModule,
+  'hello_world/panel-example.js': helloExampleModule,
+};
+
+const PANEL_SETTINGS = [
+  {
+    feature_id: 'heating_control',
+    icon: 'M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1 2 2 2 0-3-.5-5 1-8z',
+    needs_change: true,
+    bare: true,
+  },
+  {
+    feature_id: 'ramses_debugger',
+    icon: 'M4 5h16v14H4zM7 9l3 3-3 3M13 15h4',
+    needs_change: true,
+  },
+  {
+    feature_id: 'hvac_fan_card',
+    icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
+  },
+];
+
+/** Give the panel the contribution module the backend manifest points to. */
+const useDebuggerContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'ramses_debugger/panel-contribution.js': debuggerPanelModule,
+    },
+  };
+};
+/** Give the panel the simulator contribution module. */
+const useSimulatorContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'device_simulator/panel-contribution.js': simulatorPanelModule,
+    },
+  };
+};
+/** Give the panel the feature-owned example modules. */
+const useExampleModules = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      ...EXAMPLE_MODULES,
+    },
+  };
+};
+
 const [CTL, CTL2, FAN, FAN2, FAN3] = [
   '01:145038',
   '01:223344',
@@ -184,7 +314,12 @@ beforeEach(() => {
     device_names: {},
     zone_device_types: [],
     faked_restorable: [],
+    panel_contributions: [DEBUGGER_PANEL],
+    panel_settings: PANEL_SETTINGS,
+    panel_examples: PANEL_EXAMPLES,
   };
+  useDebuggerContribution();
+  useExampleModules();
   scan = {
     scan_enabled: true,
     accepted: { hgi: true, controller: true },
@@ -1169,6 +1304,29 @@ describe('The features that are off', () => {
     expect(tick()).toBeNull();
   });
 
+  test('are not loaded while they are hidden', async () => {
+    setFeatures('heating_control');
+    window.localStorage.setItem('ramses_cc.examples', '0');
+    const key = 'hvac_fan_card/panel-example.js';
+    const module = window.ramsesExtras.featureModules[key];
+    let reads = 0;
+    Object.defineProperty(window.ramsesExtras.featureModules, key, {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return module;
+      },
+    });
+
+    await open();
+    onlyTheTick();
+    expect(reads).toBe(0);
+
+    await setTick(true);
+    expect(reads).toBeGreaterThan(0);
+    expect(example('hvac_fan_card').querySelector('.example-page')).not.toBeNull();
+  });
+
   test('are not there when all are on', async () => {
     setFeatures(...Object.keys(NAMES));
     await open();
@@ -1373,7 +1531,7 @@ describe('What is a small screen', () => {
 describe('The debugger', () => {
   // Stand-ins for the cards of the ramses_debugger feature.
   const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
-  const card = () => $('#debug-slot').firstElementChild;
+  const card = () => $('#feature-slot').firstElementChild;
   const tab = (name) => $(`nav:not(.parts) [data-tab="${name}"]`);
   let made;
   let known;
@@ -1410,6 +1568,26 @@ describe('The debugger', () => {
     expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation']);
     expect(parts()).toEqual(['Overview', 'Devices', 'Heating', 'Ventilation']);
     expect(made).toEqual([]);
+  });
+
+  test('a contribution that cannot be loaded keeps a box with the error', async () => {
+    window.ramsesExtras.featureModules['ramses_debugger/panel-contribution.js'] = {};
+    tree.features = [
+      {
+        id: 'ramses_debugger',
+        name: 'Ramses Debugger',
+        description: 'Debug the log',
+        enabled: true,
+      },
+    ];
+
+    await open();
+
+    expect(parts()).toEqual(['Overview', 'Devices', 'Heating', 'Ventilation']);
+    expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation', 'Ramses Debugger']);
+    expect(rows('Ramses Debugger')).toEqual([['Panel contribution', 'could not be loaded', 'bad']]);
+    expect(box('Ramses Debugger').tagName).toBe('DIV');
+    expect(box('Ramses Debugger').dataset.tab).toBeUndefined();
   });
 
   test('has a box and a tab when it is on', async () => {
@@ -1505,12 +1683,12 @@ describe('The debugger', () => {
   test('a refresh changes the counts, and leaves the card where it is', async () => {
     await open();
     await click(box('Debugger'));
-    const slot = $('#debug-slot');
+    const slot = $('#feature-slot');
     const shown = card();
     tree.debugger = { errors: 1, warnings: 0, messages: 18350 };
     scan.devices.push({ device_id: '04:000003', status: 'new' });
     await wait(31_000);
-    expect($('#debug-slot')).toBe(slot);
+    expect($('#feature-slot')).toBe(slot);
     expect(card()).toBe(shown);
     // Both rows of tabs.
     expect($('.parts [data-tab="log"] .missing-count').textContent).toBe('1');
@@ -1520,7 +1698,7 @@ describe('The debugger', () => {
     await click(tab('traffic'));
     expect(card().id).toBe('ramses-traffic-analyser');
     await click($('.parts [data-tab="ventilation"]'));
-    expect($('#debug-slot')).toBeNull();
+    expect($('#feature-slot')).toBeNull();
   });
 
   test('is left for the overview when it is turned off', async () => {
@@ -1528,7 +1706,7 @@ describe('The debugger', () => {
     await click(box('Debugger'));
     tree.debugger = null;
     await wait(31_000);
-    expect($('#debug-slot')).toBeNull();
+    expect($('#feature-slot')).toBeNull();
     expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation']);
   });
 
@@ -1559,14 +1737,14 @@ describe('The debugger', () => {
     await click(box('Debugger'));
     // A real import of a file that is not there: that takes real time.
     jest.useRealTimers();
-    for (let i = 0; i < 100 && panel._debugLoads.log !== null; i += 1)
+    for (let i = 0; i < 100 && panel._contributionLoads.log !== null; i += 1)
       await new Promise((r) => {
         setTimeout(r, 10);
       });
-    expect(words($('#debug-slot'))).toBe('This page of the debugger could not be loaded.');
+    expect(words($('#feature-slot'))).toBe('This page of the debugger could not be loaded.');
     expect(made).toEqual([]);
     // Free for the next try.
-    expect(panel._debugLoads.log).toBeNull();
+    expect(panel._contributionLoads.log).toBeNull();
 
     jest.useFakeTimers();
     known = new Set(CARDS);
@@ -1579,11 +1757,11 @@ describe('The debugger', () => {
     known.delete('ramses-log-explorer');
     await open();
     let loaded;
-    panel._debugLoads.log = new Promise((resolve) => {
+    panel._contributionLoads.log = new Promise((resolve) => {
       loaded = resolve;
     });
     await click(box('Debugger'));
-    expect(words($('#debug-slot'))).toBe('Loading…');
+    expect(words($('#feature-slot'))).toBe('Loading…');
     await click(tab('traffic'));
     known.add('ramses-log-explorer');
     loaded();
@@ -1594,10 +1772,90 @@ describe('The debugger', () => {
 
   test('its cards believe that it is on when the browser has an old list', async () => {
     window.ramsesExtras = { features: { ramses_debugger: false, hvac_fan_card: false } };
+    useDebuggerContribution();
     await open();
     expect(window.ramsesExtras.features.ramses_debugger).toBe(false);
     await click(box('Debugger'));
     expect(window.ramsesExtras.features).toEqual({ ramses_debugger: true, hvac_fan_card: false });
+  });
+});
+
+describe('The Device Simulator contribution', () => {
+  let create;
+  let defaultGet;
+  let made;
+
+  beforeEach(() => {
+    made = [];
+    defaultGet = customElements.get.getMockImplementation();
+    customElements.get.mockImplementation((name) =>
+      name === 'device-simulator-card' ? class {} : defaultGet(name)
+    );
+    const real = document.createElement.bind(document);
+    create = jest.spyOn(document, 'createElement').mockImplementation((name) => {
+      if (name !== 'device-simulator-card') return real(name);
+      const el = real('div');
+      el.id = name;
+      el.getDefaultConfig = () => ({});
+      el.setConfig = jest.fn();
+      made.push(el);
+      return el;
+    });
+    tree.panel_contributions = [SIMULATOR_PANEL];
+    useSimulatorContribution();
+  });
+
+  afterEach(() => {
+    customElements.get.mockImplementation(defaultGet);
+    create.mockRestore();
+  });
+
+  test('its overview box does not fall back to gateway rows', async () => {
+    await open();
+    expect(rows('Simulator')).toEqual([]);
+  });
+
+  test('a contribution with one page does not repeat it as a second tab level', async () => {
+    const part = simulatorPanelModule.panelContribution.parts[0];
+    window.ramsesExtras.featureModules['device_simulator/panel-contribution.js'] = {
+      panelContribution: {
+        ...simulatorPanelModule.panelContribution,
+        parts: [{ ...part, pages: [part.pages[0]] }],
+      },
+    };
+    await open();
+    expect(parts().at(-1)).toBe('Simulator');
+
+    await click(box('Simulator'));
+    expect(inner()).toEqual([]);
+    expect($('#feature-slot').firstElementChild.id).toBe('device-simulator-card');
+  });
+
+  test('shares one configured workspace card across its shell pages', async () => {
+    await open();
+    await click(box('Simulator'));
+    expect(inner()).toEqual([
+      'simulator-profiles',
+      'simulator-scenarios',
+      'simulator-options',
+      'simulator-devices',
+      'simulator-events',
+    ]);
+    expect(innerNames()).toEqual(['Profiles', 'Scenarios', 'Options', 'Devices', 'Events']);
+    expect(made.length).toBe(1);
+    expect(made[0].setConfig).toHaveBeenLastCalledWith({
+      simulator_tab: 'profiles',
+      hide_tabs: true,
+    });
+
+    const tab = (name) => $(`nav:not(.parts) [data-tab="${name}"]`);
+    await click(tab('simulator-scenarios'));
+    expect($('#feature-slot').firstElementChild).toBe(made[0]);
+    expect(made.length).toBe(1);
+    expect(made[0].setConfig).toHaveBeenLastCalledWith({
+      simulator_tab: 'scenarios',
+      hide_tabs: true,
+    });
   });
 });
 

@@ -561,8 +561,14 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "has_switches": False,
     "services_module": "services",
     "websocket_commands_module": "websocket_commands",
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 100,
+        "turn_on_in_settings": True,
+    },
     "websocket_commands": DEVICE_SIMULATOR_WEBSOCKET_COMMANDS,
     "card_configs": DEVICE_SIMULATOR_CARD_CONFIGS,
+    "panel_contribution": {"module": "panel-contribution.js"},
 }
 
 __all__ = [

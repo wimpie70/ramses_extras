@@ -1574,6 +1574,192 @@ Instead of registering every custom card individually with Home Assistant, the i
 - **Framework Helpers**: Reusable JavaScript utilities (validation, translations, services) are shared across all cards.
 - **Real-time Updates**: WebSocket APIs and message listeners for immediate updates.
 
+### Unified Panel Feature Contributions
+
+The unified `ramses_rf_ui` panel is a shell, not the owner of feature UI.
+It owns panel registration, routing and browser history, lazy-loading
+lifecycle, shared topology fetching, refresh policy, error isolation, and the
+generic Home Assistant options-flow host. A feature owns the meaning and
+presentation of the parts it contributes.
+
+A feature declares its small panel entry module in `FEATURE_DEFINITION`:
+
+```python
+FEATURE_DEFINITION = {
+    # ...
+    "panel_contribution": {"module": "panel-contribution.js"},
+}
+```
+
+The module name must be a simple `.js` filename in that feature's deployed
+`www/<feature>/` directory. The backend registry validates the declaration and
+exposes only enabled features as `panel_contributions` in the systems-tree
+payload. It deliberately exposes a manifest, not feature implementation
+details.
+
+The deployed module exports either one declarative object or a factory for
+one. The factory receives a feature-local translator and is used when labels
+must follow the Home Assistant language:
+
+```javascript
+export const createPanelContribution = ({ t }) => ({
+  featureId: "example_feature",
+  parts: [
+    {
+      id: "example",
+      name: "Example",
+      color: "#78909c",
+      icon: "M4 5h16v14H4z",
+      visible: (tree) => true,
+      badge: (tree) => "",
+      overviewRows: (hass, tree) => [],
+      overviewBackground: (hass) => "",
+      settingsTab: "example-settings",
+      settingsSection: "feature_example_feature",
+      pages: [
+        {
+          id: "example-log",
+          name: "Log",
+          element: "example-log-explorer",
+          module: "example-log-explorer.js",
+          badge: (tree) => "",
+        },
+      ],
+    },
+  ],
+});
+```
+
+A module without translated labels may instead export the object directly as
+`panelContribution`.
+
+Contract rules:
+
+- `featureId` must equal the feature id. Part and tab ids use lowercase
+  letters, digits and dashes, and must be unique in the panel. A feature
+  settings tab ends in `-settings`.
+- The contribution module stays small and synchronous to import. Heavy card
+  or editor modules are loaded later through each tab's `module`; do not
+  perform Home Assistant calls or start timers while the contribution module
+  is imported.
+- `visible`, `badge`, `overviewRows` and `overviewBackground` are optional,
+  synchronous and free of side effects. `overviewRows` returns overview rows
+  as `[label, value, look]`. Text fields are plain text; only HTML-producing
+  render hooks such as `badge` and `overviewBackground` may return markup.
+- Every tab names the custom element it uses and the simple `.js` module that
+  registers that element. The shell imports the module only when the page is
+  opened, creates/reuses the element, supplies `hass`, and keeps the element
+  alive across redraws so feature state is not lost.
+- A page may declare a static `config` object that is merged into the card
+  configuration. Pages with the same feature-local `shared` key reuse one
+  card instance while receiving their own configuration; this is for one
+  stateful feature workspace with several shell-owned pages. The feature card
+  decides how it applies that configuration.
+- A part with one page does not get a second navigation row: its main panel
+  tab already opens that page. Page-level badges for such contributions
+  belong on the part instead.
+- `settingsTab` and `settingsSection` only say which feature-owned options
+  section the gear opens. The shell still hosts the standard options flow;
+  richer feature-owned configuration editors can later use the same
+  contribution boundary.
+- Feature modules must not import panel-shell internals. Reusable primitives
+  belong in framework frontend helpers or in the shell's documented
+  contribution loader. Feature-specific rendering, labels, examples,
+  translations and websocket behaviour belong in the feature.
+- Panel contribution translations live in the feature's deployed
+  `translations/<language>.json` files. The shell's contribution loader
+  fetches the selected language first and English as fallback, then passes
+  the translator to `createPanelContribution`.
+- The shell validates declarations and isolates load, validation and render
+  hook errors so one broken feature contribution cannot prevent the rest of
+  the panel from loading.
+
+`ramses_debugger` is the pilot implementation of this contract. Its panel
+module declares the debugger part and tabs; its explorer/analyser modules stay
+feature-owned and are imported lazily only when opened.
+
+Feature-owned panel metadata uses the same boundary:
+
+- `panel_settings` declares presentation metadata for the feature's options
+  section (`icon`, and optional shell hints such as `needs_change` and
+  `bare`). It is presentation-only, so the backend reads it for available
+  features even when the feature itself is disabled. The shell must not
+  hardcode feature icons or settings behaviour.
+- `ventilation_control` declares how a ventilation control feature appears
+  in the shared fan summary: its label, boost label, switch/active entity
+  templates, trigger templates, knob templates, knob kind and knob title.
+  The backend resolves those templates per fan and sends them as data; the
+  shared renderer does not hardcode control-feature entity names or labels.
+  When a control posts fan-speed demands belonging to an area, it exposes
+  that linkage as demand metadata (`trigger_area_id`, or `trigger_area_ids`
+  for several). The shell consumes those metadata keys as data and does not
+  parse feature-specific `source_id` encodings.
+- `ventilation_areas` declares a feature-owned provider for area rows in
+  the shared fan summary. The provider receives `hass` and the fan id and
+  returns area dictionaries tagged with `feature_id`. The declaration may
+  also provide `label` and `set_enabled_command`; without that command the
+  shell renders no enable/disable control for the feature's areas and does
+  not invent a websocket command.
+- `ventilation_card` declares the detailed fan card contract (`element` and
+  deployed module). The backend selects the first enabled declaration and
+  exposes it as `ventilation_card`; the shell loads that manifest instead of
+  hardcoding a card feature, element or module.
+- `systems_tree_provider` declares a feature-owned callable that returns a
+  mapping merged into the systems tree. The shell invokes it only while the
+  feature is enabled and isolates provider failures. The optional
+  `systems_tree_disabled` mapping is merged while the feature is disabled,
+  for feature-owned visibility keys that must become explicitly false rather
+  than merely absent. This is for compact cross-panel status such as the
+  debugger counts or heating-page visibility; large domain models should
+  remain behind feature websocket commands or lazy panel pages.
+- `panel_assets` declares versioned JavaScript assets that the always-on RF
+  UI shell must add to Home Assistant while the feature and the named option
+  are enabled. The shell owns registration lifecycle and cache busting; the
+  feature owns which assets exist and which options control them. Heating's
+  dashboard card and dashboard strategy use this boundary. The shared
+  heating topology renderer remains shell infrastructure until the heating
+  feature grows its real control/UI implementation.
+- `panel_example` declares the feature-owned overview example shown while
+  the feature is disabled:
+
+  ```python
+  "panel_example": {
+      "module": "panel-example.js",
+      "order": 30,
+      "requires_fan": True,
+      "turn_on_in_settings": False,
+  },
+  ```
+
+  `module` follows the same simple-filename rule as a panel contribution.
+  `order` only sorts the examples. `requires_fan` lets the shell show the
+  generic “needs a fan” hint when no fan is present, and
+  `turn_on_in_settings` means the feature's enablement needs choices that
+  the shell cannot make itself. The backend reads these presentation-only
+  manifests for all available features, including disabled ones, and exposes
+  them as `panel_examples` in the systems tree. When the feature also has a
+  `ventilation_control` declaration, that declaration travels with the
+  example manifest so example ventilation rows use the same feature-owned
+  labels and entity templates as real ventilation rows.
+
+The deployed example module exports `createOverviewExample(support)` (or a
+direct `overviewExample` function/object). The factory receives shell-owned
+fixture and drawing helpers: the made-up house, `hassOf`, `renderHome`,
+`renderVentilation`, `fanWith`, `drives`, and small markup/artwork helpers.
+It returns the page renderer. The feature module chooses and composes those
+primitives; it does not import panel-shell internals. The shell imports the
+module lazily only when examples are visible, validates the renderer, and
+isolates failures so one broken example does not break the overview. Core
+shell boxes may use shell-owned background artwork; backgrounds of
+feature-contributed boxes belong in that feature's `overviewBackground`
+contribution hook.
+
+These declarations are data contracts, not panel-shell imports. They let the
+shell render shared layout while the feature keeps ownership of its meaning,
+entities and labels. A structural guardrail test scans the RF UI shell for
+switchable feature-id literals; new feature behaviour must be added through
+these contracts rather than by naming the feature in shell code.
+
 ### Base Card Pattern (RamsesBaseCard)`)
 
 All Ramses Extras Lovelace cards extend the shared base class:

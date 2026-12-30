@@ -136,6 +136,9 @@ class TestRamsesDebuggerConst:
         assert "device_entity_mapping" in FEATURE_DEFINITION
         assert "websocket_commands" in FEATURE_DEFINITION
         assert "card_configs" in FEATURE_DEFINITION
+        assert FEATURE_DEFINITION["panel_contribution"] == {
+            "module": "panel-contribution.js"
+        }
         assert "required_entities" in FEATURE_DEFINITION
 
         # Check card_configs is set to first card

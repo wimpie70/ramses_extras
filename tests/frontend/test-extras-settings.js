@@ -12,6 +12,7 @@ import { readFileSync } from 'fs';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
+import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
 
 const { options: TEXTS } = JSON.parse(
   readFileSync(
@@ -20,6 +21,46 @@ const { options: TEXTS } = JSON.parse(
   )
 );
 const WS = 'ramses_extras/ramses_rf_ui';
+const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+const PANEL_SETTINGS = [
+  {
+    feature_id: 'heating_control',
+    icon: 'M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1 2 2 2 0-3-.5-5 1-8z',
+    needs_change: true,
+    bare: true,
+  },
+  {
+    feature_id: 'ramses_debugger',
+    icon: 'M4 5h16v14H4zM7 9l3 3-3 3M13 15h4',
+    needs_change: true,
+  },
+  {
+    feature_id: 'hvac_fan_card',
+    icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
+  },
+];
+const PANEL_EXAMPLES = [
+  { feature_id: 'hvac_fan_card', module: 'panel-example.js', order: 20 },
+  { feature_id: 'ramses_debugger', module: 'panel-example.js', order: 90 },
+  {
+    feature_id: 'device_simulator',
+    module: 'panel-example.js',
+    order: 100,
+    turn_on_in_settings: true,
+  },
+  { feature_id: 'heating_control', module: 'panel-example.js', order: 10 },
+];
+
+/** Give the panel the contribution module the backend manifest points to. */
+const useDebuggerContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'ramses_debugger/panel-contribution.js': debuggerPanelModule,
+    },
+  };
+};
 const POLL = 'ramses_debugger_default_poll_ms';
 const DEBUGGER = 'Ramses Debugger';
 const FEATURES = 'Enable/Disable Features';
@@ -279,7 +320,11 @@ beforeEach(() => {
     device_names: {},
     zone_device_types: [],
     debugger: { errors: 0, warnings: 0, messages: 12 },
+    panel_contributions: [DEBUGGER_PANEL],
+    panel_settings: PANEL_SETTINGS,
+    panel_examples: PANEL_EXAMPLES,
   };
+  useDebuggerContribution();
   saved = { log_level: 'info', path: '/config/home-assistant.log', [POLL]: 1000 };
   on = new Set(['hvac_fan_card', 'ramses_debugger', 'heating_control']);
   modified = 100;
@@ -1278,7 +1323,7 @@ describe('The gear in the debugger', () => {
 
     await click(gear());
     expect(window.location.hash).toBe('#traffic');
-    expect($('#debug-slot')).not.toBeNull();
+    expect($('#feature-slot')).not.toBeNull();
     panel.disconnectedCallback();
     await wait();
     expect(flows.size).toBe(0);
@@ -1302,7 +1347,7 @@ describe('The gear in the debugger', () => {
     await click(gear());
     expect($$('.nav-item')).toEqual([]);
     await goBack();
-    expect($('#debug-slot')).not.toBeNull();
+    expect($('#feature-slot')).not.toBeNull();
     await goBack();
     expect(labels()).toContain(FEATURES);
     await goBack(2);
@@ -1378,7 +1423,7 @@ describe('The gear in the debugger', () => {
     expect($('.settings-back')).toBeNull();
     expect(words($('h1'))).toBe('Debugger');
     await goBack();
-    expect($('#debug-slot')).not.toBeNull();
+    expect($('#feature-slot')).not.toBeNull();
 
     // From the overview: the list first.
     await click($('#to-overview'));

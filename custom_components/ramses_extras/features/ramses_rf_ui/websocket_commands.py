@@ -50,6 +50,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 import probatio
@@ -64,14 +65,11 @@ from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 from ...const import (
     ALWAYS_ON_FEATURES,
     AVAILABLE_FEATURES,
-    FEATURE_ID_HEATING_CONTROL,
-    OPT_HEATING_PAGE,
 )
 from ...const import DOMAIN as EXTRAS_DOMAIN
+from ...extras_registry import extras_registry
 from ...feature_utils import get_enabled_features_dict
-from ...framework.helpers.config.model import get_sensor_control_device_section
 from ...framework.helpers.fan_speed_arbiter import FanSpeedArbiter
-from ..sensor_control.resolver import SensorControlResolver
 from .accept_gate import (
     ACCEPTED,
     CONTROLLER_PREFIXES,
@@ -96,7 +94,6 @@ from .cc import (
     scan_manager,
 )
 from .const import LOST, SZ_DEVICE_COMMENTS
-from .debugger_status import DEBUGGER_FEATURE_ID, debugger_status
 from .faking import (
     DHW_INDEX,
     KINDS,
@@ -392,7 +389,6 @@ def ws_systems_tree(
             )
         layout.mark_tree(tree, schema)
     enabled = _enabled_features(hass)
-    tree["heating_enabled"] = _heating_page_on(hass, enabled)
     tree["features"] = [
         {
             "id": feature_id,
@@ -404,13 +400,26 @@ def ws_systems_tree(
         if feature_id not in ALWAYS_ON_FEATURES
     ]
     _enrich_ventilation(hass, tree, enabled)
-    # None when it is off: then nothing of it is shown. Without its counts
-    # it still is.
-    tree["debugger"] = (
-        _safe(lambda: debugger_status(hass.data)) or {}
-        if enabled.get(DEBUGGER_FEATURE_ID)
-        else None
-    )
+    for declaration in extras_registry.get_systems_tree_providers():
+        feature_id = declaration.get("feature_id")
+        if not feature_id:
+            continue
+        if not enabled.get(feature_id):
+            disabled = declaration.get("disabled")
+            if isinstance(disabled, Mapping):
+                tree.update(disabled)
+            continue
+        contribution = _safe(partial(declaration["provider"], hass))
+        if isinstance(contribution, Mapping):
+            tree.update(contribution)
+    panel_contributions = []
+    for contribution in extras_registry.get_panel_contributions():
+        feature_id = contribution.get("feature_id")
+        if feature_id and enabled.get(feature_id):
+            panel_contributions.append(contribution)
+    tree["panel_contributions"] = panel_contributions
+    tree["panel_settings"] = extras_registry.get_panel_settings()
+    tree["panel_examples"] = extras_registry.get_panel_examples()
     tree["zone_classes"] = [
         {"class": key, "name": name} for key, name in ZONE_CLASSES.items()
     ]
@@ -429,40 +438,60 @@ def ws_systems_tree(
     connection.send_result(msg["id"], tree)
 
 
-_EXTRAS_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
+_SHARED_FAN_ENTITY_TEMPLATES: Final[tuple[str, ...]] = (
     "sensor.indoor_absolute_humidity_{slug}",
     "sensor.outdoor_absolute_humidity_{slug}",
     "sensor.fan_control_mode_{slug}",
     "binary_sensor.transport_state_{slug}",
-    "switch.dehumidify_{slug}",
-    "binary_sensor.dehumidifying_active_{slug}",
-    "switch.co2_control_{slug}",
-    "binary_sensor.co2_active_{slug}",
-    "sensor.co2_zone_status_{slug}",
-    "switch.temp_control_{slug}",
-    "binary_sensor.temp_control_active_{slug}",
-    "sensor.temp_control_status_{slug}",
-    # The knobs of the control rows: the day-to-day settings next to
-    # their toggles. Deeper tuning stays in the fan card's settings.
-    "number.relative_humidity_minimum_{slug}",
-    "number.relative_humidity_maximum_{slug}",
-    "number.co2_threshold_{slug}",
-    "select.temp_control_desired_speed_{slug}",
 )
+
+
+def _control_templates(control: Mapping[str, Any]) -> list[str]:
+    """Return every entity template a ventilation control contributes."""
+    templates = [
+        control.get("switch_template"),
+        control.get("active_template"),
+    ]
+    for key in ("knob_templates", "trigger_templates"):
+        value = control.get(key, [])
+        if isinstance(value, list):
+            templates.extend(value)
+    return [template for template in templates if isinstance(template, str)]
+
+
+def _fan_control_row(control: Mapping[str, Any], slug: str) -> dict[str, Any]:
+    """Resolve a feature-owned ventilation control declaration for one fan."""
+
+    def resolve(template: Any) -> str | None:
+        return template.format(slug=slug) if isinstance(template, str) else None
+
+    def resolve_list(key: str) -> list[str]:
+        templates = control.get(key, [])
+        if not isinstance(templates, list):
+            return []
+        return [
+            template.format(slug=slug)
+            for template in templates
+            if isinstance(template, str)
+        ]
+
+    return {
+        "feature_id": control["feature_id"],
+        "label": control["label"],
+        "boost_label": control.get("boost_label", control["label"]),
+        "switch_prefix": resolve(control.get("switch_template")),
+        "active_prefix": resolve(control.get("active_template")),
+        "trigger_prefixes": resolve_list("trigger_templates"),
+        "knob_prefixes": resolve_list("knob_templates"),
+        "knob_kind": control.get("knob_kind"),
+        "knob_title": control.get("knob_title"),
+    }
 
 
 def _enabled_features(hass: HomeAssistant) -> Mapping[str, Any]:
     """Return which features of Ramses Extras are on."""
     enabled = _safe(lambda: get_enabled_features_dict(hass))
     return enabled if isinstance(enabled, Mapping) else {}
-
-
-def _heating_page_on(hass: HomeAssistant, enabled: Mapping[str, Any]) -> bool:
-    """Return whether the panel has the heating: the feature and its page."""
-    if not enabled.get(FEATURE_ID_HEATING_CONTROL):
-        return False
-    entry = hass.data.get(EXTRAS_DOMAIN, {}).get("config_entry")
-    return entry is None or bool(entry.options.get(OPT_HEATING_PAGE, True))
 
 
 def _enrich_ventilation(
@@ -473,7 +502,16 @@ def _enrich_ventilation(
     domain_data = (
         hass_data.get(EXTRAS_DOMAIN, {}) if isinstance(hass_data, Mapping) else {}
     )
-    tree["hvac_fan_card_enabled"] = bool(enabled.get("hvac_fan_card"))
+    card = next(
+        (
+            card
+            for card in extras_registry.get_ventilation_cards()
+            if enabled.get(card["feature_id"])
+        ),
+        None,
+    )
+    if card is not None:
+        tree["ventilation_card"] = card.copy()
 
     ventilation = tree.get("ventilation")
     if not isinstance(ventilation, list) or not ventilation:
@@ -486,58 +524,54 @@ def _enrich_ventilation(
         if isinstance(domain_data, Mapping)
         else None
     )
-    resolver = (
-        SensorControlResolver(hass)
-        if isinstance(hass_data, Mapping) and EXTRAS_DOMAIN in hass_data
-        else None
-    )
+    area_providers = [
+        provider
+        for provider in extras_registry.get_ventilation_area_providers()
+        if enabled.get(provider["feature_id"])
+    ]
 
+    controls = [
+        control
+        for control in extras_registry.get_ventilation_controls()
+        if isinstance(control.get("feature_id"), str)
+        and enabled.get(control["feature_id"])
+    ]
     for fan in ventilation:
         fan_id = str(fan["id"])
         slug = fan_id.replace(":", "_").lower()
+        fan["control_rows"] = [_fan_control_row(control, slug) for control in controls]
         if callable(get_state):
+            templates = list(_SHARED_FAN_ENTITY_TEMPLATES)
+            for control in controls:
+                templates.extend(_control_templates(control))
             extra_ids = [
                 eid
-                for tpl in _EXTRAS_FAN_ENTITY_TEMPLATES
+                for tpl in templates
                 if get_state(eid := tpl.format(slug=slug)) is not None
             ]
             if extra_ids:
                 fan["entities"] = sorted({*fan["entities"], *extra_ids})
 
-        if resolver is not None:
-            fan["areas"] = _resolve_fan_areas(resolver, fan_id)
+        if area_providers:
+            fan["area_controls"] = [
+                {
+                    key: provider[key]
+                    for key in ("feature_id", "label", "set_enabled_command")
+                    if isinstance(provider.get(key), str)
+                }
+                for provider in area_providers
+            ]
+            fan["areas"] = [
+                {**area, "feature_id": provider["feature_id"]}
+                for provider in area_providers
+                for areas in [_safe(partial(provider["provider"], hass, fan_id))]
+                if isinstance(areas, list)
+                for area in areas
+                if isinstance(area, Mapping)
+            ]
 
         if isinstance(arbiter, FanSpeedArbiter):
             fan["control"] = arbiter.get_device_debug_state(fan_id)
-
-
-def _resolve_fan_areas(
-    resolver: SensorControlResolver, fan_id: str
-) -> list[dict[str, Any]]:
-    """Return the resolved area sensors for a fan, or an empty list."""
-    raw_cfg = _safe(lambda: resolver._get_sensor_control_config(fan_id))
-    if not isinstance(raw_cfg, Mapping):
-        return []
-    sec = get_sensor_control_device_section(dict(raw_cfg), fan_id)
-    area_items = sec.get("area_sensors", [])
-    raw_areas = _safe(lambda: resolver._resolve_area_sensors(area_items))
-    if not isinstance(raw_areas, list):
-        return []
-    return [
-        {
-            "area_id": a.get("area_id"),
-            "source_id": a.get("source_id"),
-            "label": a.get("label"),
-            "enabled": bool(a.get("enabled", True)),
-            "temperature_entity": a.get("temperature_entity"),
-            "humidity_entity": a.get("humidity_entity"),
-            "area_co2_enabled": bool(a.get("area_co2_enabled", False)),
-            "co2_entity": a.get("co2_entity"),
-            **({"zone_id": a["zone_id"]} if a.get("zone_id") else {}),
-        }
-        for a in raw_areas
-        if isinstance(a, Mapping)
-    ]
 
 
 @websocket_api.websocket_command({probatio.Required("type"): WS_GATEWAY_PACKETS})

@@ -123,6 +123,10 @@ FEATURE_DEFINITION = {
     "switch_configs": HELLO_WORLD_SWITCH_CONFIGS,
     "boolean_configs": HELLO_WORLD_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": HELLO_WORLD_DEVICE_ENTITY_MAPPING,
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 110,
+    },
     "websocket_commands": HELLO_WORLD_WEBSOCKET_COMMANDS,
     "entity_mappings": {
         "switch_state": "switch.hello_world_switch_{device_id}",

@@ -2449,6 +2449,7 @@ class TestHumidityOverrun:
         assert kwargs["reason"] == "humidity_overrun"
         assert kwargs["priority"] == 10
         assert kwargs["source_id"] == "humidity_overrun:indoor"
+        assert kwargs["metadata"]["trigger_area_id"] == "indoor"
         # The boost demand slot is cleared exactly once (per-area slots do
         # not overwrite it); the neutral clear path must not run again.
         assert self.fan_speed_arbiter.async_clear_demand.call_count == 1
@@ -2813,8 +2814,16 @@ class TestHumidityOverrun:
         assert len(calls) == 2
         by_source = {c.kwargs["source_id"]: c.kwargs for c in calls}
         assert by_source["humidity_overrun:bathroom"]["requested_speed"] == "fan_low"
+        assert (
+            by_source["humidity_overrun:bathroom"]["metadata"]["trigger_area_id"]
+            == "bathroom"
+        )
         # kitchen has no override — device entity defaults apply
         assert by_source["humidity_overrun:kitchen"]["requested_speed"] == "fan_medium"
+        assert (
+            by_source["humidity_overrun:kitchen"]["metadata"]["trigger_area_id"]
+            == "kitchen"
+        )
         state = self.manager._overrun_states[device_id]
         assert state["bathroom"]["minutes"] == 30.0
         assert state["bathroom"]["minutes_source"] == "area"

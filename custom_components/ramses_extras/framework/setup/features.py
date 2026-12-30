@@ -51,7 +51,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
 
-from ...const import DOMAIN
+from ...const import AVAILABLE_FEATURES, DOMAIN
 from ...feature_utils import get_enabled_feature_names
 
 # Platforms forwarded on setup AND unloaded on unload — keep this as
@@ -161,6 +161,10 @@ async def load_feature_definitions_and_platforms(
     )
 
     await asyncio.to_thread(extras_registry.load_all_features, enabled_feature_names)
+    await asyncio.to_thread(
+        extras_registry.load_panel_settings_metadata,
+        list(AVAILABLE_FEATURES),
+    )
 
     # Register websocket commands as early as possible after feature metadata
     # is loaded so startup card probes (get_cards_enabled) can succeed sooner.

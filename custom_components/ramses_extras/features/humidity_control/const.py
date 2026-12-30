@@ -230,6 +230,27 @@ FEATURE_DEFINITION = {
     "select_configs": HUMIDITY_SELECT_CONFIGS,
     "boolean_configs": HUMIDITY_BOOLEAN_CONFIGS,
     "device_entity_mapping": HUMIDITY_DEVICE_ENTITY_MAPPING,
+    "ventilation_control": {
+        "label": "Dehumidify",
+        "boost_label": "Humidity boost",
+        "switch_template": "switch.dehumidify_{slug}",
+        "active_template": "binary_sensor.dehumidifying_active_{slug}",
+        "trigger_templates": ["binary_sensor.dehumidifying_active_{slug}"],
+        "knob_templates": [
+            "number.relative_humidity_minimum_{slug}",
+            "number.relative_humidity_maximum_{slug}",
+        ],
+        "knob_title": "Humidity range — open to adjust (minimum, then maximum)",
+        "knob_kind": "pct-range",
+    },
+    "panel_settings": {
+        "icon": "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
+    },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 30,
+        "requires_fan": True,
+    },
     "websocket_commands": HUMIDITY_CONTROL_WEBSOCKET_COMMANDS,
     "required_entities": {  # created/owned by self
         "number": [

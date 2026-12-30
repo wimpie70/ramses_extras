@@ -21,6 +21,14 @@ class RamsesEntityRegistry:
         self._device_mappings: dict[str, dict[str, Any]] = {}
         self._card_configs: dict[str, dict[str, dict[str, Any]]] = {}
         self._websocket_commands: dict[str, dict[str, str]] = {}
+        self._panel_contributions: dict[str, dict[str, str]] = {}
+        self._ventilation_controls: dict[str, dict[str, Any]] = {}
+        self._ventilation_area_providers: dict[str, dict[str, Any]] = {}
+        self._ventilation_cards: dict[str, dict[str, str]] = {}
+        self._systems_tree_providers: dict[str, dict[str, Any]] = {}
+        self._panel_assets: dict[str, list[dict[str, str]]] = {}
+        self._panel_settings: dict[str, dict[str, Any]] = {}
+        self._panel_examples: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._loaded_features: set[str] = set()
 
@@ -102,6 +110,56 @@ class RamsesEntityRegistry:
         """Register WebSocket command metadata for a feature."""
         with self._lock:
             self._websocket_commands[feature_name] = dict(commands)
+
+    @staticmethod
+    def _systems_tree_declaration(
+        feature_name: str, feature_definition: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Validate and normalize a systems-tree provider declaration."""
+        provider = feature_definition.get("systems_tree_provider")
+        if callable(provider):
+            disabled = feature_definition.get("systems_tree_disabled", {})
+            return {
+                "feature_id": feature_name,
+                "provider": provider,
+                "disabled": dict(disabled) if isinstance(disabled, dict) else {},
+            }
+        if provider is not None:
+            _LOGGER.warning(
+                "Feature '%s' has an invalid systems tree provider", feature_name
+            )
+        return None
+
+    @staticmethod
+    def _valid_panel_assets(
+        feature_name: str, panel_assets: Any
+    ) -> list[dict[str, str]]:
+        """Validate and normalize feature-owned panel asset declarations."""
+        if not isinstance(panel_assets, list):
+            if panel_assets:
+                _LOGGER.warning(
+                    "Feature '%s' has an invalid panel assets declaration",
+                    feature_name,
+                )
+            return []
+        valid_assets = []
+        for asset in panel_assets:
+            module = asset.get("module") if isinstance(asset, dict) else None
+            option = asset.get("option") if isinstance(asset, dict) else None
+            if (
+                isinstance(module, str)
+                and module.endswith(".js")
+                and "/" not in module
+                and ".." not in module
+                and isinstance(option, str)
+            ):
+                valid_assets.append({"module": module, "option": option})
+            else:
+                _LOGGER.warning(
+                    "Feature '%s' has an invalid panel asset declaration",
+                    feature_name,
+                )
+        return valid_assets
 
     def load_feature_definitions(
         self, feature_name: str, feature_module_path: str
@@ -190,6 +248,109 @@ class RamsesEntityRegistry:
                         _LOGGER.debug(
                             "Loaded card '%s' for feature '%s' from FEATURE_DEFINITION",
                             card_id,
+                            feature_name,
+                        )
+
+                panel_contribution = feature_definition.get("panel_contribution")
+                if panel_contribution is True:
+                    panel_contribution = {}
+                if isinstance(panel_contribution, dict):
+                    module = panel_contribution.get("module", "panel-contribution.js")
+                    if (
+                        isinstance(module, str)
+                        and module.endswith(".js")
+                        and "/" not in module
+                        and ".." not in module
+                    ):
+                        self._panel_contributions[feature_name] = {
+                            "feature_id": feature_name,
+                            "module": module,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid panel contribution module",
+                            feature_name,
+                        )
+
+                ventilation_control = feature_definition.get("ventilation_control")
+                if isinstance(ventilation_control, dict):
+                    if (
+                        isinstance(ventilation_control.get("label"), str)
+                        and isinstance(ventilation_control.get("switch_template"), str)
+                        and isinstance(ventilation_control.get("active_template"), str)
+                    ):
+                        self._ventilation_controls[feature_name] = {
+                            **ventilation_control,
+                            "feature_id": feature_name,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid ventilation control "
+                            "definition",
+                            feature_name,
+                        )
+
+                ventilation_areas = feature_definition.get("ventilation_areas")
+                if isinstance(ventilation_areas, dict):
+                    provider = ventilation_areas.get("provider")
+                    command = ventilation_areas.get("set_enabled_command")
+                    if callable(provider) and (
+                        command is None or isinstance(command, str)
+                    ):
+                        self._ventilation_area_providers[feature_name] = {
+                            **ventilation_areas,
+                            "feature_id": feature_name,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid ventilation areas definition",
+                            feature_name,
+                        )
+
+                ventilation_card = feature_definition.get("ventilation_card")
+                if isinstance(ventilation_card, dict):
+                    element = ventilation_card.get("element")
+                    module = ventilation_card.get("module")
+                    if (
+                        isinstance(element, str)
+                        and isinstance(module, str)
+                        and module.endswith(".js")
+                        and "/" not in module
+                        and ".." not in module
+                    ):
+                        self._ventilation_cards[feature_name] = {
+                            "feature_id": feature_name,
+                            "element": element,
+                            "module": module,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid ventilation card definition",
+                            feature_name,
+                        )
+
+                systems_tree = self._systems_tree_declaration(
+                    feature_name, feature_definition
+                )
+                if systems_tree is not None:
+                    self._systems_tree_providers[feature_name] = systems_tree
+
+                valid_assets = self._valid_panel_assets(
+                    feature_name, feature_definition.get("panel_assets", [])
+                )
+                if valid_assets:
+                    self._panel_assets[feature_name] = valid_assets
+
+                panel_settings = feature_definition.get("panel_settings")
+                if isinstance(panel_settings, dict):
+                    if isinstance(panel_settings.get("icon"), str):
+                        self._panel_settings[feature_name] = {
+                            **panel_settings,
+                            "feature_id": feature_name,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has invalid panel settings metadata",
                             feature_name,
                         )
 
@@ -287,6 +448,14 @@ class RamsesEntityRegistry:
             self._device_mappings.clear()
             self._card_configs.clear()
             self._websocket_commands.clear()
+            self._panel_contributions.clear()
+            self._ventilation_controls.clear()
+            self._ventilation_area_providers.clear()
+            self._ventilation_cards.clear()
+            self._systems_tree_providers.clear()
+            self._panel_assets.clear()
+            self._panel_settings.clear()
+            self._panel_examples.clear()
             self._loaded_features.clear()
             _LOGGER.debug("EntityRegistry state cleared")
 
@@ -383,6 +552,148 @@ class RamsesEntityRegistry:
                 if commands
             ]
 
+    def get_panel_contributions(self) -> list[dict[str, str]]:
+        """Return the panel contribution manifests of loaded features."""
+        with self._lock:
+            return [
+                contribution.copy()
+                for _, contribution in sorted(self._panel_contributions.items())
+            ]
+
+    def get_ventilation_controls(self) -> list[dict[str, Any]]:
+        """Return the ventilation control definitions of loaded features."""
+        with self._lock:
+            return [
+                control.copy()
+                for _, control in sorted(self._ventilation_controls.items())
+            ]
+
+    def get_ventilation_area_providers(self) -> list[dict[str, Any]]:
+        """Return feature providers of ventilation area information."""
+        with self._lock:
+            return [
+                provider.copy()
+                for _, provider in sorted(self._ventilation_area_providers.items())
+            ]
+
+    def get_ventilation_cards(self) -> list[dict[str, str]]:
+        """Return the detailed ventilation card declarations of features."""
+        with self._lock:
+            return [card.copy() for _, card in sorted(self._ventilation_cards.items())]
+
+    def get_systems_tree_providers(self) -> list[dict[str, Any]]:
+        """Return feature providers of systems-tree contributions."""
+        with self._lock:
+            return [
+                provider.copy()
+                for _, provider in sorted(self._systems_tree_providers.items())
+            ]
+
+    def get_panel_assets(self) -> list[dict[str, str]]:
+        """Return feature-owned panel asset declarations."""
+        with self._lock:
+            return [
+                {**asset, "feature_id": feature_id}
+                for feature_id, assets in sorted(self._panel_assets.items())
+                for asset in assets
+            ]
+
+    @staticmethod
+    def _valid_panel_example(
+        feature_name: str,
+        example: dict[str, Any],
+        definition: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Validate and normalize feature-owned panel example metadata."""
+        module = example.get("module", "panel-example.js")
+        order = example.get("order", 100)
+        requires_fan = example.get("requires_fan", False)
+        in_settings = example.get("turn_on_in_settings", False)
+        if not (
+            isinstance(module, str)
+            and module.endswith(".js")
+            and "/" not in module
+            and ".." not in module
+            and isinstance(order, int)
+            and not isinstance(order, bool)
+            and isinstance(requires_fan, bool)
+            and isinstance(in_settings, bool)
+        ):
+            _LOGGER.warning(
+                "Feature '%s' has invalid panel example metadata", feature_name
+            )
+            return None
+        normalized = {
+            **example,
+            "feature_id": feature_name,
+            "module": module,
+            "order": order,
+            "requires_fan": requires_fan,
+            "turn_on_in_settings": in_settings,
+        }
+        control = definition.get("ventilation_control")
+        if isinstance(control, dict):
+            normalized["ventilation_control"] = control.copy()
+        return normalized
+
+    def load_panel_settings_metadata(self, feature_names: list[str]) -> None:
+        """Load feature-owned panel presentation metadata without enablement.
+
+        Entity and service definitions stay limited to enabled features. Panel
+        settings and overview example manifests are presentation-only, so they
+        may be read for every available feature: the overview needs their
+        icons and examples before those features are on.
+        """
+        for feature_name in feature_names:
+            try:
+                module = importlib.import_module(
+                    f"custom_components.ramses_extras.features.{feature_name}.const"
+                )
+            except ImportError:
+                continue
+            definition = getattr(module, "FEATURE_DEFINITION", None)
+            if not isinstance(definition, dict):
+                continue
+            settings = definition.get("panel_settings")
+            example = definition.get("panel_example")
+            systems_tree = self._systems_tree_declaration(feature_name, definition)
+            valid_assets = self._valid_panel_assets(
+                feature_name, definition.get("panel_assets", [])
+            )
+            with self._lock:
+                if systems_tree is not None:
+                    self._systems_tree_providers.setdefault(feature_name, systems_tree)
+                if valid_assets:
+                    self._panel_assets.setdefault(feature_name, valid_assets)
+                if isinstance(settings, dict) and isinstance(settings.get("icon"), str):
+                    self._panel_settings.setdefault(
+                        feature_name,
+                        {**settings, "feature_id": feature_name},
+                    )
+                if isinstance(example, dict):
+                    valid = self._valid_panel_example(feature_name, example, definition)
+                    if valid is not None:
+                        self._panel_examples.setdefault(feature_name, valid)
+
+    def get_panel_settings(self) -> list[dict[str, Any]]:
+        """Return the panel settings metadata of loaded features."""
+        with self._lock:
+            return [
+                settings.copy() for _, settings in sorted(self._panel_settings.items())
+            ]
+
+    def get_panel_examples(self) -> list[dict[str, Any]]:
+        """Return the panel example manifests of all available features."""
+        with self._lock:
+            examples = [example.copy() for example in self._panel_examples.values()]
+        return sorted(
+            examples,
+            key=lambda example: (
+                example.get("order", 100),
+                example["feature_id"],
+            ),
+        )
+
     def clear_all(self) -> None:
         """Clear all configurations (useful for testing)."""
         with self._lock:
@@ -393,6 +704,14 @@ class RamsesEntityRegistry:
             self._boolean_configs.clear()
             self._device_mappings.clear()
             self._card_configs.clear()
+            self._panel_contributions.clear()
+            self._ventilation_controls.clear()
+            self._ventilation_area_providers.clear()
+            self._ventilation_cards.clear()
+            self._systems_tree_providers.clear()
+            self._panel_assets.clear()
+            self._panel_settings.clear()
+            self._panel_examples.clear()
             self._loaded_features.clear()
 
 
