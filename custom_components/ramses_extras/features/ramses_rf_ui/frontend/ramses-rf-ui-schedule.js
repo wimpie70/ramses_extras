@@ -110,6 +110,11 @@ const target = (action, arg, label, { on, off, same }) =>
     cls: "sch-chip sch-check",
   });
 
+/** What only changes the window, not the card behind it. */
+const WINDOW_ONLY = new Set(
+  "open close zone look tick copy help example".split(" "),
+);
+
 /** How long a setpoint can be held: the zone modes of ramses_cc. */
 const HOLDS = [
   ["advanced_override", "Until next change"],
@@ -188,7 +193,8 @@ export class Schedules {
   _base(id) {
     const { raw } = shared.places.get(id) ?? {};
     const got = shared.got[id];
-    if (got && got.was === JSON.stringify(raw ?? null)) return got.week;
+    // Empty is not newer: ramses_cc drops a schedule while it reads it again.
+    if (got && (!raw || got.was === JSON.stringify(raw))) return got.week;
     return readSchedule(raw);
   }
 
@@ -540,7 +546,8 @@ export class Schedules {
       example: () => this._example(Number(arg)),
     }[action];
     act?.();
-    this._refresh();
+    // For the window the card is only drawn if it looks different.
+    this._refresh(WINDOW_ONLY.has(action));
   }
 
   /** Fold the schedules of a controller, or open them again. */
@@ -614,6 +621,8 @@ export class Schedules {
   async _read(id, anew) {
     const place = shared.places.get(id);
     const was = JSON.stringify(place.raw);
+    const known = this._base(id);
+    if (known) this._keep(id, known, was);
     const answer = await this._hass.callService(
       CC,
       `get_${place.onOff ? "dhw" : "zone"}_schedule`,

@@ -1018,6 +1018,53 @@ describe('The window of a zone', () => {
     expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
   });
 
+  test.each([
+    ['the same one', HALL_WEEK, 4],
+    ['another one', schedule([[600, 18]]), 1],
+  ])('stays when ramses_cc drops it while it reads %s', async (_, there, grips) => {
+    await open();
+    house.controller[HALL] = there;
+    let answer;
+    house.hass.callService = async () => {
+      await new Promise((resolve) => (answer = resolve));
+      return { response: { [HALL]: { schedule: there } } };
+    };
+    const shows = (selector) => house.window().querySelectorAll(selector).length;
+    const show = async (value) => {
+      const { attributes } = house.hass.states[HALL];
+      house.set(HALL, { attributes: { ...attributes, schedule: value } });
+      await jest.advanceTimersByTimeAsync(1100);
+    };
+    const zones = () => house.root.querySelectorAll('.house-row em').length;
+    await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+    await show(null);
+    expect(text(house.window(), '.chart')).not.toContain('No schedule read');
+    expect(shows('.grip')).toBe(4);
+    expect(zones()).toBe(0);
+    // The answer can be there before the entity has it.
+    answer();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(shows('.grip')).toBe(grips);
+    await show(there);
+    expect(shows('.grip')).toBe(grips);
+  });
+
+  test('opens and closes without drawing the card behind it anew', async () => {
+    await open();
+    const zone = house.root.querySelector(`[data-sch="open"][data-arg="${HALL}"]`);
+    zone.click();
+    await jest.advanceTimersByTimeAsync(2000);
+    await house.press('[data-sch="look"][data-arg="5"]');
+    await house.press('[data-sch="close"]');
+    expect(house.window()).toBeUndefined();
+    expect(zone.isConnected).toBe(true);
+    // But it shows what was changed in the window.
+    await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="close"]');
+    expect(text(house.root, '.sch-bar')).toContain('Not sent yet: Hall');
+  });
+
   test('reads a schedule that is not known yet', async () => {
     // Only the attic was read: the hall is the zone before it.
     await open({ known: false, attic: { schedule: ATTIC_WEEK } });
