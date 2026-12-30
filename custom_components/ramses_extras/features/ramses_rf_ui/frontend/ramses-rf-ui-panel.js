@@ -1940,10 +1940,14 @@ export class RamsesRfUiPanel extends HTMLElement {
 
   /** Back or Forward between two tab entries of this panel. */
   _popTab(event) {
-    // Only entries this panel marked: any safe hash may be a contribution
-    // on the first load, but a foreign entry is not a tab of this panel.
-    const tab = event.state?.[TAB_STATE];
-    if (!tab || !TAB_ID.test(tab)) return;
+    // Entries this panel marked know their tab. Without that mark a hash
+    // that is a visible tab is still one: it may have been changed by hand.
+    const marked = event.state?.[TAB_STATE];
+    const hashed = event.state ? null : tabFromHash();
+    const fallback =
+      hashed && this._visibleTabs().includes(hashed) ? hashed : null;
+    const tab = marked && TAB_ID.test(marked) ? marked : fallback;
+    if (!tab) return;
     const other = tab !== this._tab;
     const section = Boolean(event.state?.[SECTION_STATE]);
     if (this._unsaved && (other || (this._settings.inSection && !section))) {

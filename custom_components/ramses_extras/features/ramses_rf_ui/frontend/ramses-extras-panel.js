@@ -633,6 +633,25 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       });
   }
 
+  /** The enabled feature contributions whose module could not be loaded. */
+  _failedContributionParts() {
+    const manifests = Array.isArray(this._tree?.panel_contributions)
+      ? this._tree.panel_contributions.filter((m) => m?.feature_id)
+      : [];
+    const features = this._tree?.features ?? [];
+    return manifests
+      .filter(({ feature_id }) => this._panelContributionErrors.has(feature_id))
+      .map(({ feature_id }) => {
+        const feature = features.find(({ id }) => id === feature_id);
+        return {
+          id: feature_id,
+          name: feature?.name ?? feature_id,
+          color: "var(--error-color, #db4437)",
+          icon: featureIcon(feature_id),
+        };
+      });
+  }
+
   /** The feature contribution a tab belongs to, when there is one. */
   _contributionPartOfTab(tab) {
     return this._featureParts().find((part) => part.tabs.includes(tab));
@@ -1144,20 +1163,33 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         </button></div>`;
   }
 
+  _failedContributionBox(part) {
+    return `<div class="box-place">
+        <div class="box bad failed">
+          <span class="box-head">${outline(part.icon, part.color)}<span>${
+            esc(part.name)
+          }</span></span>
+          <span class="box-row"><span>Panel contribution</span><b class="bad">could not be loaded</b></span>
+        </div></div>`;
+  }
+
   _overviewPage() {
     if (this._treeError) return `<div class="error">${esc(this._treeError)}</div>`;
     if (!this._hass || !Array.isArray(this._tree?.systems))
       return `<p class="empty">Loading…</p>`;
     const parts = this._parts().filter((part) => part.id !== "overview");
+    const failed = this._failedContributionParts();
     // Devices and gateways are operational; the other parts are what the
     // overview is really about.
-    const some = parts.some(
-      (part) => !["devices", "gateways"].includes(part.id),
-    );
+    const some =
+      parts.some((part) => !["devices", "gateways"].includes(part.id)) ||
+      failed.length > 0;
     return `<div class="overview ${some ? "" : "alone"} ${
       this._perRow === PER_ROW[0] ? "" : `per-row per-${this._perRow}`
     }">${perRowSwitch("Cards", "data-per-row", PER_ROW, this._perRow)}
-        <div class="boxes">${parts.map((part) => this._box(part)).join("")}</div>
+        <div class="boxes">${parts.map((part) => this._box(part)).join("")}${failed
+          .map((part) => this._failedContributionBox(part))
+          .join("")}</div>
         ${this._moreFeatures(some)}</div>${this._chooseDialog()}`;
   }
 
@@ -1461,6 +1493,7 @@ const STYLE = `${EXAMPLE_STYLE}
   }
   .box:hover { border-color: var(--primary-color); }
   .box.bad { border-color: var(--error-color, #db4437); }
+  .box.failed:hover { border-color: var(--error-color, #db4437); }
   .overview { max-width: 1400px; margin: 0 auto; }
   .overview .phone-cols {
     display: flex; justify-content: flex-end; margin-bottom: 10px;

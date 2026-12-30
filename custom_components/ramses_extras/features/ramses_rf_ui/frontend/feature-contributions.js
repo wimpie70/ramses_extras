@@ -74,7 +74,11 @@ const fetchTranslations = async (featureId, language) => {
   params.set("_", loadStamp);
   const url = `${base}/features/${featureId}/translations/${language}.json?${params}`;
   const response = await fetch(url);
-  if (!response.ok) return null;
+  if (response.status === 404) return null;
+  if (!response.ok)
+    throw new Error(
+      `Translations of ${featureId} for ${language}: HTTP ${response.status}`,
+    );
   return response.json();
 };
 
@@ -83,15 +87,16 @@ export const featureTranslator = async (featureId, language) => {
   const lang = languageOf(language);
   const key = `${featureId}/${lang}`;
   if (!translationCache.has(key)) {
-    translationCache.set(
-      key,
-      (async () => {
-        const selected = await fetchTranslations(featureId, lang);
-        const fallback =
-          lang === "en" ? null : await fetchTranslations(featureId, "en");
-        return { selected, fallback };
-      })().catch(() => ({ selected: null, fallback: null })),
-    );
+    const loading = (async () => {
+      const selected = await fetchTranslations(featureId, lang);
+      const fallback =
+        lang === "en" ? null : await fetchTranslations(featureId, "en");
+      return { selected, fallback };
+    })();
+    translationCache.set(key, loading);
+    loading.catch(() => {
+      if (translationCache.get(key) === loading) translationCache.delete(key);
+    });
   }
   const { selected, fallback } = await translationCache.get(key);
   return (translationKey, params) => {

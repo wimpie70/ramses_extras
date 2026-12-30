@@ -1570,6 +1570,26 @@ describe('The debugger', () => {
     expect(made).toEqual([]);
   });
 
+  test('a contribution that cannot be loaded keeps a box with the error', async () => {
+    window.ramsesExtras.featureModules['ramses_debugger/panel-contribution.js'] = {};
+    tree.features = [
+      {
+        id: 'ramses_debugger',
+        name: 'Ramses Debugger',
+        description: 'Debug the log',
+        enabled: true,
+      },
+    ];
+
+    await open();
+
+    expect(parts()).toEqual(['Overview', 'Devices', 'Heating', 'Ventilation']);
+    expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation', 'Ramses Debugger']);
+    expect(rows('Ramses Debugger')).toEqual([['Panel contribution', 'could not be loaded', 'bad']]);
+    expect(box('Ramses Debugger').tagName).toBe('DIV');
+    expect(box('Ramses Debugger').dataset.tab).toBeUndefined();
+  });
+
   test('has a box and a tab when it is on', async () => {
     await open();
     expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation', 'Debugger']);

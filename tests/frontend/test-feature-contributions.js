@@ -136,6 +136,44 @@ describe('feature translations', () => {
     expect(t('panel.missing')).toBe('panel.missing');
     globalThis.fetch = previousFetch;
   });
+
+  test('a failed translation load is not cached and fails the contribution once', async () => {
+    const factory = jest.fn(({ t }) => ({
+      featureId: 'retry_feature',
+      parts: [{ ...part, name: t('panel.part.name') }],
+    }));
+    window.ramsesExtras = {
+      assetBase: '/local/ramses_extras',
+      featureModules: {
+        'retry_feature/panel-contribution.js': {
+          createPanelContribution: factory,
+        },
+      },
+    };
+    const previousFetch = globalThis.fetch;
+    let fail = true;
+    globalThis.fetch = jest.fn(async () => {
+      if (fail) throw new Error('Home Assistant is restarting');
+      return {
+        ok: true,
+        json: async () => ({ panel: { part: { name: 'Retry feature' } } }),
+      };
+    });
+    const manifest = [{ feature_id: 'retry_feature', module: 'panel-contribution.js' }];
+
+    try {
+      const first = await loadPanelContributions(manifest, [], 'nl');
+      expect(first.contributions.has('retry_feature')).toBe(false);
+      expect(first.errors.get('retry_feature').message).toBe('Home Assistant is restarting');
+
+      fail = false;
+      const second = await loadPanelContributions(manifest, [], 'nl');
+      expect(second.errors.size).toBe(0);
+      expect(second.contributions.get('retry_feature').parts[0].name).toBe('Retry feature');
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
 });
 
 describe('device simulator contribution', () => {
