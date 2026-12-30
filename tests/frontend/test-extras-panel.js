@@ -1872,6 +1872,59 @@ describe('The Device Simulator contribution', () => {
     expect($('#feature-slot').firstElementChild.id).toBe('device-simulator-card');
   });
 
+  test('connects a workspace card before giving it hass', async () => {
+    const connectedWhenHass = [];
+    const originalCreate = create.getMockImplementation();
+    create.mockImplementation((tag) => {
+      const el = originalCreate(tag);
+      if (tag === 'device-simulator-card') {
+        Object.defineProperty(el, 'hass', {
+          configurable: true,
+          set() {
+            connectedWhenHass.push(el.isConnected);
+          },
+        });
+      }
+      return el;
+    });
+
+    await open();
+    await click(box('Simulator'));
+
+    expect(connectedWhenHass).toContain(true);
+  });
+
+  test('does not give a disconnected workspace card hass before it can resume', async () => {
+    const connectedWhenHass = [];
+    const originalCreate = create.getMockImplementation();
+    create.mockImplementation((tag) => {
+      const el = originalCreate(tag);
+      if (tag === 'device-simulator-card') {
+        Object.defineProperty(el, 'hass', {
+          configurable: true,
+          set() {
+            connectedWhenHass.push(el.isConnected);
+          },
+        });
+      }
+      return el;
+    });
+
+    await open();
+    await click(box('Simulator'));
+    connectedWhenHass.length = 0;
+    await click($('.parts [data-tab="overview"]'));
+    expect(made[0].isConnected).toBe(false);
+
+    panel.hass = hass;
+    await wait();
+    expect(connectedWhenHass).toEqual([]);
+
+    await click(box('Simulator'));
+    expect(connectedWhenHass).toContain(true);
+    expect(connectedWhenHass).not.toContain(false);
+  });
+
   test('shares one configured workspace card across its shell pages', async () => {
     await open();
     await click(box('Simulator'));

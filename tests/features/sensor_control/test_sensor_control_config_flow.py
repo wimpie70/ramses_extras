@@ -505,6 +505,54 @@ async def test_async_step_sensor_control_config_area_sensors_add_and_edit(flow, 
         )
 
 
+async def test_area_sensor_validation_failure_writes_nothing(flow, helper):
+    """A duplicate area id shows field errors without a partial write."""
+    flow._get_config_flow_helper.return_value = helper
+    flow._sensor_control_stage = "configure_device"
+    flow._sensor_control_selected_device = "32:123456"
+    flow._sensor_control_group_stage = "area_sensors_edit"
+    flow._sensor_control_area_sensor_id = None
+    flow._config_entry.options = {
+        FEATURE_SENSOR_CONTROL: {
+            "area_sensors": {
+                "32_123456": [
+                    {
+                        "area_id": "Bathroom",
+                        "enabled": True,
+                        "temperature_entity": "sensor.bathroom_temperature",
+                        "humidity_entity": "sensor.bathroom_humidity",
+                    }
+                ]
+            }
+        }
+    }
+
+    with (
+        patch(
+            "custom_components.ramses_extras.features.sensor_control.config_flow._get_device_type",
+            return_value="FAN",
+        ),
+        patch(
+            "custom_components.ramses_extras.features.sensor_control.config_flow.async_get_feature_translations",
+            return_value={},
+        ),
+    ):
+        await async_step_sensor_control_config(
+            flow,
+            {
+                "area_id": "bathroom",
+                "area_sensor_enabled": True,
+                "temperature_entity": "sensor.other_temperature",
+                "humidity_entity": "sensor.other_humidity",
+            },
+        )
+
+    flow.hass.config_entries.async_update_entry.assert_not_called()
+    assert flow._sensor_control_group_stage == "area_sensors_edit"
+    errors = flow.async_show_form.call_args.kwargs["errors"]
+    assert errors["area_id"] == "Area ID already exists for this FAN"
+
+
 async def test_area_sensors_edit_cascades_area_id_to_remote_binding(flow, helper):
     """Renaming an area_id should update REM bindings referencing it."""
     flow._get_config_flow_helper.return_value = helper

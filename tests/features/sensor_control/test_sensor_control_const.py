@@ -139,6 +139,9 @@ class TestSensorControlConst:
         assert "boolean_configs" in FEATURE_DEFINITION
         assert "device_entity_mapping" in FEATURE_DEFINITION
         assert "websocket_commands" in FEATURE_DEFINITION
+        assert FEATURE_DEFINITION["panel_contribution"] == {
+            "module": "panel-contribution.js"
+        }
 
         # Check that all config dicts are referenced
         assert FEATURE_DEFINITION["sensor_configs"] is SENSOR_CONTROL_SENSOR_CONFIGS

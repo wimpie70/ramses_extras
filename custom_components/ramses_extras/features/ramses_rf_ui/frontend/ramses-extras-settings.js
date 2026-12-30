@@ -64,6 +64,8 @@ export class DescribedSettings {
     this._message = null;
     // The groups that are open, and what keeps all that is drawn as it is now.
     this._opened = new Set();
+    // A device fold another part of the panel asked to open once.
+    this._focusDevice = null;
     this._syncs = [];
     // What was said last stays the same element, so that it is read out.
     this._said = el("p");
@@ -144,6 +146,20 @@ export class DescribedSettings {
   /** Whether it is drawn with the form element of Home Assistant. */
   hasFields(step) {
     return step !== "features";
+  }
+
+  /**
+   * Open the fold of one device the next time its section is drawn.
+   * Returns whether the section can have device folds at all.
+   */
+  openDevice(step, deviceId) {
+    if (!this.has(step) || !deviceId) return false;
+    const section = this._sections[step];
+    if (!section?.devices?.some((device) => device.id === deviceId)) return false;
+    const id = `device:${step}:${deviceId}`;
+    this._opened.add(id);
+    this._focusDevice = id;
+    return true;
   }
 
   // ---- what is filled in ------------------------------------------------
@@ -518,6 +534,10 @@ export class DescribedSettings {
     fold.addEventListener("toggle", () =>
       this._opened[fold.open ? "add" : "delete"](id),
     );
+    if (this._focusDevice === id) {
+      this._focusDevice = null;
+      setTimeout(() => fold.scrollIntoView?.({ block: "nearest" }), 0);
+    }
     this._syncs.push(() => {
       const enabled = items.find(({ key }) => key === "enabled");
       state.textContent = enabled && this._now(enabled) ? "enabled" : "disabled";

@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
 
 from custom_components.ramses_extras.features.sensor_control.config_flow import (
@@ -356,3 +357,33 @@ async def test_zones_confirm_cancel_clears_original_zone_id(flow, helper):
         await async_step_sensor_control_config(flow, {"confirm": "cancel"})
 
         assert flow._sensor_control_original_zone_id is None
+
+
+async def test_zones_add_schema_uses_valid_defaults(flow, helper):
+    """Test a new zone form does not start with invalid default values."""
+    flow._get_config_flow_helper.return_value = helper
+    flow._sensor_control_stage = "configure_device"
+    flow._sensor_control_selected_device = "32:123456"
+    flow._sensor_control_group_stage = "zones_edit"
+    flow._sensor_control_editing_zone_id = None
+
+    flow.hass.data["ramses_extras"]["config_entry"].options = {}
+
+    with (
+        patch(
+            "custom_components.ramses_extras.features.sensor_control.config_flow._get_device_type",
+            return_value="FAN",
+        ),
+        patch(
+            "custom_components.ramses_extras.features.sensor_control.config_flow.async_get_feature_translations",
+            return_value={},
+        ),
+    ):
+        await async_step_sensor_control_config(flow, None)
+
+    schema = flow.async_show_form.call_args.kwargs["data_schema"].schema
+    keys = {key.schema: key for key in schema if hasattr(key, "schema")}
+
+    assert keys["type"].default() == "paired_valves"
+    assert isinstance(keys["inlet_valve_entity"].default, probatio.Undefined)
+    assert isinstance(keys["outlet_valve_entity"].default, probatio.Undefined)

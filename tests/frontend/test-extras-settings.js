@@ -1656,6 +1656,26 @@ describe('Settings as rows', () => {
     expect(folds()).toEqual(['Living room fanenabled']);
   });
 
+  test('a workspace deep link opens its section with the device fold open', async () => {
+    useTemperatureDevices();
+    await open();
+
+    root.dispatchEvent(
+      new window.CustomEvent('ramses-extras-open-settings', {
+        detail: {
+          domain: 'ramses_extras',
+          section: 'feature_temp_control',
+          deviceId: '32:123456',
+        },
+      })
+    );
+    await wait(100);
+
+    expect(heading()).toBe('Temperature Control');
+    expect(fold('Living room fan').open).toBe(true);
+    expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
   test('write numbers as Home Assistant does', async () => {
     const make = makeHass;
     await openPage(DEBUGGER);
