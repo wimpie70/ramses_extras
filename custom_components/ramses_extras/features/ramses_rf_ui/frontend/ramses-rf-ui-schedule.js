@@ -40,8 +40,8 @@ const CC = "ramses_cc";
 /** The temperatures at the bottom and the top of the chart. */
 const [LOW, HIGH] = [8, 27];
 const FOLLOW = "follow_schedule";
-/** Whether the day of the house is shown, kept in this browser. */
-const SHOWN_KEY = "ramses_extras.day_of_the_house";
+/** Whether the schedules are shown, kept in this browser. */
+const SHOWN_KEY = "ramses_extras.show_schedules";
 
 const text = (value) =>
   typeof value === "boolean" ? (value ? "On" : "Off") : fmtTemp(value);
@@ -200,15 +200,14 @@ export class Schedules {
 
   _clockText() {
     const { day, minute, live } = this._at();
-    return live ? "Now" : `${DAYS[day]} ${clock(minute)}`;
+    return live ? "Now" : `${DAYS[day].slice(0, 3)} ${clock(minute)}`;
   }
 
-  /** At the top of the card: show the day of the house, or not. */
+  /** At the top of the card: show the schedules, or not. */
   top() {
     if (!this._places.size) return "";
-    return `<label class="sch-top" title="The zones keep their own schedule"><input
-        type="checkbox" data-sch="show" ${shared.shown ? "checked" : ""}>
-        Show the day of the house</label>`;
+    return `<label class="sch-top"><input type="checkbox"
+        data-sch="show" ${shared.shown ? "checked" : ""}>Show schedules</label>`;
   }
 
   /** The day of all zones of a controller under each other. */
@@ -234,8 +233,8 @@ export class Schedules {
         </div></div>`;
     return `<div class="house">
         <div class="house-head">
-          <b>The day of the house</b><span class="house-clock">${this._clockText()}</span>
-          ${live ? "" : button("now", "Back to now")}
+          <b>Schedules</b>
+          ${button("now", live ? "Now" : "Back to now", { on: live })}
           <span class="spacer"></span>
           <span class="house-days">${DAYS.map((name, d) =>
             button("day", `${name[0]}<i>${name.slice(1, 3)}</i>`, {
@@ -247,9 +246,6 @@ export class Schedules {
           ).join("")}</span>${read}
         </div>
         <div class="house-rows" data-scrub title="Drag to see another time">
-          <div class="house-row"><span></span><span class="hours">${[0, 6, 12, 18, 24]
-            .map((h) => `<i>${h}</i>`)
-            .join("")}</span></div>
           ${places
             .map((p) => {
               const week = this._week(p.id);
@@ -259,7 +255,11 @@ export class Schedules {
                 }</span></div>`;
             })
             .join("")}
-          <div class="house-head-line"><b style="left:${this._headLeft()}%"></b></div>
+          <div class="house-row"><span></span><span class="hours">${[0, 6, 12, 18, 24]
+            .map((h) => `<i>${h}</i>`)
+            .join("")}</span></div>
+          <div class="house-head-line"><b style="left:${this._headLeft()}%"></b><span
+            class="house-clock" style="left:${this._headLeft()}%;translate:-${this._headLeft()}%">${this._clockText()}</span></div>
         </div>
       </div>`;
   }
@@ -321,7 +321,7 @@ export class Schedules {
   /** Under the name of a zone: its day, and what comes next. */
   zone(state) {
     const place = this._places.get(state?.entity_id);
-    if (!place) return "";
+    if (!place || !shared.shown) return "";
     const week = this._week(place.id);
     const { day } = this._at();
     return `<button type="button" class="sch-zone" data-sch="open"
@@ -433,7 +433,10 @@ export class Schedules {
     const set = (selector, change) =>
       this._root.querySelectorAll(selector).forEach(change);
     set(".house-head-line b, .sch-now", (el) => (el.style.left = left));
-    set(".house-clock", (el) => (el.textContent = this._clockText()));
+    set(".house-clock", (el) => {
+      el.textContent = this._clockText();
+      Object.assign(el.style, { left, translate: `-${left}` });
+    });
     set(".sch-zone", (el) => {
       const place = this._places.get(el.dataset.arg);
       const week = place && this._week(place.id);
@@ -786,7 +789,7 @@ export class Schedules {
         <form class="ed-words"><input type="text" aria-label="Say it in words">
           ${button("help", "?", { title: "Examples", cls: "sch-round" })}
           <button type="submit" class="sch-chip">Draw it</button>
-          ${button("copy", "Copy this week to other rooms", { arg: "zone" })}</form>
+          ${button("copy", "Copy this to other rooms", { arg: "zone" })}</form>
         <div data-part="help"></div><div data-part="note"></div><div data-part="bar"></div>
       </div></dialog>`;
     document.body.append(this._host);
@@ -1304,12 +1307,11 @@ export const SCHEDULE_STYLE = `
   }
   .house-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .house-head > b { font-size: 16px; font-weight: 500; }
-  .house-clock { color: var(--warning-color, #ffa600); }
   .house-days { display: flex; gap: 4px; }
   .sch-day { width: 42px; height: 36px; padding: 0; border-radius: 6px; }
   .sch-day i { font-style: normal; }
   .house-rows {
-    position: relative; margin-top: 8px; cursor: ew-resize;
+    position: relative; margin-top: 8px; padding-top: 30px; cursor: ew-resize;
     touch-action: pan-y; user-select: none; --names: 110px;
   }
   .house-row { display: flex; align-items: center; height: 30px; }
@@ -1325,15 +1327,17 @@ export const SCHEDULE_STYLE = `
   }
   .hours i { font-style: normal; }
   .house-head-line {
-    position: absolute; inset: 24px 0 0 var(--names); pointer-events: none;
+    position: absolute; inset: 0 0 26px var(--names); pointer-events: none;
   }
   .house-head-line b, .sch-now {
     position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
     background: var(--primary-text-color);
   }
-  .house-head-line b::before {
-    content: ""; position: absolute; top: -4px; left: -5px; width: 12px;
-    height: 12px; border-radius: 50%; background: inherit;
+  /* Moved back by its place on the line: it stays on the line, and in the card. */
+  .house-clock {
+    position: absolute; top: 0; padding: 0 10px; border-radius: 12px;
+    background: var(--primary-text-color); color: var(--card-background-color);
+    font-size: 13px; font-weight: 600; line-height: 24px; white-space: nowrap;
   }
   .zone-temps .sch-target {
     min-height: 36px; padding: 0 10px; border-radius: 18px; font-size: 15px;

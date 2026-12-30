@@ -379,10 +379,36 @@ describe('The card', () => {
     ]);
 
     await house.click('[data-sch="day"][data-arg="6"]');
-    expect(text(house.root, '.house-clock')).toBe('Sunday 16:40');
+    expect(text(house.root, '.house-clock')).toBe('Sun 16:40');
     expect(text(house.root, '.sch-next')).toBe('Sun 16:40: 21.0°');
+    expect(text(house.root, '.house-head [data-sch="now"]')).toBe('Back to now');
     await house.click('[data-sch="now"]');
     expect(text(house.root, '.house-clock')).toBe('Now');
+    expect(text(house.root, '.house-head [data-sch="now"].on')).toBe('Now');
+  });
+
+  test('has the time on the line, also when that is dragged', async () => {
+    await open();
+    const clockIs = () => {
+      const [line, label] = house.root.querySelector('.house-head-line').children;
+      expect(label.style.left).toBe(line.style.left);
+      return [label.textContent, label.style.left];
+    };
+    expect(clockIs()[0]).toBe('Now');
+    const rows = house.root.querySelector('[data-scrub]');
+    rows.querySelector('.house-head-line').getBoundingClientRect = () => ({ left: 0, width: 1440 });
+    const at = (type, clientX) =>
+      Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
+        clientX,
+        clientY: 0,
+        button: 0,
+        pointerId: 1,
+      });
+    rows.dispatchEvent(at('pointerdown', 360));
+    rows.dispatchEvent(at('pointermove', 720));
+    expect(clockIs()).toEqual(['Wed 12:00', '50%']);
+    rows.dispatchEvent(at('pointerup', 720));
+    expect(clockIs()).toEqual(['Wed 12:00', '50%']);
   });
 
   test('says when a zone does not follow its schedule', async () => {
@@ -455,7 +481,7 @@ describe('The card', () => {
     expect(box.compareDocumentPosition(house.root.querySelector('.zone-temps'))).toBe(2);
   });
 
-  test('can hide the day of the house, and keeps the schedule of each zone', async () => {
+  test('can hide the schedules, and keeps the setpoints', async () => {
     await open();
     const tick = () => house.root.querySelector('[data-sch="show"]');
     expect(tick().checked).toBe(true);
@@ -464,12 +490,15 @@ describe('The card', () => {
     await house.click('[data-sch="show"]');
     expect(tick().checked).toBe(false);
     expect(house.root.querySelector('.house')).toBeNull();
-    expect(text(house.root, '.sch-next')).toBe('Next 22:30 → 16.5°');
-    expect(localStorage.getItem('ramses_extras.day_of_the_house')).toBe('0');
+    expect(house.root.querySelector('.sch-zone')).toBeNull();
+    expect(house.root.querySelectorAll('[data-sch="set"]')).toHaveLength(3);
+    expect(text(house.root, '.sch-top')).toBe('Show schedules');
+    expect(localStorage.getItem('ramses_extras.show_schedules')).toBe('0');
 
     await house.click('[data-sch="show"]');
     expect(house.root.querySelectorAll('.house-name')).toHaveLength(3);
-    expect(localStorage.getItem('ramses_extras.day_of_the_house')).toBe('1');
+    expect(house.root.querySelectorAll('.sch-zone')).toHaveLength(3);
+    expect(localStorage.getItem('ramses_extras.show_schedules')).toBe('1');
   });
 
   test('says which schedules could not be read', async () => {

@@ -1275,15 +1275,15 @@ change a schedule on the controller itself, press **Read again**. When `ramses_c
 `pull_zone_schedule` and `push_zone_schedule`, only the schedules that were changed are read then;
 the one of the hot water is always read.
 
-**The day of the house** has a row for each zone and the hot water, coloured by
-temperature, with a line at the time it is now:
+**Schedules** has a row for each zone and the hot water, coloured by
+temperature, with a line marked **Now**:
 
 - pick another day at the top;
-- drag the line to another time. Each zone then says what its schedule has at that
-  time. **Back to now** returns.
+- drag the line to another time, which it shows. Each zone then says what its schedule has at that
+  time. **Back to now**, next to the title, returns.
 
-The tick **Show the day of the house** at the top of the card hides it, in this browser only.
-The zones keep their own schedule.
+The tick **Show schedules** at the top of the card hides all schedules, also those of the zones,
+in this browser only.
 
 Each zone also has a bar under its name with its own day, and what comes next: _Next 22:30 → 16.5°_.
 It says _In the schedule_ instead while the zone does not follow its schedule.
@@ -1305,7 +1305,7 @@ It says _In the schedule_ instead while the zone does not follow its schedule.
   the day is used. For the hot water: _weekend on from 7 to 10_.
   One value for the whole day: _20 all day_, or _on all day_ for the hot water.
   The **?** next to it has examples: a tap puts one in the box.
-- **Copy this week to other rooms** gives all 7 days to another zone, also of another
+- **Copy this to other rooms** gives all 7 days to another zone, also of another
   controller. The schedule of that zone has to be read first.
 - **‹** and **›** go to the other zones.
 
