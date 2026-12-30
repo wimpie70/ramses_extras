@@ -1,29 +1,48 @@
-# Ramses Extras - Improvement / Cleanup TODO
+# Ramses Extras - Open Loose Ends
 
-> **Testing reminder:** For every task below, evaluate whether we can add or improve tests for the files we touch to keep increasing coverage.
-> **Registry reminder:** Changing registries is delicate; keep changes isolated and avoid touching global registries unless strictly required.
+Small cross-cutting leftovers consolidated on 2026-12-30 from the completed
+feature/framework optimization trackers. Larger design and implementation
+work belongs in GitHub issues and `docs/UNIFIED_DASHBOARD_STRATEGY.md`.
 
+> **Testing reminder:** For every task below, evaluate whether we can add or
+> improve tests for the files we touch to keep increasing coverage.
+> **Registry reminder:** Changing registries is delicate; keep changes
+> isolated and avoid touching global registries unless strictly required.
 
+## Validation
 
-## Status: Next (priority)
+- [ ] **Validate multi-sensor / DIY-zone humidity steering in a real install**
+  - Confirm the full path from an area trigger through `zone_id` and
+    `DemandSource.HUMIDITY` to zone-valve position.
+  - Confirm spike escalation, overrun/re-evaluation, cooldown behaviour, and
+    multi-sensor aggregation against real measurements.
+  - Unit tests cover the wiring, but a real zoned install is still needed to
+    confirm valves actually track demand.
 
+- [ ] **Record the successful R182 ha-sim validation**
+  - The removed-zone resurrection fix and regression recipe are merged, but
+    the public validation trail still does not clearly identify the successful
+    R182 run. If the run has already happened locally, record that result in
+    the relevant PR/issue or keep a report artifact; otherwise run R182 once
+    against current ha-sim.
 
-## Sensor control improvements (Later)
+## Code hygiene
 
- - [ ] **External calculated absolute humidity entities / multi-sensor strategy**
-   - Scenario: multiple temp/humidity sensors for one fan (bathroom + kitchen).
-   - Desired behaviour:
-     - If any zone spikes, ventilate high for N minutes (handshake with automation).
-     - Need OR / max logic and a cooldown / decay strategy.
-   - Ideas to explore:
-     - Add “aggregation strategy” per device (max/avg/weighted) for resolved metrics.
-     - Make Humidity Control consume an abstract “effective abs humidity” that can switch sources.
+- [ ] **Add a cleanup test**
+  - A unit test asserting there are no duplicate registries / unused
+    registries for websocket commands.
 
+## Documentation/wiki
 
-## Developer experience (Later)
+- [ ] **Document the debugger Downloads page**
+  - Cover support bundles and raw/diagnostic downloads in the README,
+    `docs/RAMSES_RF_UI.md`, and the wiki user documentation.
 
- - [x] **Add an explicit “Framework API surface” doc section**
-   - What helpers are stable for features to call (PlatformSetup, CardRegistry, SensorControlResolver, etc.).
-   - Done: see section 5.7 "Framework API Surface" in docs/RAMSES_EXTRAS_ARCHITECTURE.md.
- - [ ] **Add a cleanup test**
-   - A unit test asserting there are no duplicate registries / unused registries for WS.
+- [ ] **Refresh ha-sim recipe documentation**
+  - `docs/HA_SIM_TEST_TOOL.md` and the wiki still describe the recipe set of
+    roughly the R01-R86 era; update them for the current recipe inventory
+    through R182.
+
+- [ ] **Refresh or archive the wiki audit tracker**
+  - `AUDIT_GAPS.md` in the wiki workspace is mostly stale: several documented
+    gaps are now covered. Refresh it to the current gaps or archive it.
