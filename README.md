@@ -58,8 +58,9 @@ note: the following are tested with an Orcon WTW
 - **Temp Control** – temperature-based bypass management (free cooling & heating retention)
 - **FAN Configuration (Sensor Control)** – central sensor mapping for Humidity Control + CO2 Control + Temp Control + HVAC Fan Card
 - **Ramses Debugger** – advanced debugging tools for Ramses RF protocol analysis
-- **RAMSES RF UI** – sidebar panel with all components (heating, ventilation, gateways, devices, debugger) and all settings in one place; always on
+- **RAMSES RF UI** – sidebar panel with all components (heating, ventilation, gateways, devices, debugger) and all settings in one place; always on, the features are switched on in it
 - **Heating Configuration** – the heating in that panel (controllers, zones, hot water), with a dashboard card and a dashboard
+- **Device Status Card** – fleet overview card of all RAMSES devices with online status and signal, for dashboards
 - **Default feature** - Common/reusable websockets, entities, etc to be used by other features
 
 ### **✅ HVAC Fan Card**
@@ -258,6 +259,20 @@ the settings behind a gear. A component is only there when you have it: heating 
 ventilation with devices, the debugger with its feature on. The devices and the
 gateways are always there. On a big screen each one is a tab. On a phone or a tablet
 the boxes of the overview are the way in, with ← to go back.
+
+Every feature of Ramses Extras has its part in it. All of them are off until you turn
+them on, and the overview has a faint example of each one that is off:
+
+- **Heating Configuration**: the heating, described below.
+- **Ventilation**: the HVAC Fan Card, Humidity Control, CO₂ Control, Temp Control and
+  FAN Configuration. Their boxes show the fan; their settings are under the gear, in a
+  section for each feature.
+- **Debugger**: the Ramses Debugger, described under its own heading.
+- **Device Status Card**: a card for dashboards, with nothing to set in the panel.
+
+Devices, gateways and the settings of the panel itself are always there. Turn a feature on
+with its button on the overview, or with its tick under _Enable/Disable Features_ in the
+settings.
 
 - **Overview**: a box for each component. A box with a problem has a red edge. Tap
   it to open the component.
@@ -672,6 +687,9 @@ example:
    - ✅ **Ramses Debugger** (advanced debugging tools for protocol analysis)
    - 🟡 **HVAC Fan Card**
 
+   The RAMSES RF UI in the sidebar is always there and has no switch. Features can also be
+   turned on or off there later.
+
 ### **Basic Usage**
 
 After enabling a feature Ramses Extras will automatically create the associated tools, depending on the device type.
@@ -680,6 +698,7 @@ After enabling a feature Ramses Extras will automatically create the associated 
 - **New Automations**: For now, only hardcoded python scripts are supported. (more control than the yaml automations)
 - **New Cards**: javascript cards, available as a card type when edititing a dashboard
 - **New Services**: extra service calls, to send commands
+- **New Panel**: RAMSES RF UI in the sidebar, with the features that are on, their settings, the devices and the gateways. See the RAMSES RF UI section above.
 - **New Websocket**: For use by javascript to get info from Ramses Extras (or Ramses RF) like `get_bound_rem`
 
 ## 🏗️ **Architecture**
