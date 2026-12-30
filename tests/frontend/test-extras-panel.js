@@ -882,6 +882,79 @@ describe('The devices', () => {
     expect(window.confirm).toHaveBeenCalledTimes(1);
     delete window.confirm;
   });
+
+  test('the last seen of a silent device has the colour of its mark', async () => {
+    const at = new Date(Date.now() - 9 * 24 * 3600 * 1000).toISOString();
+    scan.devices.forEach((d) => (d.last_seen = at));
+    await open({ hash: '#devices' });
+    // The orphaned and the lost one, and no other.
+    const marked = $$('td.silent');
+    expect(marked.map(words)).toEqual(['9 d ago', '9 d ago']);
+    const ids = marked.map((td) => td.closest('tr').textContent.match(/04:\d+/)[0]);
+    expect(ids.sort()).toEqual(['04:000003', '04:000005']);
+    // Bold, in the colour of the marks "lost" and "Orphaned".
+    const style = $('style').textContent;
+    const [, look] = style.match(/\.silent \{([^}]*)\}/);
+    const [, mark] = style.match(/\.chip\.lost, \.chip\.warn \{\s*background: ([^;]*);/);
+    expect(look).toContain(`color: ${mark};`);
+    expect(look).toContain('font-weight: 700;');
+  });
+
+  describe('Keep', () => {
+    const kept = () => $$('[data-keep]').map((b) => b.dataset.keep);
+
+    beforeEach(() => {
+      scan.can_keep = true;
+      const silent = { status: 'lost', enabled: true, in_schema: true };
+      scan.devices = [
+        { ...silent, device_id: '04:000001' },
+        { ...silent, device_id: '04:000002', status: 'accepted', orphaned: 'Not seen' },
+        // Nothing to keep: heard, not in the schema, or no record of it.
+        { ...silent, device_id: '04:000003', status: 'accepted' },
+        { ...silent, device_id: '04:000004', in_schema: false },
+        { ...silent, device_id: '04:000005', recorded: false },
+        // A lost faked sensor can only be forgotten.
+        { ...silent, device_id: '03:000006', was_faked: '01:000001_00' },
+        { ...silent, device_id: '04:000007', status: 'new', orphaned: 'Not seen' },
+      ];
+    });
+
+    test.each(['all', 'problems'])('is there for a silent device in: %s', async (name) => {
+      await open({ hash: '#devices' });
+      await click(filter(name));
+      expect(kept()).toEqual(['04:000001', '04:000002']);
+      const row = $('[data-keep="04:000001"]').closest('tr');
+      expect([...row.querySelectorAll('.actions button')].map(words)).toEqual([
+        'Keep',
+        'Disable',
+        'Remove',
+      ]);
+
+      await click($('[data-keep="04:000001"]'));
+      expect(hass.callWS).toHaveBeenCalledWith({
+        type: `${WS}/health/keep`,
+        device_id: '04:000001',
+      });
+    });
+
+    test('is not there when ramses_cc cannot keep one', async () => {
+      scan.can_keep = false;
+      await open({ hash: '#devices' });
+      expect(kept()).toEqual([]);
+    });
+
+    test('says why it did not work', async () => {
+      await open({ hash: '#devices' });
+      const { callWS } = hass;
+      hass.callWS = jest.fn((msg) =>
+        msg.type.endsWith('/keep') ? Promise.reject(new Error('No <b>')) : callWS(msg)
+      );
+      await click($('[data-keep="04:000002"]'));
+      expect(words($('.error'))).toContain('Keep 04:000002: No <b>');
+      // It can be tried again.
+      expect(kept()).toContain('04:000002');
+    });
+  });
 });
 
 describe('With the heating off', () => {

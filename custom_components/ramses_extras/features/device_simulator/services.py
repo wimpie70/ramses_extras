@@ -20,6 +20,9 @@ import probatio
 from homeassistant.core import ServiceCall
 
 from custom_components.ramses_extras.const import DOMAIN as INTEGRATION_DOMAIN
+from custom_components.ramses_extras.framework.helpers.service.auth import (
+    admin_guarded_service,
+)
 
 from .const import (
     LOGGER,
@@ -506,55 +509,55 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_INJECT_MESSAGE,
-        handle_inject_message,
+        admin_guarded_service(handle_inject_message),
         schema=SCHEMA_INJECT_MESSAGE,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_RUN_SCENARIO,
-        handle_run_scenario,
+        admin_guarded_service(handle_run_scenario),
         schema=SCHEMA_RUN_SCENARIO,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_STOP_SCENARIO,
-        handle_stop_scenario,
+        admin_guarded_service(handle_stop_scenario),
         schema=SCHEMA_STOP_SCENARIO,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_ACTIVATE_DEVICE,
-        handle_activate_device,
+        admin_guarded_service(handle_activate_device),
         schema=SCHEMA_ACTIVATE_DEVICE,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_SILENCE_DEVICE,
-        handle_silence_device,
+        admin_guarded_service(handle_silence_device),
         schema=SCHEMA_SILENCE_DEVICE,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_RESUME_DEVICE,
-        handle_resume_device,
+        admin_guarded_service(handle_resume_device),
         schema=SCHEMA_RESUME_DEVICE,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_RESUME_ALL,
-        handle_resume_all,
+        admin_guarded_service(handle_resume_all),
         schema=SCHEMA_RESUME_ALL,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_IMPORT_USER_CONFIG,
-        handle_import_user_config,
+        admin_guarded_service(handle_import_user_config),
         schema=SCHEMA_IMPORT_USER_CONFIG,
     )
     hass.services.async_register(
         INTEGRATION_DOMAIN,
         SERVICE_IMPORT_USER_LOG,
-        handle_import_user_log,
+        admin_guarded_service(handle_import_user_log),
         schema=SCHEMA_IMPORT_USER_LOG,
     )
 
