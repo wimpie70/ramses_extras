@@ -1686,7 +1686,10 @@ class HumidityAutomationManager(ExtrasBaseAutomation):
                     source_id=f"humidity_overrun:{entry['key']}",
                     priority=10,
                     reason="humidity_overrun",
-                    metadata=decision,
+                    metadata={
+                        **decision,
+                        "trigger_area_id": entry["key"],
+                    },
                 )
                 if not success:
                     _LOGGER.warning(

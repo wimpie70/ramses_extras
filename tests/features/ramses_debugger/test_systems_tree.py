@@ -1,4 +1,4 @@
-"""Tests for what the Ramses Extras panel says of the debugger."""
+"""Tests for the debugger feature's systems-tree contribution."""
 
 import logging
 from typing import Any
@@ -7,11 +7,12 @@ from unittest.mock import MagicMock
 import pytest
 from homeassistant.components.system_log import DedupStore, LogEntry
 
+from custom_components.ramses_extras.features.ramses_debugger.systems_tree import (
+    debugger_status,
+    systems_tree_status,
+)
 from custom_components.ramses_extras.features.ramses_debugger.traffic_collector import (
     TrafficCollector,
-)
-from custom_components.ramses_extras.features.ramses_rf_ui.debugger_status import (
-    debugger_status,
 )
 
 
@@ -76,3 +77,17 @@ def test_messages_of_the_traffic_collector(count: int) -> None:
             {"src": "01:145038", "dst": "18:000001", "verb": "I", "code": "30C9"}
         )
     assert debugger_status(_data(collector=collector))["messages"] == count
+
+
+def test_provider_wraps_the_counts_for_the_systems_tree() -> None:
+    hass = MagicMock()
+    hass.data = _data(_Log())
+    assert systems_tree_status(hass) == {
+        "debugger": {"errors": 0, "warnings": 0, "messages": None}
+    }
+
+
+def test_provider_keeps_the_historic_empty_fallback() -> None:
+    hass = MagicMock()
+    hass.data = {"system_log": object()}
+    assert systems_tree_status(hass) == {"debugger": {}}

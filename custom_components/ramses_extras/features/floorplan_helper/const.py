@@ -370,6 +370,10 @@ FEATURE_DEFINITION: dict[str, Any] = {
     "number_configs": FLOORPLAN_NUMBER_CONFIGS,
     "boolean_configs": FLOORPLAN_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": FLOORPLAN_DEVICE_ENTITY_MAPPING,
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 80,
+    },
     "websocket_commands": FLOORPLAN_WEBSOCKET_COMMANDS,
     "standalone_entities": FLOORPLAN_STANDALONE_ENTITIES,
     "frontend_resources": [STUDIO_PROVIDER_RESOURCE],

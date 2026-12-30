@@ -5,8 +5,9 @@ End-to-end coverage of the unified UI architecture:
 - the ``ramses-rf`` sidebar panel is present without enabling a feature,
   and remains present while Heating Control is switched off;
 - ``systems/tree`` exposes the user-switchable feature list, excluding
-  the always-on ``default`` and ``ramses_rf_ui`` entries, and its
-  ``heating_enabled`` flag follows Heating Control;
+  the always-on ``default`` and ``ramses_rf_ui`` entries, its enabled
+  feature panel-contribution manifests, and its ``heating_enabled`` flag
+  follows Heating Control;
 - the rendered HA index dynamically contains the dashboard card module
   and dashboard strategy module as their feature/options change;
 - the retired monolithic ``ramses-rf-ui-cards.js`` loader never comes
@@ -32,6 +33,10 @@ from ..helpers import get_current_instance, ws_send
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
 _PANEL_PATH = "ramses-rf"
 _STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
+_DEBUGGER_CONTRIBUTION_URL = (
+    "/local/ramses_extras/features/ramses_debugger/panel-contribution.js"
+)
+_HEATING_EXAMPLE_URL = "/local/ramses_extras/features/heating_control/panel-example.js"
 _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/"
     "frontend/ramses-rf-ui-dashboard.js"
@@ -288,6 +293,32 @@ class R180UnifiedRfUiLifecycle(Recipe):
             tree.get("heating_enabled") is heating_enabled,
             f"heating_enabled={tree.get('heating_enabled')}",
         )
+        debugger = features.get("ramses_debugger") or {}
+        debugger_enabled = bool(debugger.get("enabled"))
+        manifests = tree.get("panel_contributions") or []
+        debugger_manifest = any(
+            item.get("feature_id") == "ramses_debugger" for item in manifests
+        )
+        ctx.check(
+            "systems/tree panel contributions follow enabled features",
+            debugger_manifest is debugger_enabled,
+            f"debugger enabled={debugger_enabled}, manifests={manifests}",
+        )
+        examples = {
+            item.get("feature_id"): item for item in tree.get("panel_examples") or []
+        }
+        heating_example = examples.get("heating_control") or {}
+        humidity_example = examples.get("humidity_control") or {}
+        simulator_example = examples.get("device_simulator") or {}
+        ctx.check(
+            "systems/tree exposes feature-owned panel examples",
+            heating_example.get("module") == "panel-example.js"
+            and heating_example.get("order") == 10
+            and humidity_example.get("requires_fan") is True
+            and "ventilation_control" in humidity_example
+            and simulator_example.get("turn_on_in_settings") is True,
+            f"panel_examples={tree.get('panel_examples')}",
+        )
 
     def _check_panel(self, ctx: RecipeContext, panels: dict[str, Any]) -> None:
         """Check that the unified sidebar panel is present and admin-only."""
@@ -374,6 +405,18 @@ class R180UnifiedRfUiLifecycle(Recipe):
             "unified panel module is served",
             status == 200 and "ramses-extras-panel" in panel_js,
             f"HTTP {status}, {len(panel_js)} bytes",
+        )
+        status, contribution_js = _ha_get(ctx.token, _DEBUGGER_CONTRIBUTION_URL)
+        ctx.check(
+            "debugger panel contribution module is deployed",
+            status == 200 and "createPanelContribution" in contribution_js,
+            f"HTTP {status}, {len(contribution_js)} bytes",
+        )
+        status, example_js = _ha_get(ctx.token, _HEATING_EXAMPLE_URL)
+        ctx.check(
+            "feature-owned overview example module is deployed",
+            status == 200 and "createOverviewExample" in example_js,
+            f"HTTP {status}, {len(example_js)} bytes",
         )
 
         restore_parts: dict[str, bool] | None = original_parts

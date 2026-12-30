@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import probatio
 import pytest
-from homeassistant.core import ServiceCall
+from homeassistant.core import Context, ServiceCall
 
 from custom_components.ramses_extras.features.device_simulator.const import (
     SCENARIO_DEVICE_PLAYBACK,
@@ -26,11 +27,18 @@ from custom_components.ramses_extras.features.device_simulator.services import (
     SCHEMA_RUN_SCENARIO,
     SCHEMA_SILENCE_DEVICE,
     SERVICE_ACTIVATE_DEVICE,
+    SERVICE_IMPORT_USER_CONFIG,
+    SERVICE_IMPORT_USER_LOG,
     SERVICE_INJECT_MESSAGE,
+    SERVICE_RESUME_ALL,
+    SERVICE_RESUME_DEVICE,
     SERVICE_RUN_SCENARIO,
     SERVICE_SILENCE_DEVICE,
     SERVICE_STOP_SCENARIO,
     async_setup_services,
+)
+from custom_components.ramses_extras.framework.helpers.service.auth import (
+    RamsesExtrasAdminRequiredError,
 )
 
 
@@ -228,6 +236,100 @@ class TestServiceHandlers:
 
         assert result["success"] is False
         assert "error" in result
+
+    @pytest.mark.asyncio
+    async def test_all_registered_services_reject_non_admin(
+        self, setup_services
+    ) -> None:
+        """Every simulator service is guarded before its handler body runs."""
+        # Arrange
+        hass, handlers, _engine = setup_services
+        hass.auth.async_get_user = AsyncMock(
+            return_value=SimpleNamespace(is_admin=False)
+        )
+        expected_services = {
+            SERVICE_ACTIVATE_DEVICE,
+            SERVICE_IMPORT_USER_CONFIG,
+            SERVICE_IMPORT_USER_LOG,
+            SERVICE_INJECT_MESSAGE,
+            SERVICE_RESUME_ALL,
+            SERVICE_RESUME_DEVICE,
+            SERVICE_RUN_SCENARIO,
+            SERVICE_SILENCE_DEVICE,
+            SERVICE_STOP_SCENARIO,
+        }
+        assert set(handlers) == expected_services
+
+        # Act / Assert
+        for service, handler in handlers.items():
+            call = ServiceCall(
+                hass,
+                "ramses_extras",
+                service,
+                {},
+                context=Context(user_id="normal-user"),
+            )
+            with pytest.raises(RamsesExtrasAdminRequiredError):
+                await handler(call)
+
+    @pytest.mark.asyncio
+    async def test_inject_message_rejects_non_admin_before_hardware_write(
+        self, setup_services
+    ) -> None:
+        """A non-admin user cannot inject a simulated packet."""
+        # Arrange
+        hass, handlers, engine = setup_services
+        hass.auth.async_get_user = AsyncMock(
+            return_value=SimpleNamespace(is_admin=False)
+        )
+        engine._endpoint.send_packet = AsyncMock()
+        call = ServiceCall(
+            hass,
+            "ramses_extras",
+            SERVICE_INJECT_MESSAGE,
+            {
+                "source_id": "32:168270",
+                "code": "31DA",
+                "payload": "0021",
+            },
+            context=Context(user_id="normal-user"),
+        )
+
+        # Act / Assert
+        with pytest.raises(RamsesExtrasAdminRequiredError):
+            await handlers[SERVICE_INJECT_MESSAGE](call)
+
+        engine._endpoint.send_packet.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_inject_message_allows_admin(self, setup_services) -> None:
+        """An admin user can inject a simulated packet."""
+        # Arrange
+        hass, handlers, engine = setup_services
+        hass.auth.async_get_user = AsyncMock(
+            return_value=SimpleNamespace(is_admin=True)
+        )
+        engine._endpoint.send_packet = AsyncMock()
+        call = ServiceCall(
+            hass,
+            "ramses_extras",
+            SERVICE_INJECT_MESSAGE,
+            {
+                "source_id": "32:168270",
+                "code": "31DA",
+                "payload": "0021",
+                "dst": "--:------",
+                "verb": "I",
+            },
+            context=Context(user_id="admin-user"),
+        )
+
+        # Act
+        result = await handlers[SERVICE_INJECT_MESSAGE](call)
+
+        # Assert
+        assert result["success"] is True
+        engine._endpoint.send_packet.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_activate_device_service_success(self, setup_services) -> None:

@@ -1,5 +1,7 @@
 from typing import Any
 
+from .systems_tree import systems_tree_status
+
 DOMAIN = "ramses_debugger"
 
 FEATURE_ID = "ramses_debugger"
@@ -89,8 +91,18 @@ FEATURE_DEFINITION = {
     "number_configs": RAMSES_DEBUGGER_NUMBER_CONFIGS,
     "boolean_configs": RAMSES_DEBUGGER_BOOLEAN_CONFIGS,
     "device_entity_mapping": RAMSES_DEBUGGER_DEVICE_ENTITY_MAPPING,
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 90,
+    },
     "websocket_commands": RAMSES_DEBUGGER_WEBSOCKET_COMMANDS,
+    "systems_tree_provider": systems_tree_status,
     "card_configs": RAMSES_DEBUGGER_CARD_CONFIGS,
+    "panel_settings": {
+        "icon": "M4 5h16v14H4zM7 9l3 3-3 3M13 15h4",
+        "needs_change": True,
+    },
+    "panel_contribution": {"module": "panel-contribution.js"},
     "required_entities": {},
     "entity_mappings": {
         # Entities needed by the humidity diagnostics card

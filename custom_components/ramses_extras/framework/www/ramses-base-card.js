@@ -34,15 +34,7 @@ const _ensureOptionsUpdatesSubscribed = (hass) => {
       if (payload.device_feature_matrix) {
         window.ramsesExtras.deviceFeatureMatrix = payload.device_feature_matrix;
       }
-      if (typeof payload.frontend_log_level === 'string' && payload.frontend_log_level) {
-        window.ramsesExtras.frontendLogLevel = payload.frontend_log_level;
-        window.ramsesExtras.debug = payload.frontend_log_level === 'debug';
-      } else if (typeof payload.debug_mode === 'boolean') {
-        window.ramsesExtras.debug = payload.debug_mode;
-        if (payload.debug_mode === true) {
-          window.ramsesExtras.frontendLogLevel = 'debug';
-        }
-      }
+      logger.applyFrontendLogLevel(payload);
       if (typeof payload.log_level === 'string' && payload.log_level) {
         window.ramsesExtras.logLevel = payload.log_level;
       }
@@ -744,6 +736,7 @@ export class RamsesBaseCard extends HTMLElement {
               window.ramsesExtras._featureLoadRetries = 0;
               window.ramsesExtras._featureInconclusiveRetries = 0;
             }
+            logger.applyFrontendLogLevel(result);
             if (result?.options && typeof result.options === 'object') {
               window.ramsesExtras.options = result.options;
             }

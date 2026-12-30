@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from custom_components.ramses_extras.features.ramses_rf_ui import panel
 from custom_components.ramses_extras.features.ramses_rf_ui.const import (
     CARD_FILE,
@@ -21,6 +23,25 @@ from custom_components.ramses_extras.features.ramses_rf_ui.panel import (
     find_cc_entry,
     frontend_hash,
 )
+
+
+@pytest.fixture(autouse=True)
+def heating_panel_assets():
+    """Patch the registry as if the heating feature definition is loaded."""
+    assets = [
+        {
+            "feature_id": "heating_control",
+            "module": CARD_FILE,
+            "option": "ramses_rf_ui_card",
+        },
+        {
+            "feature_id": "heating_control",
+            "module": DASHBOARD_FILE,
+            "option": "heating_control_dashboard",
+        },
+    ]
+    with patch.object(panel.extras_registry, "get_panel_assets", return_value=assets):
+        yield
 
 
 def _hass(cc_entries: list[MagicMock] | None = None) -> MagicMock:

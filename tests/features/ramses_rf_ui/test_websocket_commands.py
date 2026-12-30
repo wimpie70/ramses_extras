@@ -22,6 +22,41 @@ from custom_components.ramses_extras.features.ramses_rf_ui.const import (
 LAYOUT_DATA_KEY = layout_mod.DATA_KEY
 PanelLayout = layout_mod.PanelLayout
 
+
+def _patch_debugger_tree_provider():
+    """Patch the registry as if the debugger feature definition is loaded."""
+    from custom_components.ramses_extras.features.ramses_debugger.systems_tree import (
+        systems_tree_status,
+    )
+
+    return patch.object(
+        websocket_commands.extras_registry,
+        "get_systems_tree_providers",
+        return_value=[
+            {"feature_id": "ramses_debugger", "provider": systems_tree_status}
+        ],
+    )
+
+
+def _patch_heating_tree_provider():
+    """Patch the registry as if the heating feature definition is loaded."""
+    from custom_components.ramses_extras.features.heating_control.systems_tree import (
+        heating_page_status,
+    )
+
+    return patch.object(
+        websocket_commands.extras_registry,
+        "get_systems_tree_providers",
+        return_value=[
+            {
+                "feature_id": "heating_control",
+                "provider": heating_page_status,
+                "disabled": {"heating_enabled": False},
+            }
+        ],
+    )
+
+
 ERR_NOT_FOUND = websocket_commands.ERR_NOT_FOUND
 ERR_NOT_LOADED = websocket_commands.ERR_NOT_LOADED
 ws_discovery_devices = websocket_commands.ws_discovery_devices
@@ -32,6 +67,7 @@ ws_systems_tree = websocket_commands.ws_systems_tree
 
 # Past require_admin and async_response, to the coroutine itself.
 ws_weak_signal = inspect.unwrap(websocket_commands.ws_weak_signal)
+ws_keep_device = inspect.unwrap(websocket_commands.ws_keep_device)
 
 
 class _FakeConnection:
@@ -106,6 +142,78 @@ def test_systems_tree_gateways_only_for_administrators(admin: bool) -> None:
         (gwy,) = tree["gateways"]
         assert gwy["transport"] == "mqtt"
         assert gwy["pool"]["port_name"] == "mqtt://***@broker"
+
+
+def test_systems_tree_includes_panel_contribution_manifests() -> None:
+    # Arrange
+    manifests = [{"feature_id": "ramses_debugger", "module": "panel-contribution.js"}]
+    conn = _FakeConnection()
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": {"ramses_debugger": True}}
+
+    # Act
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_contributions",
+        return_value=manifests,
+    ):
+        ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert
+    assert conn.results[0][1]["panel_contributions"] == manifests
+
+
+def test_systems_tree_omits_panel_contributions_of_disabled_features() -> None:
+    # Arrange
+    manifests = [{"feature_id": "ramses_debugger", "module": "panel-contribution.js"}]
+    conn = _FakeConnection()
+
+    # Act
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_contributions",
+        return_value=manifests,
+    ):
+        ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+
+    # Assert
+    assert conn.results[0][1]["panel_contributions"] == []
+
+
+def test_systems_tree_includes_panel_settings_metadata() -> None:
+    metadata = [
+        {
+            "feature_id": "humidity_control",
+            "icon": "M12 3s6 6.5 6 11a6 6 0 0 1-12 0",
+        }
+    ]
+    conn = _FakeConnection()
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_settings",
+        return_value=metadata,
+    ):
+        ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+    assert conn.results[0][1]["panel_settings"] == metadata
+
+
+def test_systems_tree_includes_panel_example_manifests() -> None:
+    manifests = [
+        {
+            "feature_id": "humidity_control",
+            "module": "panel-example.js",
+            "order": 30,
+            "requires_fan": True,
+        }
+    ]
+    conn = _FakeConnection()
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_panel_examples",
+        return_value=manifests,
+    ):
+        ws_systems_tree(_hass(_coordinator()), conn, {"id": 1})
+    assert conn.results[0][1]["panel_examples"] == manifests
 
 
 def test_gateway_packets_only_for_administrators() -> None:
@@ -684,6 +792,74 @@ async def test_weak_signal_unknown_device() -> None:
     # Assert
     assert conn.errors[0][1] == ERR_NOT_FOUND
     assert not conn.results
+
+
+async def test_keep_device() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.entry.options = {"schema": {"03:000001": {}}}
+    meta = SimpleNamespace(status="lost", orphaned="not seen", set_status=MagicMock())
+    coordinator.discovery_manager.metadata = {"03:000001": meta}
+    coordinator.discovery_manager.days_to_keep.return_value = 9
+    conn = _FakeConnection()
+
+    # Act
+    await ws_keep_device(_hass(coordinator), conn, {"id": 2, "device_id": "03:000001"})
+
+    # Assert
+    assert conn.results == [(2, None)]
+    assert coordinator.options == {"schema": {"03:000001": {"_suppress_not_seen": 9}}}
+
+
+@pytest.mark.parametrize("why", ["not loaded", "unknown", "too old"])
+async def test_keep_device_refused(why: str) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.entry.options = {"schema": {"03:000001": {}}}
+    if why == "too old":
+        del coordinator.discovery_manager.days_to_keep
+    conn = _FakeConnection()
+
+    # Act
+    await ws_keep_device(
+        _hass(None if why == "not loaded" else coordinator),
+        conn,
+        {"id": 3, "device_id": "04:999999" if why == "unknown" else "03:000001"},
+    )
+
+    # Assert
+    code = {
+        "not loaded": ERR_NOT_LOADED,
+        "unknown": ERR_NOT_FOUND,
+        "too old": websocket_commands.ERR_CC_TOO_OLD,
+    }[why]
+    assert [error[1] for error in conn.errors] == [code]
+    assert not conn.results
+
+
+def test_keep_device_only_for_administrators() -> None:
+    conn = _FakeConnection(admin=False)
+    with pytest.raises(Unauthorized):
+        websocket_commands.ws_keep_device(
+            _hass(_coordinator()), conn, {"id": 1, "device_id": "03:000001"}
+        )
+    assert not conn.results
+
+
+@pytest.mark.parametrize("able", [True, False])
+def test_discovery_devices_tells_whether_one_can_be_kept(able: bool) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = []
+    if not able:
+        del coordinator.discovery_manager.days_to_keep
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 1})
+
+    # Assert
+    assert conn.results[0][1]["can_keep"] is able
 
 
 def test_discovery_devices_admin_only() -> None:
@@ -1645,9 +1821,13 @@ def test_systems_tree_has_the_debugger_when_it_is_on(
     hass = _hass(_coordinator())
     hass.data["ramses_extras"] = {"enabled_features": features}
     conn = _FakeConnection()
-    ws_systems_tree(hass, conn, {"id": 1})
+    with _patch_debugger_tree_provider():
+        ws_systems_tree(hass, conn, {"id": 1})
     ((_, tree),) = conn.results
-    assert tree["debugger"] == expected
+    if expected is None:
+        assert "debugger" not in tree
+    else:
+        assert tree["debugger"] == expected
 
 
 def test_systems_tree_says_whether_the_heating_is_on() -> None:
@@ -1656,7 +1836,8 @@ def test_systems_tree_says_whether_the_heating_is_on() -> None:
         hass = _hass(_coordinator())
         hass.data["ramses_extras"] = {"enabled_features": {"heating_control": on}}
         conn = _FakeConnection()
-        ws_systems_tree(hass, conn, {"id": 1})
+        with _patch_heating_tree_provider():
+            ws_systems_tree(hass, conn, {"id": 1})
         ((_, tree),) = conn.results
         assert tree["heating_enabled"] is on
         assert len(tree["systems"]) == 1
@@ -1687,7 +1868,8 @@ def test_systems_tree_has_the_heating_when_its_page_is_on(
     conn = _FakeConnection()
 
     # Act
-    ws_systems_tree(hass, conn, {"id": 1})
+    with _patch_heating_tree_provider():
+        ws_systems_tree(hass, conn, {"id": 1})
 
     # Assert: the feature stays on in the list, for its settings
     ((_, tree),) = conn.results
@@ -1722,10 +1904,11 @@ def test_systems_tree_of_a_dashboard_user_has_what_the_card_shows() -> None:
         "enabled_features": {"heating_control": True, "ramses_debugger": True}
     }
     trees = {}
-    for admin in (True, False):
-        conn = _FakeConnection(admin=admin)
-        ws_systems_tree(hass, conn, {"id": 1})
-        ((_, trees[admin]),) = conn.results
+    with _patch_debugger_tree_provider():
+        for admin in (True, False):
+            conn = _FakeConnection(admin=admin)
+            ws_systems_tree(hass, conn, {"id": 1})
+            ((_, trees[admin]),) = conn.results
 
     parts = {"systems", "ventilation", "other_devices"}
     assert set(trees[False]) == parts
@@ -1741,7 +1924,8 @@ def test_systems_tree_has_the_debugger_without_its_counts() -> None:
     # Not what Home Assistant has there now.
     hass.data["system_log"] = object()
     conn = _FakeConnection()
-    ws_systems_tree(hass, conn, {"id": 1})
+    with _patch_debugger_tree_provider():
+        ws_systems_tree(hass, conn, {"id": 1})
     ((_, tree),) = conn.results
     assert tree["debugger"] == {}
     assert len(tree["systems"]) == 1
@@ -1750,6 +1934,18 @@ def test_systems_tree_has_the_debugger_without_its_counts() -> None:
 def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     # Arrange: a FAN in schema with hvac_fan_card enabled, an area sensor,
     # an extras entity in hass.states, and an active arbiter demand
+    from custom_components.ramses_extras.features.co2_control.const import (
+        FEATURE_DEFINITION as CO2_DEFINITION,
+    )
+    from custom_components.ramses_extras.features.humidity_control.const import (
+        FEATURE_DEFINITION as HUMIDITY_DEFINITION,
+    )
+    from custom_components.ramses_extras.features.sensor_control.ventilation import (
+        resolve_ventilation_fan_areas,
+    )
+    from custom_components.ramses_extras.features.temp_control.const import (
+        FEATURE_DEFINITION as TEMP_DEFINITION,
+    )
     from custom_components.ramses_extras.framework.helpers.fan_speed_arbiter import (
         FanSpeedArbiter,
     )
@@ -1766,8 +1962,13 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
         "37:168270": {"_class": "REM", "_faked": True, "_owner": "me"},
     }
     hass = _hass(coordinator)
+    control_features = {
+        "humidity_control": True,
+        "co2_control": True,
+        "temp_control": True,
+    }
     extras_entry = SimpleNamespace(
-        data={"enabled_features": {"hvac_fan_card": True}},
+        data={"enabled_features": {"hvac_fan_card": True, **control_features}},
         options={
             "sensor_control": {
                 "area_sensors": {
@@ -1792,7 +1993,11 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     )
     hass.data["ramses_extras"] = {
         "config_entry": extras_entry,
-        "enabled_features": {"hvac_fan_card": True, "sensor_control": True},
+        "enabled_features": {
+            "hvac_fan_card": True,
+            "sensor_control": True,
+            **control_features,
+        },
         "fan_speed_arbiter": arbiter,
     }
     state_map = {
@@ -1809,17 +2014,70 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
     conn = _FakeConnection()
 
+    control_definitions = [
+        {
+            **definition["ventilation_control"],
+            "feature_id": definition["feature_id"],
+        }
+        for definition in (HUMIDITY_DEFINITION, CO2_DEFINITION, TEMP_DEFINITION)
+    ]
+
     # Act
-    ws_systems_tree(hass, conn, {"id": 42})
+    with (
+        patch.object(
+            websocket_commands.extras_registry,
+            "get_ventilation_controls",
+            return_value=control_definitions,
+        ),
+        patch.object(
+            websocket_commands.extras_registry,
+            "get_ventilation_area_providers",
+            return_value=[
+                {
+                    "feature_id": "sensor_control",
+                    "label": "sensor_control",
+                    "set_enabled_command": (
+                        "ramses_extras/sensor_control/set_area_enabled"
+                    ),
+                    "provider": resolve_ventilation_fan_areas,
+                }
+            ],
+        ),
+        patch.object(
+            websocket_commands.extras_registry,
+            "get_ventilation_cards",
+            return_value=[
+                {
+                    "feature_id": "hvac_fan_card",
+                    "element": "hvac-fan-card",
+                    "module": "hvac-fan-card.js",
+                }
+            ],
+        ),
+    ):
+        ws_systems_tree(hass, conn, {"id": 42})
 
     # Assert
     (_, tree) = conn.results[0]
-    assert tree["hvac_fan_card_enabled"] is True
+    assert tree["ventilation_card"] == {
+        "feature_id": "hvac_fan_card",
+        "element": "hvac-fan-card",
+        "module": "hvac-fan-card.js",
+    }
+    assert "hvac_fan_card_enabled" not in tree
     (fan,) = tree["ventilation"]
     assert "sensor.fan_control_mode_32_153289" in fan["entities"]
     assert len(fan["areas"]) == 1
     assert fan["areas"][0]["label"] == "Bathroom"
     assert fan["areas"][0]["humidity_entity"] == "sensor.bath_rh"
+    assert fan["areas"][0]["feature_id"] == "sensor_control"
+    assert fan["area_controls"] == [
+        {
+            "feature_id": "sensor_control",
+            "label": "sensor_control",
+            "set_enabled_command": "ramses_extras/sensor_control/set_area_enabled",
+        }
+    ]
     assert fan["control"]["control_mode"] == "manual_override"
     assert fan["control"]["resolved_command"] == "fan_high"
     # The control-row knobs land in the tree next to their switches.
@@ -1828,6 +2086,57 @@ def test_systems_tree_enriches_ventilation_with_extras_state() -> None:
     assert "number.relative_humidity_maximum_32_153289" in fan["entities"]
     assert "number.co2_threshold_32_153289" in fan["entities"]
     assert "select.temp_control_desired_speed_32_153289" in fan["entities"]
+    rows = {row["feature_id"]: row for row in fan["control_rows"]}
+    assert rows["humidity_control"]["label"] == "Dehumidify"
+    assert rows["co2_control"]["boost_label"] == "CO2 boost"
+    assert rows["temp_control"]["knob_prefixes"] == [
+        "select.temp_control_desired_speed_32_153289"
+    ]
+
+
+def test_systems_tree_omits_disabled_ventilation_control_entities() -> None:
+    """A disabled control feature contributes neither entities nor rows."""
+    coordinator = _coordinator()
+    coordinator.entry.options["schema"] = {
+        "_owner": "me",
+        "32:153289": {"_class": "FAN", "_owner": "me"},
+    }
+    hass = _hass(coordinator)
+    extras_entry = SimpleNamespace(
+        data={"enabled_features": {}},
+        options={},
+    )
+    hass.data["ramses_extras"] = {
+        "config_entry": extras_entry,
+        "enabled_features": {},
+    }
+    state_map = {
+        "switch.dehumidify_32_153289": SimpleNamespace(state="on"),
+    }
+    hass.states = SimpleNamespace(get=lambda eid: state_map.get(eid))
+    conn = _FakeConnection()
+
+    from custom_components.ramses_extras.features.humidity_control.const import (
+        FEATURE_DEFINITION as HUMIDITY_DEFINITION,
+    )
+
+    control_definitions = [
+        {
+            **HUMIDITY_DEFINITION["ventilation_control"],
+            "feature_id": HUMIDITY_DEFINITION["feature_id"],
+        }
+    ]
+    with patch.object(
+        websocket_commands.extras_registry,
+        "get_ventilation_controls",
+        return_value=control_definitions,
+    ):
+        ws_systems_tree(hass, conn, {"id": 42})
+
+    (_, tree) = conn.results[0]
+    (fan,) = tree["ventilation"]
+    assert fan["control_rows"] == []
+    assert "switch.dehumidify_32_153289" not in fan["entities"]
 
 
 def test_systems_tree_when_the_features_cannot_be_read() -> None:
@@ -1839,8 +2148,8 @@ def test_systems_tree_when_the_features_cannot_be_read() -> None:
     # All of them count as off, and the rest is still there.
     assert not conn.errors
     ((_, tree),) = conn.results
-    assert tree["debugger"] is None
-    assert tree["hvac_fan_card_enabled"] is False
+    assert "debugger" not in tree
+    assert "ventilation_card" not in tree
     assert len(tree["systems"]) == 1
 
 

@@ -5,11 +5,12 @@
  * settings.
  *
  * No page by itself: ramses-extras-panel.js makes one of it, with the overview,
- * the tabs of the components, the gateways and the debugger. No build step.
+ * the tabs of the components, the gateways and feature contributions. No build
+ * step.
  *
  * Data:    the Ramses Extras commands `ramses_extras/ramses_rf_ui/...`
  *          (systems/tree, discovery/devices, health/weak_signal,
- *          zones/assign, zones/remove, zones/delete,
+ *          health/keep, zones/assign, zones/remove, zones/delete,
  *          zones/device_order, zones/order, faked/add, faked/bind,
  *          faked/source)
  * Actions: the existing ramses_cc services (accept_discovered_device, ...)
@@ -61,6 +62,13 @@ const {
 } = await import(
   new URL(
     `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
+    import.meta.url,
+  ).href
+);
+
+const { ensureCustomElement } = await import(
+  new URL(
+    `./feature-contributions.js${new URL(import.meta.url).search}`,
     import.meta.url,
   ).href
 );
@@ -357,6 +365,17 @@ const WEAK_ACTIONS = {
     confirm: null,
   },
 };
+
+/** A device of ours that was not heard for too long. */
+const isSilent = (d) =>
+  d.status === "lost" || (d.status === "accepted" && Boolean(d.orphaned));
+
+/**
+ * A silent device that can be kept: not a lost faked sensor, and
+ * ramses_cc has a record and a schema entry of it.
+ */
+const canBeKept = (d) =>
+  isSilent(d) && d.in_schema && d.recorded !== false && !d.was_faked;
 
 /**
  * A discarded device that never sent anything, such as what is left of a
@@ -1633,23 +1652,12 @@ const writeCachedTree = (tree) => {
   }
 };
 
-// All pages. The overview, the gateways and the debugger (log, traffic,
-// packet-log) are drawn by ramses-extras-panel.js.
-const TABS = [
-  "overview",
-  "log",
-  "traffic",
-  "packet-log",
-  "home",
-  "ventilation",
-  "gateways",
-  "devices",
-  "settings",
-  "debugger-settings",
-];
-// The settings are no tab in the bar: the gear opens them, in the debugger only
-// those of the debugger.
-const SETTINGS_TABS = ["settings", "debugger-settings"];
+// The tab ids the shell itself knows. Feature contributions can add theirs;
+// a safe unknown id is kept while those are loading, so links keep working.
+const TAB_ID = /^[a-z0-9][a-z0-9-]*$/;
+// The settings are no tab in the bar: the gear opens them. Feature
+// contributions can add the ids of their own settings tabs.
+const SETTINGS_TABS = ["settings"];
 // The tabs that draw the systems tree (the others draw the device list).
 const TREE_TABS = ["overview", "home", "ventilation", "gateways"];
 // Key of the tab in the history state of an entry, and in its `#hash`.
@@ -1660,7 +1668,7 @@ const SECTION_STATE = "ramsesRfUiSection";
 /** The tab named in the URL hash, or null. */
 const tabFromHash = () => {
   const tab = String(location.hash || "").replace(/^#/, "");
-  return TABS.includes(tab) ? tab : null;
+  return TAB_ID.test(tab) ? tab : null;
 };
 
 const DISMISSED_KEY = `${DOMAIN}.owner_note_dismissed`;
@@ -1826,8 +1834,12 @@ export class RamsesRfUiPanel extends HTMLElement {
     return DOMAIN;
   }
 
+  get _settingsTabs() {
+    return SETTINGS_TABS;
+  }
+
   get _inSettings() {
-    return SETTINGS_TABS.includes(this._tab);
+    return this._settingsTabs.includes(this._tab);
   }
 
   /** The settings that are open. */
@@ -1874,7 +1886,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._dropZoom();
     this._error = null;
     this._treeNote = null;
-    const fromSettings = SETTINGS_TABS.includes(before);
+    const fromSettings = this._settingsTabs.includes(before);
     if (this._inSettings && !fromSettings) this._beforeSettings = before;
     if (tab === "settings") {
       this._settings.startWith(this._settingsOf(before), section);
@@ -1905,6 +1917,11 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._pollSoon();
   }
 
+  /** Whether feature-contributed tabs are all known already. */
+  get _tabsSettled() {
+    return true;
+  }
+
   /** The tabs of the systems tree, as it is now known. */
   _visibleTabs() {
     const systems = this._tree?.systems;
@@ -1923,8 +1940,14 @@ export class RamsesRfUiPanel extends HTMLElement {
 
   /** Back or Forward between two tab entries of this panel. */
   _popTab(event) {
-    const tab = event.state?.[TAB_STATE] ?? tabFromHash();
-    if (!TABS.includes(tab)) return;
+    // Entries this panel marked know their tab. Without that mark a hash
+    // that is a visible tab is still one: it may have been changed by hand.
+    const marked = event.state?.[TAB_STATE];
+    const hashed = event.state ? null : tabFromHash();
+    const fallback =
+      hashed && this._visibleTabs().includes(hashed) ? hashed : null;
+    const tab = marked && TAB_ID.test(marked) ? marked : fallback;
+    if (!tab) return;
     const other = tab !== this._tab;
     const section = Boolean(event.state?.[SECTION_STATE]);
     if (this._unsaved && (other || (this._settings.inSection && !section))) {
@@ -1995,7 +2018,7 @@ export class RamsesRfUiPanel extends HTMLElement {
   /** Whether the open page is never redrawn: a form of the settings. */
   _keepsPage() {
     if (this._tab === "settings") return true;
-    // Those of the debugger are left when it is not there.
+    // Feature settings are left when their contribution is not there.
     return this._inSettings && this._visibleTabs().includes(this._tab);
   }
 
@@ -2247,17 +2270,27 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._mountZoomCard();
   }
 
-  /** Import the hvac-fan-card module once; whether the element is known. */
+  /** The feature-owned detailed ventilation card manifest, when enabled. */
+  _ventilationCard() {
+    const card = this._tree?.ventilation_card;
+    return card?.feature_id && card?.element && card?.module ? card : null;
+  }
+
+  /** Import the detailed ventilation card once; whether its element is known. */
   async _loadFanCardModule() {
-    if (customElements.get("hvac-fan-card")) return true;
+    const card = this._ventilationCard();
+    if (!card) return false;
+    if (customElements.get(card.element)) return true;
     if (!this._zoomLoading) {
-      const base = window.ramsesExtras?.assetBase ?? "/local/ramses_extras";
-      this._zoomLoading = import(
-        `${base}/features/hvac_fan_card/hvac-fan-card.js`
-      ).catch(() => null);
+      this._zoomLoading = ensureCustomElement(card.feature_id, {
+        element: card.element,
+        module: card.module,
+      });
     }
-    await this._zoomLoading;
-    return Boolean(customElements.get("hvac-fan-card"));
+    const loaded = await this._zoomLoading;
+    // A failed import is not a permanent answer: the next open tries again.
+    if (!loaded) this._zoomLoading = null;
+    return loaded;
   }
 
   /**
@@ -2269,16 +2302,16 @@ export class RamsesRfUiPanel extends HTMLElement {
     const slot = this.shadowRoot?.getElementById("fan-zoom-slot");
     if (!slot || !this._zoomFan) return;
     if (!this._zoomCard) {
-      if (!customElements.get("hvac-fan-card")) {
+      const card = this._ventilationCard();
+      if (!card || !customElements.get(card.element)) {
         // While the import is in flight the slot keeps its loading note.
         if (this._zoomFailed) {
-          slot.textContent =
-            "The fan card could not be loaded. Is the hvac_fan_card feature enabled?";
+          slot.textContent = "The detailed fan card could not be loaded.";
           slot.classList.add("empty");
         }
         return;
       }
-      this._zoomCard = document.createElement("hvac-fan-card");
+      this._zoomCard = document.createElement(card.element);
       this._zoomCard.setConfig({ device_id: this._zoomFan });
     }
     this._zoomCard.hass = this._hass;
@@ -2311,7 +2344,8 @@ export class RamsesRfUiPanel extends HTMLElement {
    */
   _mountInlineFanCards() {
     const slots = this.shadowRoot?.querySelectorAll("[data-fan-slot]") ?? [];
-    const loaded = customElements.get("hvac-fan-card");
+    const card = this._ventilationCard();
+    const loaded = card && customElements.get(card.element);
     for (const slot of slots) {
       const fanId = slot.dataset.fanSlot;
       if (!loaded) {
@@ -2320,7 +2354,7 @@ export class RamsesRfUiPanel extends HTMLElement {
       }
       let el = (this._fanCardEls ??= {})[fanId];
       if (!el) {
-        el = document.createElement("hvac-fan-card");
+        el = document.createElement(card.element);
         el.setConfig({ device_id: fanId });
         this._fanCardEls[fanId] = el;
       }
@@ -3200,6 +3234,24 @@ export class RamsesRfUiPanel extends HTMLElement {
     }
   }
 
+  /** Stop reporting a silent device for some days. */
+  async _keep(deviceId) {
+    this._busy.add(deviceId);
+    this._render();
+    try {
+      await this._write({
+        type: "ramses_extras/ramses_rf_ui/health/keep",
+        device_id: deviceId,
+      });
+      this._error = null;
+    } catch (err) {
+      this._error = `Keep ${deviceId}: ${errorText(err)}`;
+    } finally {
+      this._busy.delete(deviceId);
+      await this._load();
+    }
+  }
+
   async _act(action, deviceId) {
     const def = ACTIONS[action];
     if (!def) return;
@@ -3885,6 +3937,14 @@ export class RamsesRfUiPanel extends HTMLElement {
       .join("");
   }
 
+  /** For a silent device: stop reporting it for some days. */
+  _keepButton(d) {
+    if (!this._data?.can_keep || !canBeKept(d)) return "";
+    return `<button class="act keep" data-keep="${esc(d.device_id)}" title="${
+      "Leave it in the schema, and do not report it as not seen for 7 days"
+    }">Keep</button>`;
+  }
+
   /** What can be done about a warning for a weak signal. */
   _weakButtons(d) {
     if (!weakSignal(d)) return "";
@@ -3970,7 +4030,9 @@ export class RamsesRfUiPanel extends HTMLElement {
         ${boundCell(d)}
         <td>${this._ownerCell(d, block)}</td>
         ${rssiCell(d)}
-        <td title="Packets: ${esc(d.source_count ?? 0)} sent, ${esc(
+        <td class="${isSilent(d) ? "silent" : ""}" title="Packets: ${esc(
+          d.source_count ?? 0,
+        )} sent, ${esc(
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
         <td class="actions">${
@@ -3978,7 +4040,9 @@ export class RamsesRfUiPanel extends HTMLElement {
             ? waits
               ? ""
               : "…"
-            : this._weakButtons(d) + (waits ? "" : buttons)
+            : this._keepButton(d) +
+              this._weakButtons(d) +
+              (waits ? "" : buttons)
         }</td>
       </tr>${note ? `<tr><td class="row-note" colspan="8">${note}</td></tr>` : ""}`;
   }
@@ -4036,7 +4100,7 @@ export class RamsesRfUiPanel extends HTMLElement {
         this._fan,
         {
           editable: Boolean(this._hass?.user?.is_admin),
-          zoomEnabled: Boolean(this._tree?.hvac_fan_card_enabled),
+          zoomEnabled: Boolean(this._tree?.ventilation_card),
           cardMode: this._fanCardsMode,
           phoneColumns: this._phoneColumns,
         },
@@ -4077,11 +4141,17 @@ export class RamsesRfUiPanel extends HTMLElement {
     if (
       this._tree &&
       this._tab !== "settings" &&
-      !visibleTabs.includes(this._tab)
+      !visibleTabs.includes(this._tab) &&
+      this._tabsSettled
     )
       this._tab = visibleTabs[0];
     // A fan that is no longer in the tree cannot stay zoomed in.
-    if (this._zoomFan && this._tree && !this._zoomedFan()) this._dropZoom();
+    if (
+      this._zoomFan &&
+      this._tree &&
+      (!this._zoomedFan() || !this._ventilationCard())
+    )
+      this._dropZoom();
 
     const settings = this._inSettings;
     const home = this._tab === "home";
@@ -4195,10 +4265,12 @@ export class RamsesRfUiPanel extends HTMLElement {
     if (this._zoomFan) this._mountZoomCard();
     if (this._tab === "ventilation") this._mountInlineFanCards();
     this._pruneFanCards();
+    const ventilationCard = this._ventilationCard();
     if (
       this._tab === "ventilation" &&
       this._fanCardsMode &&
-      !customElements.get("hvac-fan-card")
+      ventilationCard &&
+      !customElements.get(ventilationCard.element)
     )
       this._loadFanCardModule().then(() => this._mountInlineFanCards());
 
@@ -4218,6 +4290,11 @@ export class RamsesRfUiPanel extends HTMLElement {
         b.addEventListener("click", () =>
           this._weakSignal(b.dataset.weak, b.dataset.id),
         ),
+      );
+    root
+      .querySelectorAll("[data-keep]")
+      .forEach((b) =>
+        b.addEventListener("click", () => this._keep(b.dataset.keep)),
       );
     root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>
       el.addEventListener("click", (e) => {
@@ -4390,8 +4467,9 @@ export class RamsesRfUiPanel extends HTMLElement {
         if (areaNode) areaNode.enabled = !wasOn;
         b.disabled = true;
         try {
+          if (!b.dataset.areaCommand) throw new Error("no area command");
           await this._hass?.callWS({
-            type: "ramses_extras/sensor_control/set_area_enabled",
+            type: b.dataset.areaCommand,
             device_id: b.dataset.areaDevice,
             area_id: b.dataset.areaId,
             enabled: !wasOn,
@@ -4637,6 +4715,7 @@ ${HOME_STYLE}
   .rssi.good { color: var(--success-color, #43a047); }
   .rssi.weak { color: var(--warning-color, #ffa600); }
   .rssi.bad { color: var(--error-color, #db4437); }
+  .silent { color: var(--warning-color, #ffa600); font-weight: 700; }
   .chip.accepted { background: var(--success-color, #43a047); color: #fff; }
   .chip.lost, .chip.warn {
     background: var(--warning-color, #ffa600); color: #000;

@@ -59,6 +59,8 @@ def require_cc_api(coordinator: object, *names: str) -> None:
 class CcDeviceMetadata(Protocol):
     """The ramses_cc metadata of a device of the passive scan."""
 
+    status: Any
+    orphaned: str | None
     weak_signal: str | None
     weak_signal_dismissed: bool
 
@@ -84,6 +86,15 @@ class CcDiscoveryManager(Protocol):
 
         :returns: The scan entries.
         :rtype: Iterable[CcScanEntry]
+        """
+
+    def days_to_keep(self, device_id: str) -> int:
+        """Return for how many days a silent device is kept.
+
+        :param device_id: The device to keep.
+        :type device_id: str
+        :returns: The days, counted from when it was last seen.
+        :rtype: int
         """
 
 
