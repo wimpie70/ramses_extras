@@ -30,6 +30,9 @@ const load = (name) =>
 const { RamsesRfUiPanel, SettingsView, problems } = await load(
   "ramses-rf-ui-panel.js"
 );
+const { DESCRIBED_STYLE, DescribedSettings } = await load(
+  "ramses-extras-settings.js"
+);
 const {
   RELOAD_MS,
   airValue,
@@ -224,10 +227,15 @@ const EXTRAS_SETTINGS = {
   // A piece of a puzzle, for the other features.
   icon:
     "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
-  needsAChange: new Set(["features"]),
   endsInMenu: true,
-  bare: new Set(["features"]),
-  asks: { features: "confirm" },
+  // Those that are described by their feature.
+  page: (on) => new DescribedSettings(on),
+  actions: {
+    advanced_settings: [
+      ["export_yaml", "Export config to YAML"],
+      ["import_yaml", "Import config from YAML"],
+    ],
+  },
   // "Feature: Ramses Debugger" is in a list of only those.
   drop: /^[^:]+: /,
 };
@@ -238,10 +246,7 @@ const applyPanelSettings = (tree) => {
   const icons = EXTRAS_SETTINGS.groups[0][1];
   for (const meta of tree?.panel_settings ?? []) {
     if (!meta?.feature_id || !meta.icon) continue;
-    const key = `feature_${meta.feature_id}`;
-    icons[key] = meta.icon;
-    if (meta.needs_change) EXTRAS_SETTINGS.needsAChange.add(key);
-    if (meta.bare) EXTRAS_SETTINGS.bare.add(key);
+    icons[`feature_${meta.feature_id}`] = meta.icon;
   }
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
@@ -555,16 +560,13 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       });
   }
 
-  /** Load the small example modules declared for features that are off. */
-  _syncPanelExamples() {
-    const features = this._tree?.features ?? [];
-    const off = new Set(
-      features.filter((feature) => !feature.enabled).map(({ id }) => id),
-    );
+  /** Load the small example modules of these features. */
+  _syncPanelExamples(features) {
+    const wanted = new Set(features.map(({ id }) => id));
     const all = Array.isArray(this._tree?.panel_examples)
       ? this._tree.panel_examples.filter((m) => m?.feature_id)
       : [];
-    const manifests = all.filter(({ feature_id }) => off.has(feature_id));
+    const manifests = all.filter(({ feature_id }) => wanted.has(feature_id));
     const key = JSON.stringify(manifests);
     if (key === this._panelExampleKey) {
       const failed = manifests.some(({ feature_id }) =>
@@ -1163,6 +1165,28 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         </button></div>`;
   }
 
+  /** A feature that is on, and is only a card for the dashboards. */
+  _cardBox({ id, name }) {
+    const page = this._panelExamples.get(id);
+    return `<div class="box-place" data-card-only="${esc(id)}">
+        ${
+          page
+            ? `<div class="behind" aria-hidden="true" inert>${page(
+                this._hass,
+              )}</div>`
+            : ""
+        }
+        <div class="box still">
+          <span class="box-head">${outline(featureIcon(id))}<span>${esc(
+            name,
+          )}</span></span>
+          <span class="box-row"><span>No settings here, just use the card</span></span>
+          <span class="box-row"><span>On a Home Assistant dashboard: Add card, then ${esc(
+            name,
+          )}</span></span>
+        </div></div>`;
+  }
+
   _failedContributionBox(part) {
     return `<div class="box-place">
         <div class="box bad failed">
@@ -1184,26 +1208,35 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const some =
       parts.some((part) => !["devices", "gateways"].includes(part.id)) ||
       failed.length > 0;
+    const cards = (this._tree.features ?? []).filter(
+      ({ id, enabled }) => enabled && this._exampleManifest(id)?.card_only,
+    );
     return `<div class="overview ${some ? "" : "alone"} ${
       this._perRow === PER_ROW[0] ? "" : `per-row per-${this._perRow}`
     }">${perRowSwitch("Cards", "data-per-row", PER_ROW, this._perRow)}
         <div class="boxes">${parts.map((part) => this._box(part)).join("")}${failed
           .map((part) => this._failedContributionBox(part))
+          .join("")}${cards
+          .map((feature) => this._cardBox(feature))
           .join("")}</div>
-        ${this._moreFeatures(some)}</div>${this._chooseDialog()}`;
+        ${this._moreFeatures(some, cards)}</div>${this._chooseDialog()}`;
   }
 
-  /** An example of each feature that is off, and how to turn it on. */
-  _moreFeatures(some) {
+  /**
+   * An example of each feature that is off, and how to turn it on. `cards`
+   * are those that are on and have their example behind their box.
+   */
+  _moreFeatures(some, cards) {
     const features = this._tree.features ?? [];
     const on = features.filter((f) => f.enabled);
     if (on.some((f) => f.id === this._turningOn?.id)) this._turningOn = null;
     // They can be hidden once there is something else to see.
     const canHide = some || on.length > 0;
     const off = features.filter((f) => !f.enabled);
-    if (!off.length) return "";
     const hidden = canHide && !this._examples;
-    if (!hidden) this._syncPanelExamples();
+    const seen = hidden ? cards : [...cards, ...off];
+    if (seen.length) this._syncPanelExamples(seen);
+    if (!off.length) return "";
     const order = (this._tree.panel_examples ?? []).map(
       ({ feature_id }) => feature_id,
     );
@@ -1422,7 +1455,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 }
 
-const STYLE = `${EXAMPLE_STYLE}
+const STYLE = `${EXAMPLE_STYLE}${DESCRIBED_STYLE}
   #to-overview { display: grid; place-items: center; }
   .parts { padding-bottom: 0; }
   .parts .tab {
@@ -1491,7 +1524,8 @@ const STYLE = `${EXAMPLE_STYLE}
     text-shadow: 0 0 3px var(--card-background-color),
       0 0 3px var(--card-background-color), 0 0 6px var(--card-background-color);
   }
-  .box:hover { border-color: var(--primary-color); }
+  .box:not(.still):hover { border-color: var(--primary-color); }
+  .box.still { cursor: default; }
   .box.bad { border-color: var(--error-color, #db4437); }
   .box.failed:hover { border-color: var(--error-color, #db4437); }
   .overview { max-width: 1400px; margin: 0 auto; }

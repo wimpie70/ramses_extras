@@ -5,6 +5,8 @@ from typing import Any
 
 from homeassistant.helpers.entity import EntityCategory
 
+from .settings import CONTRIBUTION
+
 DOMAIN = "default"
 
 # Feature identification
@@ -137,6 +139,7 @@ FEATURE_DEFINITION = {
     "number_configs": DEFAULT_NUMBER_CONFIGS,
     "boolean_configs": DEFAULT_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": DEFAULT_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": CONTRIBUTION,
     "websocket_commands": DEFAULT_WEBSOCKET_COMMANDS,
     "required_entities": {
         "sensor": [

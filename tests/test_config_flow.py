@@ -141,8 +141,11 @@ class TestRamsesExtrasOptionsFlowHandler:
                 result = await flow.async_step_main_menu()
 
             menu = result["menu_options"]
-            assert ("feature_heating_control" in menu) is on
-            assert "feature_ramses_rf_ui" not in menu
+            assert menu == [
+                "features",
+                "advanced_settings",
+                *(["feature_heating_control"] if on else []),
+            ]
             info = result["description_placeholders"]["info"]
             assert f"have {int(on)} features enabled" in info
 
@@ -162,14 +165,14 @@ class TestRamsesExtrasOptionsFlowHandler:
             assert offered == set(AVAILABLE_FEATURES) - set(always_on)
             assert key.default() == ["heating_control"]
             text = form["description_placeholders"]["info"]
-            assert "**Heating Control**" in text
+            assert "**Heating Configuration**" in text
             assert "RAMSES RF UI" not in text
 
             # Everything off: what is always on stays
             result = await flow.async_step_features({"features": []})
         assert result["step_id"] == "confirm"
         info = result["description_placeholders"]["info"]
-        assert "- Heating Control (heating_control): DISABLED" in info
+        assert "- Heating Configuration (heating_control): DISABLED" in info
         assert "ramses_rf_ui" not in info
         staged = flow._pending_data["enabled_features_new"]
         assert {name for name, on in staged.items() if on} == set(always_on)
@@ -239,9 +242,10 @@ class TestRamsesExtrasOptionsFlowHandler:
             # Only what changes, also on a new install
             assert "RAMSES RF UI (" not in info
             assert (
-                "- Heating Control (heating_control): ENABLED\n"
-                "- Heating Control, page in the RAMSES RF UI: DISABLED\n"
-                "- Heating Control, card for Home Assistant dashboards: ENABLED\n\n"
+                "- Heating Configuration (heating_control): ENABLED\n"
+                "- Heating Configuration, page in the RAMSES RF UI: DISABLED\n"
+                "- Heating Configuration, card for Home Assistant dashboards: "
+                "ENABLED\n\n"
             ) in info
             await flow.async_step_confirm({})
         saved = update.call_args.kwargs
@@ -282,7 +286,7 @@ class TestRamsesExtrasOptionsFlowHandler:
                 }
             )
             info = confirm["description_placeholders"]["info"]
-            line = "- Heating Control, dashboard in Home Assistant: DISABLED"
+            line = "- Heating Configuration, dashboard in Home Assistant: DISABLED"
             assert f"Feature changes:\n{line}\n\n" in info
             await flow.async_step_confirm({})
         saved = update.call_args.kwargs
@@ -302,7 +306,7 @@ class TestRamsesExtrasOptionsFlowHandler:
                 {"features": ["hvac_fan_card"], **off}
             )
             info = confirm["description_placeholders"]["info"]
-            assert "Heating Control, page" not in info
+            assert "Heating Configuration, page" not in info
             await flow.async_step_confirm({})
         assert "heating_control_page" not in update.call_args.kwargs["options"]
 
@@ -404,6 +408,31 @@ class TestRamsesExtrasOptionsFlowHandler:
         log_key = probatio.Optional("log_level", default="warning")
         assert frontend_key in schema.schema
         assert log_key in schema.schema
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("options", "shown"),
+        [
+            ({}, ("info", "info")),
+            # Before it had levels it was on or off
+            ({"debug_mode": True}, ("debug", "info")),
+            ({"debug_mode": True, "frontend_log_level": "error"}, ("error", "info")),
+            ({"debug_mode": False, "log_level": "warning"}, ("info", "warning")),
+        ],
+    )
+    async def test_advanced_settings_shows_what_is_stored(self, hass, options, shown):
+        # Arrange
+        entry = MagicMock(data={CONF_ENABLED_FEATURES: {}}, options=options)
+        options_flow = RamsesExtrasOptionsFlowHandler(entry)
+        options_flow.hass = hass
+
+        # Act
+        with patch.object(options_flow, "_refresh_config_entry"):
+            result = await options_flow.async_step_advanced_settings(None)
+
+        # Assert
+        defaults = {str(key): key.default() for key in result["data_schema"].schema}
+        assert (defaults["frontend_log_level"], defaults["log_level"]) == shown
 
     @pytest.mark.asyncio
     async def test_feature_ramses_debugger_step(self, hass):

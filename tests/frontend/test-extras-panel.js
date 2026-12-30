@@ -4,6 +4,7 @@
  * the page it opens on.
  */
 
+import { readFileSync } from 'fs';
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
@@ -22,6 +23,10 @@ import * as simulatorExampleModule from '../../custom_components/ramses_extras/f
 import * as helloExampleModule from '../../custom_components/ramses_extras/features/hello_world/www/hello_world/panel-example.js';
 
 const WS = 'ramses_extras/ramses_rf_ui';
+const DESCRIBED = readFileSync(
+  new URL('../features/ramses_rf_ui/settings_page.json', import.meta.url),
+  'utf8'
+);
 const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
 const SIMULATOR_PANEL = { feature_id: 'device_simulator', module: 'panel-contribution.js' };
 const CONTROL = {
@@ -70,7 +75,7 @@ const PANEL_EXAMPLES = [
   panelExample('co2_control', 40, { requires_fan: true }),
   panelExample('temp_control', 50, { requires_fan: true }),
   panelExample('sensor_control', 60, { requires_fan: true }),
-  panelExample('device_status_card', 70),
+  panelExample('device_status_card', 70, { card_only: true }),
   panelExample('floorplan_helper', 80),
   panelExample('ramses_debugger', 90),
   panelExample('device_simulator', 100, { turn_on_in_settings: true }),
@@ -94,13 +99,10 @@ const PANEL_SETTINGS = [
   {
     feature_id: 'heating_control',
     icon: 'M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1 2 2 2 0-3-.5-5 1-8z',
-    needs_change: true,
-    bare: true,
   },
   {
     feature_id: 'ramses_debugger',
     icon: 'M4 5h16v14H4zM7 9l3 3-3 3M13 15h4',
-    needs_change: true,
   },
   {
     feature_id: 'hvac_fan_card',
@@ -288,6 +290,7 @@ const open = async ({ hash = '' } = {}) => {
     ),
     callWS: jest.fn(async ({ type }) => {
       if (type === 'config_entries/get') return [{ entry_id: 'cc', state: 'loaded' }];
+      if (type === `${WS}/settings`) return JSON.parse(DESCRIBED);
       if (down) throw down;
       return JSON.parse(JSON.stringify(type === `${WS}/systems/tree` ? tree : scan));
     }),
@@ -1193,9 +1196,40 @@ describe('The features that are off', () => {
     expect(tick()).toBeNull();
   });
 
+  test('of which one is only a card: a box says so once it is on', async () => {
+    const card = () => $('[data-card-only]');
+    await open();
+    expect(card()).toBeNull();
+    expect(example('device_status_card').querySelector('[data-turn-on]')).not.toBeNull();
+
+    setFeatures('device_status_card', 'hello_world');
+    await open();
+    expect($$('[data-card-only]')).toHaveLength(1);
+    expect(card().dataset.cardOnly).toBe('device_status_card');
+    expect(words(card().querySelector('.box'))).toBe(
+      'Ramses Device Status Card No settings here, just use the card ' +
+        'On a Home Assistant dashboard: Add card, then Ramses Device Status Card'
+    );
+    expect(examples()).not.toContain('device_status_card');
+    // Nothing to open or to press, also not in the picture behind it.
+    expect(card().querySelector('.box').matches('button, [data-tab]')).toBe(false);
+    expect(card().querySelectorAll('.box :is(a, button)')).toHaveLength(0);
+    expect(card().querySelector('.behind[inert][aria-hidden="true"]')).not.toBeNull();
+    // Also with the examples hidden, and when the page is opened that way.
+    await setTick(false);
+    expect(card()).not.toBeNull();
+    await open();
+    expect(examples()).toEqual([]);
+    expect(words(card().querySelector('.behind'))).toContain('Garage');
+  });
+
   test('look like the real ones, with a house that is not there', async () => {
     await open();
     expect(example('heating_control').querySelectorAll('.system .zone').length).toBe(2);
+    // With the icon that the feature itself has given.
+    expect(example('heating_control').querySelector('h3 path').getAttribute('d')).toBe(
+      PANEL_SETTINGS[0].icon
+    );
     expect(shown('heating_control')).toMatch(
       /My home.*Living room.*20\.6°.*→ 21\.0°.*Bedroom.*18\.2°/
     );
@@ -2335,20 +2369,22 @@ describe('The gateways', () => {
   });
 
   test('what else stays in view goes below them', async () => {
-    let resized;
-    const watched = [];
+    // The settings have one of their own.
+    const made = [];
     window.ResizeObserver = class {
-      constructor(fn) {
-        resized = fn;
+      constructor(resized) {
+        Object.assign(this, { resized, watched: [] });
+        made.push(this);
       }
       observe(el) {
-        watched.push(el);
+        this.watched.push(el);
       }
       disconnect() {
-        watched.length = 0;
+        this.watched.length = 0;
       }
     };
     await open();
+    const { watched, resized } = made.find((one) => one.watched.length);
     expect(watched.length).toBe(1);
     expect(watched[0] === bar()).toBe(true);
     // Another one is drawn: that one counts.

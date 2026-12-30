@@ -59,7 +59,7 @@ note: the following are tested with an Orcon WTW
 - **FAN Configuration (Sensor Control)** – central sensor mapping for Humidity Control + CO2 Control + Temp Control + HVAC Fan Card
 - **Ramses Debugger** – advanced debugging tools for Ramses RF protocol analysis
 - **RAMSES RF UI** – sidebar panel with all components (heating, ventilation, gateways, devices, debugger) and all settings in one place; always on
-- **Heating Control** – the heating in that panel (controllers, zones, hot water), with a dashboard card and a dashboard
+- **Heating Configuration** – the heating in that panel (controllers, zones, hot water), with a dashboard card and a dashboard
 - **Default feature** - Common/reusable websockets, entities, etc to be used by other features
 
 ### **✅ HVAC Fan Card**
@@ -278,9 +278,9 @@ the boxes of the overview are the way in, with ← to go back.
   name) before the id, temperature, demand and a
   battery icon (green normal, red low, grey not reported); a weak signal
   shows as an orange type badge.
-  Controller mode and preset can be changed here. With several controllers,
-  a picker selects one. Missing values show as `--`. A click opens the device
-  in Home Assistant.
+  The mode and preset of a controller are only shown here; change them on the
+  dashboard card. With several controllers, a picker selects one. Missing values
+  show as `--`. A click opens the device in Home Assistant.
 
   It also edits the zones:
   - **Put a device in a zone**: drag a device from _Other devices_ onto its
@@ -490,14 +490,22 @@ the boxes of the overview are the way in, with ← to go back.
 - **Settings** (the gear at the top right; press it again to close them and return
   to the tab before): the options of **Ramses Extras** (features on and off, the
   advanced settings, and those of each feature) and of `ramses_cc`, as a list of
-  sections in groups, with the open one next to it. In the debugger the gear opens
-  only the settings of the debugger. The list says how each
+  sections in groups, with the open one next to it: _Extras Configuration_, and one
+  for each component that has settings. In the debugger the gear opens only the
+  settings of the debugger. The list says how each
   stands: how the gateway is connected, whether the device scan and the packet log
-  are on, how many devices are new or have a problem. Each field has its help next
-  to it, and **Save** is grey until something is changed. Leaving a section with
+  are on, how many devices are new or have a problem. Leaving a section with
   changes that are not saved asks first: save, discard or keep editing. On a phone
-  the list comes first; ← or the browser's Back button returns to it, and the help
-  is behind an ⓘ.
+  the list comes first; ← or the browser's Back button returns to it.
+  - Every setting is a row: its name and help, and the field next to it. On a phone the
+    help is behind an ⓘ.
+  - For the features, the advanced settings, Heating Configuration and the Ramses Debugger a
+    bar lists what is changed in all of them, by section, from what to what, and saves
+    it in one go. × leaves one change, or a whole section, as it was. A value that
+    cannot be is red at once. **Undo** after saving puts back what it was. When a feature
+    is turned off, the bar says which of its changes are not saved.
+  - Settings that are used less are in groups that open in place.
+  - The other sections have their own **Save**, grey until something is changed.
 - **Open on**, in the settings, is what you see first: the overview, one of the
   components you have, or the page you used last. It is the overview until you pick
   something else, and when that component is no longer there. It is kept in the
@@ -533,27 +541,32 @@ are in view there.
 once `ramses_cc` is set up, and has no switch. What is in it are features, all off at
 first: turn on what you have, on the overview, with _Enable/Disable Features_ in the
 settings of the panel, or in _Ramses Extras → Configure_. The heating is the feature
-**Heating Control**. While it is off:
+**Heating Configuration**. While it is off:
 
 - the Heating tab, the dashboard card and the dashboard are not there;
 - everything else is, and faked sensors go on sending their temperature.
 
 The overview has a faint example of each feature that is off: what it looks like, with
-made-up values, and a button to turn it on. Heating Control then asks what you want to
-see of it. The Device Simulator opens the settings instead, as it asks for a confirmation.
+made-up values, and a button to turn it on. Heating Configuration then asks what
+you want to see of it. The Device Simulator opens the settings instead, as it asks for a confirmation.
 Once a feature is on or there is a fan, **Show examples** hides them all when unticked,
 and the tick stays on the overview to have them back. The settings have the same tick, and
 it is kept in the browser. The boxes of what is on have the same kind of picture faint
-behind them: only to look at, also with made-up values.
+behind them: only to look at, also with made-up values. The Ramses Device Status Card is
+only a card for dashboards: its box says so, and has nothing to open or to set.
 
-Heating Control has three switches of its own: the Heating page of the panel, the card
+The Heating page is for setting up the heating: zones, their devices, names, order and
+faked sensors. The mode and the preset of a controller are only shown there. They are
+changed on the dashboard card or the dashboard.
+
+Heating Configuration has three switches of its own: the Heating page of the panel, the card
 for Home Assistant dashboards, and the Home Assistant dashboard. All three are on as long
-as you do not change them. In the settings of the panel they are right below Heating
-Control while it is ticked, and **Turn on** on the overview asks for them. Changes apply
+as you do not change them. In the settings of the panel they are right below **Heating
+Configuration** while it is ticked, and **Turn on** on the overview asks for them. Changes apply
 without a restart; load a page that is open in the browser again after one.
 
 In older versions the RAMSES RF UI was a feature that could be off: who had it on has
-Heating Control on after the update, for the others it is off. The card and the dashboard
+Heating Configuration on after the update, for the others it is off. The card and the dashboard
 had one switch together then: if it was off, both are off after the update.
 
 The panel is only for Home Assistant administrators. Anyone can see the card and the

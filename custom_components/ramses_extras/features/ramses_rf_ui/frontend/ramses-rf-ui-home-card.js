@@ -195,6 +195,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
             phoneColumns: Number(this._config.phone_columns) === 1 ? 1 : 2,
             reloading: this._wait.waiting,
             controllerButtons: this._config.controller_buttons !== false,
+            control: true,
           },
         )
       : "";

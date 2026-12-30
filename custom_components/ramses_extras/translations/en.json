@@ -30,8 +30,8 @@
         },
         "sections": {
           "heating_control": {
-            "name": "What to show of Heating Control",
-            "description": "Only while Heating Control is on.",
+            "name": "What to show of Heating Configuration",
+            "description": "Only while Heating Configuration is on.",
             "data": {
               "heating_control_page": "Heating page in the RAMSES RF UI",
               "ramses_rf_ui_card": "Heating card for Home Assistant dashboards",
@@ -62,7 +62,7 @@
           "feature_ramses_debugger": "Feature: Ramses Debugger",
           "feature_device_simulator": "Feature: Device Simulator",
           "feature_floorplan_helper": "Feature: Floorplan Helper",
-          "feature_heating_control": "Feature: Heating Control"
+          "feature_heating_control": "Feature: Heating Configuration"
         }
       },
       "device_simulator_warning": {
@@ -85,8 +85,23 @@
           "log_level": "Log level (backend)"
         }
       },
+      "advanced_yaml_export": {
+        "title": "Export config to YAML",
+        "data": {
+          "yaml_preview": "Your configuration, to copy",
+          "action": "What to do"
+        }
+      },
+      "advanced_yaml_import": {
+        "title": "Import config from YAML",
+        "description": "{info}",
+        "data": {
+          "yaml_content": "The configuration to import",
+          "action": "What to do"
+        }
+      },
       "feature_heating_control": {
-        "title": "Heating Control",
+        "title": "Heating Configuration",
         "description": "{info}",
         "data": {
           "heating_control_page": "Heating page in the RAMSES RF UI",

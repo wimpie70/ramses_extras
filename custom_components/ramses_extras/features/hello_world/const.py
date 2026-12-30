@@ -25,6 +25,8 @@ Semantics:
 
 from typing import Any
 
+from ...framework.helpers.config.settings import Contribution, Section
+
 DOMAIN = "hello_world"
 
 # Feature identification
@@ -123,6 +125,9 @@ FEATURE_DEFINITION = {
     "switch_configs": HELLO_WORLD_SWITCH_CONFIGS,
     "boolean_configs": HELLO_WORLD_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": HELLO_WORLD_DEVICE_ENTITY_MAPPING,
+    "settings_contribution": Contribution(
+        sections=(Section(step_id="feature_hello_world", group="other", order=20),),
+    ),
     "panel_example": {
         "module": "panel-example.js",
         "order": 110,
