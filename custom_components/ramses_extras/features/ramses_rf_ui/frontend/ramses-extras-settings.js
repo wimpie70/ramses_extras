@@ -47,7 +47,12 @@ export class DescribedSettings {
    */
   constructor(on) {
     this._on = on;
-    this.hass = null;
+    this._editors = on.editors ?? new Map();
+    this._ensureEditor = on.ensure;
+    this._editorElement = null;
+    this._editorStep = null;
+    this._editorLoading = 0;
+    this._hass = null;
     /** The steps of the options flow to pick from: `{name, steps}` a group. */
     this.groups = [];
     this.busy = false;
@@ -83,6 +88,15 @@ export class DescribedSettings {
     );
     this.bar.setAttribute("role", "region");
     this.bar.setAttribute("aria-label", "Changes");
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._editorElement) this._editorElement.hass = hass;
+  }
+
+  get hass() {
+    return this._hass;
   }
 
   async load() {
@@ -140,12 +154,14 @@ export class DescribedSettings {
 
   /** Whether a section is one of these. */
   has(step) {
-    return step === "features" || step in this._sections;
+    return (
+      step === "features" || step in this._sections || this._editors.has(step)
+    );
   }
 
   /** Whether it is drawn with the form element of Home Assistant. */
   hasFields(step) {
-    return step !== "features";
+    return step !== "features" && !this._editors.has(step);
   }
 
   /**
@@ -207,12 +223,19 @@ export class DescribedSettings {
   }
 
   get dirty() {
-    return this._changed.length > 0;
+    return this._changed.length > 0 || Boolean(this._editorElement?.dirty);
+  }
+
+  /** Whether the dirty state is of a custom editor that cannot move sections. */
+  get customDirty() {
+    return Boolean(this._editorElement?.dirty);
   }
 
   /** The sections with something that is not saved yet. */
   get unsaved() {
-    return new Set(this._changed.flatMap(({ steps }) => steps));
+    const steps = new Set(this._changed.flatMap(({ steps }) => steps));
+    if (this._editorElement?.dirty && this._editorStep) steps.add(this._editorStep);
+    return steps;
   }
 
   /** The name of a setting, with its device when it has one. */
@@ -223,7 +246,11 @@ export class DescribedSettings {
   /** What is changed, a line for each. */
   changes() {
     const left = this._leftOutWords();
+    const editor = this._editorElement?.dirty
+      ? (this._editorElement.changes?.() ?? ["FAN Configuration: unsaved changes"])
+      : [];
     return [
+      ...editor,
       ...this._changed.map(
         (item) =>
           `${this._label(item)}: ${this._words(item, item.value)} → ${this._words(
@@ -283,8 +310,13 @@ export class DescribedSettings {
 
   /** Save all of it; false when that was not possible. */
   async save() {
+    if (this._editorElement?.dirty) {
+      const editorSaved = await this._editorElement.save?.();
+      if (!editorSaved) return false;
+    }
     const changed = this._changed;
     if (changed.some((item) => this._wrong(item))) return false;
+    if (!changed.length) return true;
     const former = new Map(changed.map(({ id, value }) => [id, value]));
     const saved = await this._send(
       new Map(changed.map((item) => [item.id, this._now(item)])),
@@ -365,6 +397,7 @@ export class DescribedSettings {
   }
 
   discard() {
+    this._editorElement?.discard?.();
     this._forget();
     this._message = null;
     this._sync();
@@ -383,10 +416,54 @@ export class DescribedSettings {
   /** A section, by its step. It keeps itself up to date from then on. */
   render(step) {
     this._syncs = [];
+    const editor = this._editors.get(step);
+    if (!editor) {
+      this._editorElement = null;
+      this._editorStep = null;
+    }
     const body =
-      step === "features" ? this._renderFeatures() : this._renderFields(step);
+      step === "features"
+        ? this._renderFeatures()
+        : editor
+          ? this._renderEditor(step, editor)
+          : this._renderFields(step);
     this._sync();
     return body;
+  }
+
+  /**
+   * The feature-owned editor of a settings section. It is loaded lazily and
+   * remains responsible for its own options-flow steps, validation and saves.
+   */
+  _renderEditor(step, editor) {
+    const holder = el(
+      "div",
+      { className: "feature-settings-editor" },
+      el("p", { className: "muted", textContent: "Loading…" }),
+    );
+    const loading = ++this._editorLoading;
+    (async () => {
+      const loaded = this._ensureEditor
+        ? await this._ensureEditor(editor.featureId, editor)
+        : false;
+      if (!holder.isConnected || loading !== this._editorLoading) return;
+      if (!loaded) {
+        holder.replaceChildren(
+          el("p", {
+            className: "error",
+            textContent: "This settings editor could not be loaded.",
+          }),
+        );
+        return;
+      }
+      const element = document.createElement(editor.element);
+      element.setConfig?.(editor.config ?? {});
+      this._editorElement = element;
+      this._editorStep = step;
+      holder.replaceChildren(element);
+      if (this._hass) element.hass = this._hass;
+    })();
+    return holder;
   }
 
   /** Show it as it is now, without drawing it again: something can be typed. */

@@ -661,6 +661,7 @@ export class SettingsView {
       saved: () => this._pageSaved(),
       field: (...args) => this._renderRow(...args),
       name: (id) => this._sections.find((s) => s.id === id)?.label ?? "",
+      editors: on.editors,
     });
     this._marked = "";
     // How high the open section is, to keep it next to the list: see the styles.
@@ -1175,9 +1176,11 @@ export class SettingsView {
         await this._selectSection(now);
       this._pickedAt = Date.now();
     };
-    // What is changed in one page stays there while another one is opened.
+    // What is changed in the central described pages stays there while
+    // another one is opened. A dirty custom editor cannot move with its
+    // section, so leaving it still asks what to do first.
     const pages = [section, this._section].every((s) => s && this._hasPage(s));
-    if (section === this._section || pages) open();
+    if (section === this._section || (pages && !this._page?.customDirty)) open();
     else this.leave(open);
   }
 
@@ -1802,11 +1805,14 @@ export class RamsesRfUiPanel extends HTMLElement {
       ? Number(every)
       : REFRESH_DEFAULT;
     this._loading = false;
+    // Feature-owned custom settings editors, by settings-section step id.
+    this._settingsEditorRegistry = new Map();
     this._settings = new SettingsView(
       {
         opened: () => this._sectionOpened(),
         back: () => this._backToSettings(),
         saved: () => this._settingsSaved(),
+        editors: this._settingsEditorRegistry,
       },
       this._settingsSources,
     );

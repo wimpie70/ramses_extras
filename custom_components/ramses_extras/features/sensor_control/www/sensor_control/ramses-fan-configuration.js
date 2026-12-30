@@ -45,8 +45,9 @@ const STYLE = `
     box-sizing: border-box; max-width: 1100px; padding: 16px;
     display: flex; flex-direction: column; gap: 14px;
   }
+  .content.embedded { max-width: none; padding: 0; }
   .head { display: flex; align-items: end; gap: 16px; flex-wrap: wrap; }
-  .head h2 { flex: 1 1 260px; margin: 0; font-size: 22px; font-weight: 400; }
+  .head h2, .head .space { flex: 1 1 260px; margin: 0; font-size: 22px; font-weight: 400; }
   label.fan { display: flex; flex-direction: column; gap: 4px; min-width: 240px; }
   label.fan span, .group-title { color: var(--secondary-text-color); font-size: 13px; }
   select, button {
@@ -140,6 +141,33 @@ export class RamsesFanConfiguration extends HTMLElement {
 
   get hass() {
     return this._hass;
+  }
+
+  /** Whether the open form has a change that is not saved yet. */
+  get dirty() {
+    return this._dirty;
+  }
+
+  /** What is not saved yet, in the words of the settings shell. */
+  changes() {
+    if (!this._dirty) return [];
+    const group = this._state?.groups?.find(({ value }) => value === this._state?.group);
+    return [`FAN Configuration: unsaved changes in ${group?.label ?? "this task"}`];
+  }
+
+  /** Save the open form; false means the user still has something to correct. */
+  async save() {
+    if (!this._dirty) return true;
+    return this._submit();
+  }
+
+  /** Put back the values of the open form, without leaving its task. */
+  discard() {
+    if (!this._dirty) return;
+    this._data = { ...this._initial };
+    this._dirty = false;
+    this._error = null;
+    this._render();
   }
 
   connectedCallback() {
@@ -253,22 +281,26 @@ export class RamsesFanConfiguration extends HTMLElement {
   }
 
   async _submit(payload = this._data) {
-    if (!this._flow || this._busy) return;
+    if (!this._flow || this._busy) return false;
     const sequence = ++this._sequence;
     this._busy = true;
     this._error = null;
     this._notice = null;
     this._render();
+    let saved = false;
     try {
       const state = await this._flow.submit(payload);
-      if (sequence !== this._sequence) return;
+      if (sequence !== this._sequence) return false;
       const errors = state.step?.errors ?? {};
       const preserveData = Object.keys(errors).length > 0;
       this._acceptState(state, { preserveData });
       if (preserveData) this._error = "Not saved: correct the highlighted fields.";
-      else if (!state.confirmation) this._notice = "Settings saved.";
+      else if (!state.confirmation) {
+        this._notice = "Settings saved.";
+        saved = true;
+      }
     } catch (err) {
-      if (sequence !== this._sequence) return;
+      if (sequence !== this._sequence) return false;
       this._error = err?.body?.message || err?.message || String(err);
     } finally {
       if (sequence === this._sequence) {
@@ -276,6 +308,7 @@ export class RamsesFanConfiguration extends HTMLElement {
         this._render();
       }
     }
+    return saved;
   }
 
   async _collectionAction(action, objectId = null) {
@@ -309,8 +342,11 @@ export class RamsesFanConfiguration extends HTMLElement {
   _renderHead() {
     const state = this._state;
     const fans = state?.fans ?? [];
+    const title = this._config?.embedded
+      ? '<span class="space" aria-hidden="true"></span>'
+      : "<h2>FAN Configuration</h2>";
     return `<div class="head">
-      <h2>FAN Configuration</h2>
+      ${title}
       <label class="fan"><span>Fan</span>
         <select id="fanSelect" ${this._busy || !fans.length ? "disabled" : ""}>
           ${fans
@@ -406,7 +442,7 @@ export class RamsesFanConfiguration extends HTMLElement {
   }
 
   _renderFormActions() {
-    return `<div class="form-actions">
+    return `<div class="form-actions" ${this._dirty ? "" : "hidden"}>
       <span class="dirty-note">${this._dirty ? "Not saved yet" : ""}</span>
       <button class="discard" ${this._busy || !this._dirty ? "disabled" : ""}>Discard</button>
       <button class="cancel" ${this._busy ? "disabled" : ""}>Back without saving</button>
@@ -424,23 +460,26 @@ export class RamsesFanConfiguration extends HTMLElement {
 
   _render() {
     if (!this.shadowRoot) return;
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style>
-      <ha-card><div class="content">
-        ${this._renderHead()}
-        ${this._renderTabs()}
-        ${this._renderControlLinks()}
-        ${this._renderMessages()}
-        ${this._busy && this._state ? '<p class="empty">Loading…</p>' : ""}
-        ${this._renderDescription()}
-        ${this._renderBody()}
-      </div></ha-card>`;
+    const embedded = this._config?.embedded === true;
+    const content = `<div class="content${embedded ? " embedded" : ""}">
+      ${this._renderHead()}
+      ${this._renderTabs()}
+      ${this._renderControlLinks()}
+      ${this._renderMessages()}
+      ${this._busy && this._state ? '<p class="empty">Loading…</p>' : ""}
+      ${this._renderDescription()}
+      ${this._renderBody()}
+    </div>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style>${
+      embedded ? content : `<ha-card>${content}</ha-card>`
+    }`;
     this._bind();
     this._mountForm();
   }
 
   _bind() {
     const root = this.shadowRoot;
-    root.getElementById("fanSelect")?.addEventListener("change", (event) => {
+    root.querySelector("#fanSelect")?.addEventListener("change", (event) => {
       if (this._guardDirty()) return;
       this._open({
         fanId: event.target.value,
@@ -480,12 +519,7 @@ export class RamsesFanConfiguration extends HTMLElement {
       ),
     );
     root.querySelector(".save")?.addEventListener("click", () => this._submit());
-    root.querySelector(".discard")?.addEventListener("click", () => {
-      this._data = { ...this._initial };
-      this._dirty = false;
-      this._error = null;
-      this._render();
-    });
+    root.querySelector(".discard")?.addEventListener("click", () => this.discard());
     root.querySelector(".cancel")?.addEventListener("click", () => {
       this._dirty = false;
       this._open({
@@ -496,7 +530,7 @@ export class RamsesFanConfiguration extends HTMLElement {
   }
 
   _mountForm() {
-    const slot = this.shadowRoot?.getElementById("form-slot");
+    const slot = this.shadowRoot?.querySelector("#form-slot");
     const step = this._state?.step;
     if (!slot || !step?.data_schema?.length || !customElements.get("ha-form"))
       return;
@@ -519,9 +553,11 @@ export class RamsesFanConfiguration extends HTMLElement {
     form.addEventListener("value-changed", (event) => {
       this._data = { ...this._data, ...event.detail.value };
       this._dirty = !sameData(this._data, this._initial);
+      const actions = this.shadowRoot.querySelector(".form-actions");
       const note = this.shadowRoot.querySelector(".dirty-note");
       const save = this.shadowRoot.querySelector(".save");
       const discard = this.shadowRoot.querySelector(".discard");
+      if (actions) actions.hidden = !this._dirty;
       if (note) note.textContent = this._dirty ? "Not saved yet" : "";
       if (save) save.disabled = this._busy || !this._dirty;
       if (discard) discard.disabled = this._busy || !this._dirty;

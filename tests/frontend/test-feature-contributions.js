@@ -44,6 +44,28 @@ describe('panelContributionOf', () => {
     );
   });
 
+  test('accepts a settings-only part with a lazy feature-owned editor', () => {
+    const settingsOnly = {
+      featureId: 'feature_one',
+      parts: [
+        {
+          ...part,
+          pages: [],
+          settingsSection: 'feature_feature_one',
+          settingsPage: {
+            element: 'feature-settings-editor',
+            module: 'feature-settings-editor.js',
+            config: { embedded: true },
+          },
+        },
+      ],
+    };
+
+    expect(panelContributionOf({ panelContribution: settingsOnly }, 'feature_one')).toBe(
+      settingsOnly
+    );
+  });
+
   test.each([
     ['of another feature', { featureId: 'other', parts: [part] }],
     ['without parts', { featureId: 'feature_one', parts: 'no' }],
@@ -77,6 +99,33 @@ describe('panelContributionOf', () => {
       {
         featureId: 'feature_one',
         parts: [{ ...part, pages: [{ ...page, config: 'profiles' }] }],
+      },
+    ],
+    [
+      'with a settings editor but no settings section',
+      {
+        featureId: 'feature_one',
+        parts: [
+          {
+            ...part,
+            pages: [],
+            settingsPage: { element: 'feature-editor', module: 'feature-editor.js' },
+          },
+        ],
+      },
+    ],
+    [
+      'with an unsafe settings editor module',
+      {
+        featureId: 'feature_one',
+        parts: [
+          {
+            ...part,
+            pages: [],
+            settingsSection: 'feature_feature_one',
+            settingsPage: { element: 'feature-editor', module: '../feature-editor.js' },
+          },
+        ],
       },
     ],
   ])('rejects one %s', (_name, bad) => {

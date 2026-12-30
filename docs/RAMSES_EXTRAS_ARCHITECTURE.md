@@ -1658,10 +1658,16 @@ Contract rules:
 - A part with one page does not get a second navigation row: its main panel
   tab already opens that page. Page-level badges for such contributions
   belong on the part instead.
-- `settingsTab` and `settingsSection` only say which feature-owned options
-  section the gear opens. The shell still hosts the standard options flow;
-  richer feature-owned configuration editors can later use the same
-  contribution boundary.
+- `settingsTab` and `settingsSection` say which feature-owned options section
+  the gear opens. The shell still hosts the standard options flow unless the
+  part also declares `settingsPage`.
+- `settingsPage` is a lazy feature-owned settings editor declaration with
+  `element`, a simple `.js` `module`, and optional static `config`. The shell
+  imports and mounts it inside the matching settings section, supplies
+  `hass`, and uses its optional `dirty`, `changes()`, `save()` and
+  `discard()` interface for the settings unsaved-changes guard. A part whose
+  `pages` is empty but which declares `settingsPage` is configuration-only:
+  it does not become a top-level operational panel tab.
 - Feature modules must not import panel-shell internals. Reusable primitives
   belong in framework frontend helpers or in the shell's documented
   contribution loader. Feature-specific rendering, labels, examples,

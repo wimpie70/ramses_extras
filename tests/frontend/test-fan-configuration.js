@@ -345,6 +345,33 @@ describe('fan workspace element', () => {
     ]);
   });
 
+  test('fan and task selection do not show save actions until a value is edited', async () => {
+    await open();
+
+    const actions = root.querySelector('.form-actions');
+    expect(actions.hidden).toBe(true);
+
+    root.querySelector('ha-form').dispatchEvent(
+      new CustomEvent('value-changed', {
+        detail: { value: { indoor_temperature_kind: 'internal' } },
+      })
+    );
+
+    expect(actions.hidden).toBe(false);
+    expect(root.querySelector('.save').disabled).toBe(false);
+    expect(root.querySelector('.discard').disabled).toBe(false);
+  });
+
+  test('embedded settings rendering omits the duplicate card title and outer card', async () => {
+    card.setConfig({ embedded: true });
+    await open();
+
+    expect(root.querySelector('ha-card')).toBeNull();
+    expect(root.querySelector('h2')).toBeNull();
+    expect(root.querySelector('.content.embedded')).not.toBeNull();
+    expect(root.getElementById('fanSelect')).not.toBeNull();
+  });
+
   test('validation errors are shown without losing the typed value', async () => {
     await open('area_sensors');
     root.querySelector('[data-add]').click();
@@ -377,9 +404,12 @@ describe('panel contribution', () => {
       contribution
     );
     expect(contribution.parts[0].settingsSection).toBe('feature_sensor_control');
-    expect(contribution.parts[0].pages[0].element).toBe('ramses-fan-configuration');
-    // The loader rejects a page with the same id as its part.
-    expect(contribution.parts[0].pages[0].id).not.toBe(contribution.parts[0].id);
+    expect(contribution.parts[0].pages).toEqual([]);
+    expect(contribution.parts[0].settingsPage).toEqual({
+      element: 'ramses-fan-configuration',
+      module: 'ramses-fan-configuration.js',
+      config: { embedded: true },
+    });
   });
 
   test('the backend task selector hides only its finish action', () => {
@@ -407,7 +437,9 @@ describe('panel contribution', () => {
     ]);
 
     expect(errors.size).toBe(0);
-    expect(contributions.get('sensor_control')?.parts[0]?.pages[0]?.id).toBe('fan-configuration');
+    expect(contributions.get('sensor_control')?.parts[0]?.settingsPage?.element).toBe(
+      'ramses-fan-configuration'
+    );
     delete window.ramsesExtras.featureModules['sensor_control/panel-contribution.js'];
   });
 });

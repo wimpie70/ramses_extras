@@ -135,8 +135,21 @@ const contributionPage = (page, partId) => {
   return page;
 };
 
+/** Validate a settings editor declaration; it is unchanged when valid. */
+const contributionSettingsPage = (page, partId) => {
+  if (
+    !page ||
+    !ELEMENT_NAME.test(page.element) ||
+    !simpleModule(page.module) ||
+    (page.config !== undefined && !plainObject(page.config))
+  )
+    throw new Error(`Invalid settings page in ${partId}`);
+  return page;
+};
+
 /** Validate a part declaration; the part unchanged when it is valid. */
 const contributionPart = (part) => {
+  const pages = Array.isArray(part?.pages) ? part.pages : null;
   if (
     !part ||
     !TAB_ID.test(part.id) ||
@@ -144,8 +157,8 @@ const contributionPart = (part) => {
     !part.name ||
     typeof part.icon !== "string" ||
     !part.icon ||
-    !Array.isArray(part.pages) ||
-    !part.pages.length ||
+    !pages ||
+    (!pages.length && !part.settingsPage) ||
     !optionalFunction(part.visible) ||
     !optionalFunction(part.badge) ||
     !optionalFunction(part.overviewRows) ||
@@ -155,11 +168,15 @@ const contributionPart = (part) => {
   if (part.settingsTab) {
     if (!TAB_ID.test(part.settingsTab) || !part.settingsTab.endsWith("-settings"))
       throw new Error(`Invalid settings tab of panel part ${part.id}`);
-    if (typeof part.settingsSection !== "string" || !part.settingsSection)
-      throw new Error(`Invalid settings section of panel part ${part.id}`);
   }
+  if (
+    (part.settingsTab || part.settingsPage) &&
+    (typeof part.settingsSection !== "string" || !part.settingsSection)
+  )
+    throw new Error(`Invalid settings section of panel part ${part.id}`);
+  if (part.settingsPage) contributionSettingsPage(part.settingsPage, part.id);
   const ids = new Set();
-  for (const page of part.pages) {
+  for (const page of pages) {
     contributionPage(page, part.id);
     if (ids.has(page.id) || page.id === part.settingsTab)
       throw new Error(`Duplicate panel tab ${page.id}`);

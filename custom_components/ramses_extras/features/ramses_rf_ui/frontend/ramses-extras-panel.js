@@ -234,8 +234,9 @@ const EXTRAS_SETTINGS = {
   icon:
     "M4 8h4a2.5 2.5 0 1 1 4 0h4v4a2.5 2.5 0 1 1 0 4v4H4z",
   endsInMenu: true,
-  // Those that are described by their feature.
-  page: (on) => new DescribedSettings(on),
+  // Those that are described by their feature. The shell owns loading of
+  // feature modules, also for a feature-owned custom settings editor.
+  page: (on) => new DescribedSettings({ ...on, ensure: ensureCustomElement }),
   actions: {
     advanced_settings: [
       ["export_yaml", "Export config to YAML"],
@@ -536,16 +537,24 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _openRequestedSettings(event) {
     const { domain, section, deviceId } = event.detail ?? {};
     if (typeof section !== "string" || !/^[a-z0-9_]+$/.test(section)) return;
+    const settingsDomain =
+      typeof domain === "string" && /^[a-z0-9_]+$/.test(domain)
+        ? domain
+        : EXTRAS_SETTINGS.domain;
+    const settingsDevice = typeof deviceId === "string" ? deviceId : null;
     event.preventDefault();
     event.stopPropagation();
-    this._leave(() =>
-      this._setTab(
-        "settings",
-        section,
-        typeof deviceId === "string" ? deviceId : null,
-        typeof domain === "string" ? domain : null,
-      ),
-    );
+    this._leave(() => {
+      // Already in the settings: switch the section inside them. Calling
+      // _setTab("settings") again would close them as the gear toggle does.
+      if (this._tab === "settings") {
+        this._settings.startWith(settingsDomain, section, settingsDevice);
+        this._settings.showSection(true);
+        this._settings.show();
+        return;
+      }
+      this._setTab("settings", section, settingsDevice, settingsDomain);
+    });
   }
 
   /** Load the small contribution modules declared in the tree. */
@@ -567,6 +576,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       this._panelContributions = new Map();
       this._panelContributionErrors = new Map();
       this._panelContributionLoading = false;
+      this._syncSettingsEditors();
       return;
     }
     this._panelContributionLoading = true;
@@ -581,6 +591,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         this._panelContributions = contributions;
         this._panelContributionErrors = errors;
         this._panelContributionLoading = false;
+        this._syncSettingsEditors();
         const part = this._contributionPartOfTab(this._tab);
         if (part?.settingsTab === this._tab && this._beforeSettings === "overview")
           this._beforeSettings = part.pages?.[0]?.id ?? this._beforeSettings;
@@ -590,6 +601,18 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         if (this._panelContributionKey === loading)
           this._panelContributionLoading = false;
       });
+  }
+
+  /** The feature-owned editors of settings sections, by their step id. */
+  _syncSettingsEditors() {
+    this._settingsEditorRegistry.clear();
+    for (const part of contributionParts(this._panelContributions)) {
+      if (!part.settingsSection || !part.settingsPage) continue;
+      this._settingsEditorRegistry.set(part.settingsSection, {
+        ...part.settingsPage,
+        featureId: part.featureId,
+      });
+    }
   }
 
   /** Load the small example modules of these features. */
@@ -649,7 +672,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     );
   }
 
-  /** The visible parts contributed by enabled features. */
+  /** The visible operational parts contributed by enabled features. */
   _featureParts() {
     this._syncPanelContributions();
     return contributionParts(this._panelContributions)
@@ -664,7 +687,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
             ...(part.settingsTab ? [part.settingsTab] : []),
           ],
         };
-      });
+      })
+      .filter((part) => part.pages.length);
   }
 
   /** The enabled feature contributions whose module could not be loaded. */
