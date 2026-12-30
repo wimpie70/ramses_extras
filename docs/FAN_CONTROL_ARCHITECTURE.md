@@ -540,13 +540,11 @@ The following should be avoided:
 
 ## Near-term implementation recommendation
 
-The best next implementation step is:
-
-- add arbiter-managed manual override for HVAC card fan actions
-- update automations to respect manual override
-- keep transport monitoring as the send-safety and confirmation input
-
-This addresses the current user-visible problem while preserving the architecture needed for future zones, valves, and remotes.
+The first manual-override slice has landed: HVAC card manual fan actions are
+arbiter-managed, automations respect manual override, and control-mode
+visibility exists. The next implementation step is real-world validation of
+the manual/zone behaviour, followed by the physical-remote integration
+design. Transport monitoring remains the send-safety and confirmation input.
 
 ## Open decisions that will need user input later
 
@@ -573,8 +571,9 @@ These do not block the documentation and initial manual-override slice, but they
 
 Current status:
 
-- transport monitoring is implemented and recently corrected to use the live `ramses_cc` message stream
+- transport monitoring is implemented and uses the live `ramses_cc` message stream
 - basic fan arbitration is implemented
-- manual card actions are being moved toward arbiter-managed sticky manual override
-- a control-mode entity is part of the near-term implementation direction
-- future remote and zone support are intentionally planned, not yet implemented
+- arbiter-managed sticky manual override is implemented for manual fan actions
+- a control-mode entity is implemented for diagnostics and UI visibility
+- initial area/zone demand wiring is implemented, but real-install validation is still open
+- physical remote action integration and the full zone/valve weighting model remain planned/deferred

@@ -1,5 +1,10 @@
 # Humidity spike + zone support plan
 
+> Archive note (2026-12-30): the implementation described here has
+> largely landed. This file is retained for design rationale; unchecked
+> boxes reflect the original implementation-time plan rather than active
+> work. Remaining real-install validation is tracked in `docs/todo.txt`.
+
 ## Goal
 
 Extend the current humidity balancing design so a ventilation device can also react to fast local moisture spikes such as showers, while keeping feature boundaries aligned with the existing architecture.

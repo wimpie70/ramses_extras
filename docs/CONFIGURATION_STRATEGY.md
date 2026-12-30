@@ -30,10 +30,11 @@ The current config model works for basic feature selection, but it will become h
 
 The target direction is a hybrid model:
 
-- frontend/config flow is the main way users create and edit config
+- the unified panel is the primary way users edit rich configuration
+- the Home Assistant config flow remains the initial setup and fallback surface
 - the backend keeps one structured internal config model
 - config should be exportable as strict YAML generated from the structured model
-- import should come later, after schema versioning and migrations are proven
+- import should use the same validated/versioned pipeline and never bypass structured validation
 - each feature owns its own config section within the shared model
 
 This means YAML should not be the only primary configuration path, but it should become a first-class debugging and sharing format.
@@ -484,7 +485,7 @@ This should come after the model is stable, not before.
 ## Decisions made
 
 - The first export format should be strict YAML generated from the structured model.
-- Import should come later, after migrations are proven.
+- YAML import should remain validated through schema versioning, migrations, and feature validators.
 - Remote binding and zones are edited under a FAN-oriented configuration area, by evolving the `sensor_control` UX to the broader `FAN Configuration` concept (completed March 2026).
 - During the transition, `sensor_control` should follow Option C: config flows persist canonical `ramses_extras.features.sensor_control` while mirroring legacy top-level `sensor_control` until legacy storage is retired.
 - Shared discovery results from `ramses_cc` should be treated as hints and not persisted unless explicitly accepted into config.
@@ -495,7 +496,7 @@ This should come after the model is stable, not before.
 
 ## Status
 
-**Last Updated:** March 2026
+**Last Updated:** December 2026
 
 The hybrid configuration strategy has been largely implemented:
 
@@ -503,7 +504,7 @@ The hybrid configuration strategy has been largely implemented:
 - **Phase 2 (Framework enablement):** ✅ Complete - all core helpers in `framework/helpers/config/`
 - **Phase 3 (First consumers):** ✅ `sensor_control` migrated, `remote_binding` and `zones` implemented
 - **Phase 4 (Support/debug tooling):** ✅ YAML export, debugger visibility, validation framework complete
-- **Phase 5 (Advanced editing):** 🔄 Pending - validated YAML import ready, richer frontend editing deferred
+- **Phase 5 (Advanced editing):** 🔄 In progress - validated YAML import ready; the first unified-panel settings editing slice landed in PR 443, with richer/device-scoped editors and full migration still open
 
 ### Key implementation locations
 
@@ -513,6 +514,7 @@ The hybrid configuration strategy has been largely implemented:
 | Migration | `framework/helpers/config/migration.py` |
 | Validation | `framework/helpers/config/validation.py`, `import_validation.py` |
 | Export | `framework/helpers/config/export.py` |
+| Settings metadata/store | `framework/helpers/config/settings.py`, `settings_store.py` |
 | Zones | `framework/helpers/zones.py`, `zone_adapters.py`, `zone_coordinator.py` |
 | Remote binding | `features/sensor_control/remote_binding_yaml.py` |
 | Zone config | `features/sensor_control/zones_yaml.py` |
