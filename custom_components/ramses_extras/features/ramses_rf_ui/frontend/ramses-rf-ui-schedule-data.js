@@ -33,8 +33,8 @@ const minutesOf = (text) => {
 };
 
 /**
- * The week of a schedule of ramses_cc: the attribute or the answer of
- * `get_zone_schedule` and `get_dhw_schedule`.
+ * The week of a schedule of ramses_cc: the attribute, or the answer of the
+ * actions that read one, such as `pull_zone_schedule`.
  *
  * @param {*} schedule `[{day_of_week, switchpoints: [{time_of_day,
  *   heat_setpoint | enabled}]}]`, or an object with it as `schedule`.

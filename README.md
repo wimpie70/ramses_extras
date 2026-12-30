@@ -535,7 +535,8 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 - A tap on the setpoint of a zone or the hot water changes it until the next change, for 1
   or 3 hours, or for good, or goes back to the schedule.
 - `ramses_cc` does not read schedules by itself: press **Read the schedules** once. It goes
-  over the radio and takes a while.
+  over the radio and takes a while. **Read again** only reads what was changed, when
+  `ramses_cc` has the actions `pull_zone_schedule` and `push_zone_schedule`.
 
 `show_schedules: false` on the card leaves all of this out.
 

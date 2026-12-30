@@ -513,13 +513,22 @@ export class Schedules {
 
   // ---- The controller ----------------------------------------------------
 
+  /**
+   * Whether ramses_cc has the actions that ask for the version of a schedule
+   * and only read it when that changed.
+   */
+  _pulls() {
+    return Boolean(this._hass.services?.[CC]?.pull_zone_schedule);
+  }
+
   /** Read a schedule; every part of it from the controller when `anew`. */
   async _read(id, anew) {
     const place = shared.places.get(id);
     const was = JSON.stringify(place.raw);
+    const verb = this._pulls() ? "pull" : "get";
     const answer = await this._hass.callService(
       CC,
-      place.onOff ? "get_dhw_schedule" : "get_zone_schedule",
+      `${verb}_${place.onOff ? "dhw" : "zone"}_schedule`,
       { entity_id: id, force_io: anew },
       undefined,
       false,
@@ -540,14 +549,15 @@ export class Schedules {
   async _readAll(system) {
     const places = [...this._places.values()].filter((p) => p.system === system);
     const house = places[0].systemName;
-    const again = places.some((p) => this._base(p.id));
+    // The older actions do not notice a change in the controller.
+    const anew = !this._pulls() && places.some((p) => this._base(p.id));
     const failed = [];
     shared.message = null;
     for (const [i, { id, name }] of places.entries()) {
       shared.busy = `${house}: reading ${name} (${i + 1} of ${places.length})…`;
       this._refresh(true);
       try {
-        await this._read(id, again);
+        await this._read(id, anew);
       } catch (err) {
         failed.push(`${name} (${errorText(err)})`);
       }
@@ -587,7 +597,7 @@ export class Schedules {
           const was = JSON.stringify(shared.places.get(id)?.raw ?? null);
           await this._hass.callService(
             CC,
-            onOff ? "set_dhw_schedule" : "set_zone_schedule",
+            `${this._pulls() ? "push" : "set"}_${onOff ? "dhw" : "zone"}_schedule`,
             { entity_id: id, schedule: writeSchedule(week) },
             undefined,
             false,

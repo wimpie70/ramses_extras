@@ -223,7 +223,7 @@ const zoneState = (entity_id, name, attributes) => ({
  * A Home Assistant with ramses_cc: `controller` has the schedules, that an
  * entity shows after they were read or set. `fail` maps a service to an error.
  */
-const makeHouse = async ({ known = true, config = {}, attic = {} } = {}) => {
+const makeHouse = async ({ known = true, config = {}, attic = {}, pulls = true } = {}) => {
   const controller = { [HALL]: HALL_WEEK, [ATTIC]: ATTIC_WEEK, [WATER]: WATER_WEEK };
   const shown = (id) => (known ? controller[id] : null);
   const house = { controller, fail: {}, calls: [] };
@@ -248,6 +248,7 @@ const makeHouse = async ({ known = true, config = {}, attic = {} } = {}) => {
       },
     },
     config: { time_zone: 'UTC' },
+    services: { ramses_cc: pulls ? { pull_zone_schedule: {} } : {} },
     devices: {},
     entities: {},
     user: { is_admin: false },
@@ -256,7 +257,7 @@ const makeHouse = async ({ known = true, config = {}, attic = {} } = {}) => {
       const id = data.entity_id;
       house.calls.push([`${domain}.${service}`, data]);
       if (house.fail[service]) throw new Error(house.fail[service]);
-      if (service.startsWith('get_')) {
+      if (/^(get|pull)_/.test(service)) {
         show(id, { schedule: controller[id] });
         return response ? { response: { [id]: { schedule: controller[id] } } } : {};
       }
@@ -287,7 +288,7 @@ const makeHouse = async ({ known = true, config = {}, attic = {} } = {}) => {
   house.click = (selector) => click(root, selector);
   house.window = () => card._schedules._host?.shadowRoot;
   house.press = (selector) => click(house.window(), selector);
-  house.sent = () => house.calls.filter(([name]) => name.includes('.set_'));
+  house.sent = () => house.calls.filter(([name]) => /\.(set|push)_/.test(name));
   house.week = (id) => readSchedule(controller[id]);
   return house;
 };
@@ -352,20 +353,39 @@ describe('The card', () => {
 
     await house.click('[data-sch="read"]');
     expect(house.calls).toEqual([
-      ['ramses_cc.get_zone_schedule', { entity_id: HALL, force_io: false }],
-      ['ramses_cc.get_zone_schedule', { entity_id: ATTIC, force_io: false }],
-      ['ramses_cc.get_dhw_schedule', { entity_id: WATER, force_io: false }],
+      ['ramses_cc.pull_zone_schedule', { entity_id: HALL, force_io: false }],
+      ['ramses_cc.pull_zone_schedule', { entity_id: ATTIC, force_io: false }],
+      ['ramses_cc.pull_dhw_schedule', { entity_id: WATER, force_io: false }],
     ]);
     expect(house.root.querySelectorAll('.house-row .band > span')).not.toHaveLength(0);
 
-    // The next time all of it is read anew.
+    // The next time only what changed is read, ramses_cc finds that out.
+    house.controller[HALL] = ATTIC_WEEK;
+    await house.click('[data-sch="read"]');
+    expect(house.calls.at(-1)[1].force_io).toBe(false);
+    expect(text(house.root, '.sch-next')).toContain('19');
+  });
+
+  test('uses the older actions when ramses_cc has no others', async () => {
+    await open({ known: false, pulls: false });
+    await house.click('[data-sch="read"]');
+    expect(house.calls.at(-1)).toEqual([
+      'ramses_cc.get_dhw_schedule',
+      { entity_id: WATER, force_io: false },
+    ]);
+    // These do not notice a change, so all of it is read anew.
     await house.click('[data-sch="read"]');
     expect(house.calls.at(-1)[1].force_io).toBe(true);
+
+    await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="send"]');
+    expect(house.sent().map(([name]) => name)).toEqual(['ramses_cc.set_zone_schedule']);
   });
 
   test('says which schedules could not be read', async () => {
     await open({ known: false });
-    house.fail.get_dhw_schedule = 'timed out';
+    house.fail.pull_dhw_schedule = 'timed out';
     await house.click('[data-sch="read"]');
     expect(text(house.root, '.sch-bad')).toBe('Could not read: Hot water (timed out)');
     expect(text(house.root, '.house-row em')).toBe('not read');
@@ -433,7 +453,7 @@ describe('The window of a zone', () => {
     const changed = WORK.map(([m, v], i) => [m, i ? v : 21.5]);
     expect(house.sent()).toEqual([
       [
-        'ramses_cc.set_zone_schedule',
+        'ramses_cc.push_zone_schedule',
         { entity_id: HALL, schedule: schedule(changed, { 5: REST, 6: REST }) },
       ],
     ]);
@@ -549,7 +569,7 @@ describe('The window of a zone', () => {
   test('keeps what could not be sent', async () => {
     await editHall();
     await house.press('[data-sch="warm"][data-arg="0.5"]');
-    house.fail.set_zone_schedule = 'rejected';
+    house.fail.push_zone_schedule = 'rejected';
     await house.press('[data-sch="send"]');
     expect(text(house.window(), '.sch-bad')).toBe('Hall: not sent. rejected');
     expect(text(house.window(), '.sch-bar')).toContain('Not sent yet: Hall');
@@ -560,7 +580,7 @@ describe('The window of a zone', () => {
 
   test('reads a schedule that is not known yet', async () => {
     await open({ known: false });
-    house.fail.get_zone_schedule = 'timed out';
+    house.fail.pull_zone_schedule = 'timed out';
     await house.click('[data-sch="open"]');
     expect(text(house.window(), '.sch-bad')).toBe('Could not read Hall. timed out');
     expect(text(house.window(), '.chart')).toBe('No schedule read.');
