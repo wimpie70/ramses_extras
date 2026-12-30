@@ -7,7 +7,8 @@
  * `show_other_devices` (default true), `show_ventilation` (default true),
  * `title`, `phone_columns` (zones per row on a phone-width card: 2, the
  * default, or 1), `controller_buttons` (default true: with more controllers,
- * buttons to pick one).
+ * buttons to pick one), `show_schedules` (default true: the schedules, and
+ * the setpoints as buttons to change them).
  */
 
 const { RamsesRfUiHomeCard } = await import(

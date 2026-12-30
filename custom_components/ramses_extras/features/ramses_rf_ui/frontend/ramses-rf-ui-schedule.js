@@ -1,0 +1,1325 @@
+/* global AbortController, URL */
+/**
+ * Setpoints and schedules on the heating card and dashboard: the day of the
+ * house, the day of each zone, the setpoint, and the window to change the 7
+ * days of a zone. Everything goes through the services of ramses_cc, and the
+ * controller keeps the schedules: a change is a draft until it is sent.
+ */
+
+const load = (name) =>
+  import(
+    new URL(`./${name}${new URL(import.meta.url).search}`, import.meta.url)
+      .href
+  );
+const { esc, errorText, fmtTemp, readings, statesOf, systemName } = await load(
+  "ramses-rf-ui-home.js",
+);
+const {
+  DAY,
+  DAYS,
+  MAX_CHANGES,
+  STEP,
+  alike,
+  carried,
+  clock,
+  copyOf,
+  daysText,
+  houseNow,
+  nextChange,
+  partsOf,
+  readSchedule,
+  readWords,
+  sameWeek,
+  valueAt,
+  writeSchedule,
+} = await load("ramses-rf-ui-schedule-data.js");
+
+const CC = "ramses_cc";
+/** The temperatures at the bottom and the top of the chart. */
+const [LOW, HIGH] = [8, 27];
+const FOLLOW = "follow_schedule";
+
+const text = (value) =>
+  typeof value === "boolean" ? (value ? "On" : "Off") : fmtTemp(value);
+const percent = (minute) => Number(((minute / DAY) * 100).toFixed(3));
+const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+
+/** From cold to warm; each is `[temperature, red, green, blue]`. */
+const SCALE = [
+  [5, 36, 62, 84],
+  [15, 42, 85, 110],
+  [17, 58, 110, 130],
+  [19, 201, 162, 74],
+  [21, 240, 138, 36],
+  [24, 224, 73, 47],
+];
+export const colorOf = (value) => {
+  if (typeof value === "boolean") return value ? "#0277bd" : "#455a64";
+  const v = clamp(value, SCALE[0][0], SCALE.at(-1)[0]);
+  const i = Math.max(1, SCALE.findIndex(([t]) => v <= t));
+  const [a, b] = [SCALE[i - 1], SCALE[i]];
+  const part = (v - a[0]) / (b[0] - a[0]);
+  const mix = [1, 2, 3].map((n) => Math.round(a[n] + (b[n] - a[n]) * part));
+  return `rgb(${mix.join(",")})`;
+};
+const inkOf = (value) =>
+  typeof value === "boolean" || value < 18 ? "#fff" : "#111";
+
+/** One day as a coloured band. */
+const band = (week, day, labels = false) =>
+  partsOf(week, day)
+    .map(({ from, to, value }) => {
+      // On a phone there is room for less: the style hides `.short`.
+      const size = to - from < 60 ? null : to - from < 170 ? "short" : "";
+      const label = labels && size !== null ? text(value).replace(".0°", "°") : "";
+      return `<span class="${size ?? ""}" style="left:${percent(from)}%;width:${percent(
+        to - from,
+      )}%;background:${colorOf(value)};color:${inkOf(value)}">${label}</span>`;
+    })
+    .join("");
+
+const button = (action, label, { arg, on, title, cls = "sch-chip", off } = {}) =>
+  `<button type="button" class="${cls} ${on ? "on" : ""}" data-sch="${action}" ${
+    arg === undefined ? "" : `data-arg="${esc(arg)}"`
+  } ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ""} ${
+    off ? "disabled" : ""
+  }>${label}</button>`;
+
+/** How long a setpoint can be held: the zone modes of ramses_cc. */
+const HOLDS = [
+  ["advanced_override", "Until next change"],
+  ["temporary_override", "1 hour", 1],
+  ["temporary_override", "3 hours", 3],
+  ["permanent_override", "For good"],
+];
+
+export class Schedules {
+  /** @param {() => void} redraw Draw the card again. */
+  constructor(redraw) {
+    this._redrawCard = redraw;
+    this._hass = null;
+    this._places = new Map();
+    this._day = null; // Another day than today.
+    this._minute = null; // Another time than now.
+    this._setting = null; // {id, value}: the setpoint being picked.
+    this._editor = null; // The open window: {id, days, pick, ...}.
+    this._drafts = {}; // The weeks not sent yet, by entity.
+    this._basis = {}; // What each draft was made from.
+    this._past = [];
+    this._got = {}; // Read or sent weeks the entity does not show yet.
+    this._busy = "";
+    this._message = null; // {text, bad}
+    this._host = null;
+    /** Whether something on the card is dragged: do not draw it anew. */
+    this.dragging = false;
+  }
+
+  // ---- What there is -----------------------------------------------------
+
+  /** Take the newest states, before the card is drawn. */
+  update(hass, tree) {
+    this._hass = hass;
+    this._places = new Map();
+    for (const sys of tree?.systems ?? []) {
+      const add = (node, name, onOff) => {
+        const r = readings(statesOf(hass, node.entities));
+        const state = onOff ? r.waterHeater : r.climate;
+        if (!state) return;
+        this._places.set(state.entity_id, {
+          id: state.entity_id,
+          system: sys.id,
+          systemName: systemName(hass, sys),
+          name: name || state.attributes?.friendly_name || state.entity_id,
+          temperature: r.temperature,
+          setpoint: r.setpoint,
+          mode: state.attributes?.mode,
+          raw: state.attributes?.schedule ?? null,
+          min: Number(state.attributes?.min_temp ?? 5),
+          max: Number(state.attributes?.max_temp ?? 35),
+          onOff,
+        });
+      };
+      for (const zone of sys.zones) add(zone, zone.name, false);
+      if (sys.dhw) add(sys.dhw, "", true);
+    }
+    if (this._editor) this._drawEditor();
+  }
+
+  /** The week in the controller, as far as known. */
+  _base(id) {
+    const { raw } = this._places.get(id) ?? {};
+    const got = this._got[id];
+    if (got && got.was === JSON.stringify(raw ?? null)) return got.week;
+    return readSchedule(raw);
+  }
+
+  _week(id) {
+    return this._drafts[id] ?? this._base(id);
+  }
+
+  _now() {
+    return houseNow(this._hass?.config?.time_zone);
+  }
+
+  /** The time that is looked at: `{day, minute, live}`. */
+  _at() {
+    const now = this._now();
+    const live = this._day === null && this._minute === null;
+    return {
+      day: this._day ?? now.day,
+      minute: this._minute ?? now.minute,
+      live,
+    };
+  }
+
+  // ---- On the card -------------------------------------------------------
+
+  _headLeft() {
+    // In steps, so the card is not drawn anew every minute.
+    return percent(Math.floor(this._at().minute / STEP) * STEP);
+  }
+
+  _clockText() {
+    const { day, minute, live } = this._at();
+    return live ? "Now" : `${DAYS[day]} ${clock(minute)}`;
+  }
+
+  /** The day of all zones of a controller under each other. */
+  house(sys) {
+    const places = [...this._places.values()].filter((p) => p.system === sys.id);
+    if (!places.length) return "";
+    const { day, live } = this._at();
+    const known = places.filter((p) => this._week(p.id));
+    const read = button(
+      "read",
+      known.length ? "Read again" : "Read the schedules",
+      {
+        arg: sys.id,
+        off: this._busy,
+        title: "Ask the controller for the schedules over the radio, which takes a while",
+      },
+    );
+    if (!known.length)
+      return `<div class="house"><div class="house-head">
+          <b>Schedules</b>
+          <span class="muted">Not read from the controller yet.</span>${read}
+        </div></div>`;
+    return `<div class="house">
+        <div class="house-head">
+          <b>The day of the house</b><span class="house-clock">${this._clockText()}</span>
+          ${live ? "" : button("now", "Back to now")}
+          <span class="spacer"></span>
+          <span class="house-days">${DAYS.map((name, d) =>
+            button("day", `${name[0]}<i>${name.slice(1, 3)}</i>`, {
+              arg: d,
+              on: d === day,
+              title: name,
+              cls: "sch-day",
+            }),
+          ).join("")}</span>${read}
+        </div>
+        <div class="house-rows" data-scrub title="Drag to see another time">
+          <div class="house-row"><span></span><span class="hours">${[0, 6, 12, 18, 24]
+            .map((h) => `<i>${h}</i>`)
+            .join("")}</span></div>
+          ${places
+            .map((p) => {
+              const week = this._week(p.id);
+              return `<div class="house-row"><span class="house-name">${esc(p.name)}</span>
+                <span class="band">${
+                  week ? band(week, day, true) : "<em>not read</em>"
+                }</span></div>`;
+            })
+            .join("")}
+          <div class="house-head-line"><b style="left:${this._headLeft()}%"></b></div>
+        </div>
+      </div>`;
+  }
+
+  /** The setpoint of a zone or the hot water, as a button to change it. */
+  target(state, setpoint) {
+    return `<button type="button" class="target sch-target" data-sch="set"
+        data-arg="${esc(state.entity_id)}" title="Change the setpoint"
+        aria-expanded="${this._setting?.id === state.entity_id}">→ ${fmtTemp(setpoint)}</button>`;
+  }
+
+  _nextText(place, week) {
+    const { day, minute, live } = this._at();
+    if (!live)
+      return `${DAYS[day].slice(0, 3)} ${clock(minute)}: ${text(valueAt(week, day, minute))}`;
+    const next = nextChange(week, day, minute);
+    const when = `${next.day === day ? "" : `${DAYS[next.day].slice(0, 3)} `}${clock(next.minute)}`;
+    const mode = place.mode?.mode;
+    return `${
+      !mode || mode === FOLLOW ? "Next" : "In the schedule:"
+    } ${when} → ${text(next.value)}`;
+  }
+
+  _settingBox(place) {
+    const { value, busy } = this._setting;
+    const step = (by, sign, name) =>
+      button("step", sign, {
+        arg: by,
+        cls: "sch-round",
+        title: name,
+        off: busy || value + by < place.min || value + by > place.max,
+      });
+    const pick = place.onOff
+      ? [true, false]
+          .map((v) => button("switch", text(v), { arg: v, on: v === value, off: busy }))
+          .join("")
+      : `${step(-0.5, "−", "Lower")}<b>${text(value)}</b>${step(0.5, "+", "Higher")}`;
+    const mode = place.mode?.mode;
+    return `<div class="sch-setting" role="group" aria-label="Setpoint of ${esc(place.name)}">
+        <div class="sch-pick">${pick}</div>
+        <div class="muted">${busy ? "Sending…" : "Set it:"}</div>
+        <div class="sch-holds">${HOLDS.map(([, label], i) =>
+          button("hold", label, { arg: i, off: busy }),
+        ).join("")}</div>
+        ${
+          mode && mode !== FOLLOW
+            ? button("follow", "Follow the schedule", { off: busy })
+            : ""
+        }
+      </div>`;
+  }
+
+  /** Under the temperature of a zone: its day, and what comes next. */
+  zone(state) {
+    const place = this._places.get(state?.entity_id);
+    if (!place) return "";
+    const week = this._week(place.id);
+    const setting =
+      this._setting?.id === place.id ? this._settingBox(place) : "";
+    const { day } = this._at();
+    return `${setting}<button type="button" class="sch-zone" data-sch="open"
+        data-arg="${esc(place.id)}" aria-label="Schedule of ${esc(place.name)}">${
+          week
+            ? `<span class="band">${band(week, day)}<b class="sch-now" style="left:${this._headLeft()}%"></b></span>
+               <span class="sch-next">${this._nextText(place, week)}</span>`
+            : '<span class="sch-next">Schedule: not read yet</span>'
+        }</button>`;
+  }
+
+  /** What is not sent yet, what goes on, and what went wrong. */
+  bar() {
+    const names = Object.keys(this._drafts).map(
+      (id) => this._places.get(id)?.name ?? id,
+    );
+    if (!this._busy && !names.length && !this._message) return "";
+    const message =
+      this._message && !this._busy
+        ? `<div class="${this._message.bad ? "sch-bad" : ""}">${esc(this._message.text)}</div>`
+        : "";
+    const actions =
+      names.length && !this._busy
+        ? `<div class="sch-actions">${button("undo", "Undo", {
+            off: !this._past.length,
+          })}${button("discard", "Discard")}${button("send", "Send to controller", {
+            cls: "sch-chip sch-send",
+          })}</div>`
+        : "";
+    const line = this._busy
+      ? esc(this._busy)
+      : names.length
+        ? `Not sent yet: ${esc(names.join(", "))}`
+        : "";
+    return `<div class="sch-bar" role="status">${message}${
+      line ? `<div>${line}</div>` : ""
+    }${actions}</div>`;
+  }
+
+  /** Listen to a card, once: it draws its content anew each time. */
+  bind(root) {
+    if (this._root === root) return;
+    this._root = root;
+    root.addEventListener("click", (e) => {
+      const el = e.target.closest?.("[data-sch]");
+      if (el) this._press(el, root);
+    });
+    root.addEventListener("pointerdown", (e) => {
+      const rows = e.target.closest?.("[data-scrub]");
+      if (rows) this._scrub(rows, e);
+    });
+  }
+
+  _press(el, root) {
+    if (el.disabled) return;
+    const { sch, arg } = el.dataset;
+    this._act(sch, arg);
+    // The button was drawn anew: keep the keyboard on it.
+    const again = [...root.querySelectorAll(`[data-sch="${sch}"]`)];
+    again.find((b) => b.dataset.arg === arg)?.focus?.({ preventScroll: true });
+  }
+
+  _refresh() {
+    this._redrawCard();
+    if (this._editor) this._drawEditor();
+  }
+
+  /** Drag the time over the day: only the line and the texts move along. */
+  _scrub(rows, e) {
+    if (e.button) return;
+    const line = rows.querySelector(".house-head-line");
+    this.dragging = true;
+    this._follow(rows, e, (at) => {
+      const box = line.getBoundingClientRect();
+      const part = (at.clientX - box.left) / box.width;
+      // Not from the names of the rows.
+      if (!(part > -0.03)) return;
+      this._minute = clamp(Math.round((part * DAY) / STEP) * STEP, 0, DAY - STEP);
+      this._day = this._at().day;
+      this._showTime();
+    }, () => {
+      this.dragging = false;
+      this._redrawCard();
+    });
+  }
+
+  _showTime() {
+    const left = `${this._headLeft()}%`;
+    const set = (selector, change) =>
+      this._root.querySelectorAll(selector).forEach(change);
+    set(".house-head-line b, .sch-now", (el) => (el.style.left = left));
+    set(".house-clock", (el) => (el.textContent = this._clockText()));
+    set(".sch-zone", (el) => {
+      const place = this._places.get(el.dataset.arg);
+      const week = place && this._week(place.id);
+      if (week)
+        el.querySelector(".sch-next").textContent = this._nextText(place, week);
+    });
+  }
+
+  /** Follow the pointer from a press until it is let go. */
+  _follow(el, e, move, done) {
+    if (e.button) return;
+    e.preventDefault();
+    try {
+      // The element stays while its content is drawn anew.
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // Without it, a drag ends at the edge of the element.
+    }
+    const events = new AbortController();
+    const on = (type, act) =>
+      el.addEventListener(type, act, { signal: events.signal });
+    const end = () => {
+      events.abort();
+      done?.();
+    };
+    on("pointermove", move);
+    on("pointerup", end);
+    on("pointercancel", end);
+    move(e);
+  }
+
+  // ---- What the user does ------------------------------------------------
+
+  _act(action, arg) {
+    // While something is sent, only look around.
+    if (this._busy && !["day", "now", "close", "look"].includes(action)) return;
+    const act = {
+      day: () => {
+        const today = Number(arg) === this._now().day && this._minute === null;
+        this._day = today ? null : Number(arg);
+      },
+      now: () => (this._day = this._minute = null),
+      read: () => this._readAll(arg),
+      set: () => this._openSetting(arg),
+      step: () => (this._setting.value += Number(arg)),
+      switch: () => (this._setting.value = arg === "true"),
+      hold: () => this._hold(HOLDS[Number(arg)]),
+      follow: () => this._hold([FOLLOW]),
+      open: () => this._openEditor(arg),
+      undo: () => this._undo(),
+      discard: () => this._discard(),
+      send: () => this._send(),
+      close: () => this._closeEditor(),
+      zone: () => this._otherZone(Number(arg)),
+      look: () => this._look(Number(arg)),
+      tick: () => this._tick(Number(arg)),
+      time: () => this._nudge(0, Number(arg)),
+      warm: () => this._nudge(1, Number(arg)),
+      flip: () => this._nudge(1, null),
+      add: () => this._add(),
+      remove: () => this._remove(),
+      copy: () => this._toggleCopy(arg),
+      "to-day": () => this._copyDay(Number(arg)),
+      "to-zone": () => this._copyWeek(arg),
+      words: () => this._words(),
+    }[action];
+    act?.();
+    this._refresh();
+  }
+
+  _openSetting(id) {
+    const place = this._places.get(id);
+    if (this._setting?.id === id || !place) {
+      this._setting = null;
+      return;
+    }
+    const half = Math.round((place.setpoint ?? 20) * 2) / 2;
+    this._setting = {
+      id,
+      value: place.onOff ? !place.mode?.active : clamp(half, place.min, place.max),
+    };
+  }
+
+  /** Send the setpoint, or follow the schedule again. */
+  async _hold([mode, , hours]) {
+    const setting = this._setting;
+    const place = this._places.get(setting.id);
+    setting.busy = true;
+    this._message = null;
+    const data = { entity_id: setting.id, mode };
+    if (mode !== FOLLOW)
+      data[place.onOff ? "active" : "setpoint"] = setting.value;
+    if (hours) data.duration = { hours };
+    try {
+      await this._hass.callService(
+        CC,
+        place.onOff ? "set_dhw_mode" : "set_zone_mode",
+        data,
+      );
+      if (this._setting === setting) this._setting = null;
+    } catch (err) {
+      setting.busy = false;
+      this._fail(`${place.name}: could not be set. ${errorText(err)}`);
+    }
+    this._refresh();
+  }
+
+  _fail(message) {
+    this._message = { text: message, bad: true };
+  }
+
+  // ---- The controller ----------------------------------------------------
+
+  /** Read a schedule; every part of it from the controller when `anew`. */
+  async _read(id, anew) {
+    const place = this._places.get(id);
+    const was = JSON.stringify(place.raw);
+    const answer = await this._hass.callService(
+      CC,
+      place.onOff ? "get_dhw_schedule" : "get_zone_schedule",
+      { entity_id: id, force_io: anew },
+      undefined,
+      false,
+      true,
+    );
+    const week = readSchedule(answer?.response?.[id]);
+    if (!week) throw new Error("The controller gave no schedule of 7 days.");
+    this._keep(id, week, was);
+    return week;
+  }
+
+  /** Remember a week until the entity shows a newer one. */
+  _keep(id, week, was) {
+    const now = JSON.stringify(this._places.get(id)?.raw ?? null);
+    this._got[id] = { week, was: now === was ? was : now };
+  }
+
+  async _readAll(system) {
+    const places = [...this._places.values()].filter((p) => p.system === system);
+    const again = places.some((p) => this._base(p.id));
+    const failed = [];
+    this._message = null;
+    for (const [i, { id, name }] of places.entries()) {
+      this._busy = `Reading ${name} (${i + 1} of ${places.length})…`;
+      this._refresh();
+      try {
+        await this._read(id, again);
+      } catch (err) {
+        failed.push(`${name} (${errorText(err)})`);
+      }
+    }
+    this._busy = "";
+    if (failed.length) this._fail(`Could not read: ${failed.join(", ")}`);
+    this._refresh();
+  }
+
+  /** Send the drafts. The controller takes a zone's whole week at a time. */
+  async _send() {
+    const ids = Object.keys(this._drafts);
+    const failed = [];
+    let sent = 0;
+    this._message = null;
+    for (const id of ids) {
+      const name = this._places.get(id)?.name ?? id;
+      const week = this._drafts[id];
+      const say = (what) => {
+        this._busy = `${what} ${name}${ids.length > 1 ? ` (${ids.indexOf(id) + 1} of ${ids.length})` : ""}…`;
+        this._refresh();
+      };
+      try {
+        // Somebody can have changed it on the controller meanwhile.
+        say("Checking");
+        const there = await this._read(id, true);
+        if (!sameWeek(there, week)) {
+          if (!sameWeek(there, this._basis[id])) {
+            this._basis[id] = there;
+            failed.push(
+              `${name}: its schedule was changed in the controller meanwhile. Look at it, and send again to replace it.`,
+            );
+            continue;
+          }
+          say("Sending");
+          const onOff = this._places.get(id)?.onOff;
+          const was = JSON.stringify(this._places.get(id)?.raw ?? null);
+          await this._hass.callService(
+            CC,
+            onOff ? "set_dhw_schedule" : "set_zone_schedule",
+            { entity_id: id, schedule: writeSchedule(week) },
+            undefined,
+            false,
+          );
+          this._keep(id, week, was);
+        }
+        delete this._drafts[id];
+        delete this._basis[id];
+        sent += 1;
+      } catch (err) {
+        failed.push(`${name}: not sent. ${errorText(err)}`);
+      }
+    }
+    this._busy = "";
+    // Undo is for what was not sent.
+    this._past = [];
+    if (failed.length) this._fail(failed.join(" "));
+    else if (sent) this._message = { text: "Stored in the controller." };
+    this._refresh();
+  }
+
+  // ---- Drafts ------------------------------------------------------------
+
+  /** Change weeks: `{entity: week}`. */
+  _change(weeks) {
+    this._past = [...this._past, copyOf(this._drafts)].slice(-50);
+    this._message = null;
+    for (const [id, week] of Object.entries(weeks)) this._setDraft(id, week);
+  }
+
+  _setDraft(id, week) {
+    if (!week || sameWeek(week, this._base(id))) {
+      delete this._drafts[id];
+      delete this._basis[id];
+      return;
+    }
+    this._basis[id] ??= this._base(id);
+    this._drafts[id] = copyOf(week);
+  }
+
+  _undo() {
+    const last = this._past.pop();
+    if (!last) return;
+    for (const id of new Set([
+      ...Object.keys(this._drafts),
+      ...Object.keys(last),
+    ]))
+      this._setDraft(id, last[id]);
+  }
+
+  _discard() {
+    this._drafts = {};
+    this._basis = {};
+    this._past = [];
+    this._message = null;
+  }
+
+  // ---- The window to change a week ---------------------------------------
+
+  _openEditor(id) {
+    const place = this._places.get(id);
+    if (!place) return;
+    this._setting = null;
+    const week = this._week(id);
+    const { day } = this._at();
+    this._editor = {
+      id,
+      days: week ? alike(week, day) : [day],
+      pick: 0,
+      note: "",
+      copying: null,
+      copied: [],
+    };
+    this._showDialog();
+    if (!week) this._readForEditor(id);
+  }
+
+  /** The first look at a zone reads its schedule. */
+  async _readForEditor(id) {
+    const { name } = this._places.get(id);
+    this._busy = `Reading ${name}…`;
+    this._message = null;
+    try {
+      await this._read(id, false);
+      if (this._editor?.id === id)
+        this._editor.days = alike(this._week(id), this._at().day);
+    } catch (err) {
+      this._fail(`Could not read ${name}. ${errorText(err)}`);
+    }
+    this._busy = "";
+    this._refresh();
+  }
+
+  _showDialog() {
+    if (this._host) return;
+    // Outside the card, that is drawn anew and can be cut off.
+    this._host = document.createElement("div");
+    const root = this._host.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${SCHEDULE_STYLE}${EDITOR_STYLE}</style>
+      <dialog aria-label="Schedule"><div class="ed">
+        <div data-part="head"></div><div data-part="title"></div>
+        <div class="chart" data-chart></div>
+        <div data-part="tools"></div><div data-part="days"></div>
+        <form class="ed-words"><input type="text" aria-label="Say it in words">
+          <button type="submit" class="sch-chip">Draw it</button>
+          ${button("copy", "Copy this week to other rooms", { arg: "zone" })}</form>
+        <div data-part="note"></div><div data-part="bar"></div>
+      </div></dialog>`;
+    document.body.append(this._host);
+    const dialog = root.querySelector("dialog");
+    root.addEventListener("click", (e) => {
+      const el = e.target.closest?.("[data-sch]");
+      if (el) this._press(el, root);
+      else if (e.target === dialog) this._act("close");
+    });
+    root.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      this._act("words");
+    });
+    const chart = root.querySelector("[data-chart]");
+    chart.addEventListener("pointerdown", (e) => this._drag(chart, e));
+    chart.addEventListener("dblclick", (e) => this._addAt(chart, e));
+    // Also with the Escape key.
+    dialog.addEventListener("close", () => this._closeEditor());
+    dialog.showModal();
+  }
+
+  _closeEditor() {
+    this._editor = null;
+    this._host?.remove();
+    this._host = null;
+  }
+
+  /** The card is gone: so is its window. */
+  stop() {
+    this._closeEditor();
+  }
+
+  _otherZone(step) {
+    const ids = [...this._places.values()]
+      .filter((p) => p.system === this._places.get(this._editor.id)?.system)
+      .map((p) => p.id);
+    const at = ids.indexOf(this._editor.id);
+    this._host.shadowRoot.querySelector("input").value = "";
+    this._openEditor(ids[(at + step + ids.length) % ids.length]);
+  }
+
+  _look(day) {
+    Object.assign(this._editor, { days: [day], pick: 0, note: "", copied: [] });
+    if (this._editor.copying === "zone") this._editor.copying = null;
+  }
+
+  /** The changes of the day that is edited. */
+  _points() {
+    return this._week(this._editor.id)[this._editor.days[0]];
+  }
+
+  /**
+   * Change the days that are edited.
+   *
+   * @param {Function} change Gets the changes of the day; what it returns is
+   *   the change to pick, or false to leave all as it is.
+   * @param {Array} [days] Other days than the ticked ones.
+   */
+  _edit(change, days = this._editor.days) {
+    const { id } = this._editor;
+    const week = copyOf(this._week(id));
+    const points = copyOf(this._points());
+    const pick = change(points);
+    if (pick === false) return;
+    this._editor.pick = pick ?? this._editor.pick;
+    this._editor.note = "";
+    for (const day of days) week[day] = copyOf(points);
+    if (!sameWeek(week, this._week(id))) this._change({ [id]: week });
+  }
+
+  /** Tick a day to edit it along: it gets this program. */
+  _tick(day) {
+    const { days } = this._editor;
+    if (!days.includes(day)) {
+      this._edit(() => null, [...days, day]);
+      this._editor.days = [...days, day];
+    } else if (days.length > 1)
+      this._editor.days = days.filter((d) => d !== day);
+  }
+
+  /** Between which times a change can be: after the last, before the next. */
+  _room(points, i) {
+    return [
+      i ? points[i - 1][0] + STEP : 0,
+      (points[i + 1]?.[0] ?? DAY) - STEP,
+    ];
+  }
+
+  _nudge(what, by) {
+    const { id, pick } = this._editor;
+    const { min, max } = this._places.get(id);
+    this._edit((points) => {
+      const point = points[pick];
+      if (by === null) point[1] = !point[1];
+      else {
+        const [low, high] = what ? [min, max] : this._room(points, pick);
+        const value = point[what] + by;
+        if (value < low || value > high) return false;
+        point[what] = value;
+      }
+      return pick;
+    });
+  }
+
+  _full() {
+    if (this._points().length < MAX_CHANGES) return false;
+    this._editor.note = `The controller takes at most ${MAX_CHANGES} changes a day. Remove one first.`;
+    return true;
+  }
+
+  _split(part, minute) {
+    if (this._full()) return;
+    if (minute - part.from < STEP || part.to - minute < STEP) return;
+    const { max } = this._places.get(this._editor.id);
+    const { value } = part;
+    const other =
+      typeof value === "boolean" ? !value : value + 1 > max ? value - 1 : value + 1;
+    this._edit((points) => {
+      points.push([minute, other]);
+      points.sort((a, b) => a[0] - b[0]);
+      return points.findIndex(([m]) => m === minute);
+    });
+  }
+
+  /** Add a change in the middle of the longest part. */
+  _add() {
+    const { id, days } = this._editor;
+    const parts = partsOf(this._week(id), days[0]);
+    const long = parts.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+    this._split(long, Math.round((long.from + long.to) / 2 / STEP) * STEP);
+  }
+
+  _remove() {
+    if (this._points().length < 2) {
+      this._editor.note = "A day needs at least one change.";
+      return;
+    }
+    const { pick } = this._editor;
+    this._edit((points) => {
+      points.splice(pick, 1);
+      return Math.max(0, pick - 1);
+    });
+  }
+
+  _toggleCopy(what) {
+    const { copying } = this._editor;
+    Object.assign(this._editor, {
+      copying: copying === what ? null : what,
+      copied: [],
+      note: "",
+    });
+  }
+
+  _copyDay(day) {
+    const { copied } = this._editor;
+    this._edit(() => null, [day]);
+    this._editor.copied = [...copied, day];
+  }
+
+  _copyWeek(id) {
+    const place = this._places.get(id);
+    const week = this._week(this._editor.id);
+    const values = week.flat().map(([, value]) => value);
+    if (values.some((v) => v < place.min || v > place.max)) {
+      this._editor.note = `${place.name} only takes ${place.min} to ${place.max}°.`;
+      return;
+    }
+    // Without its own schedule, nothing says what would be replaced.
+    if (!this._week(id)) {
+      this._editor.note = `The schedule of ${place.name} is not read yet. Read the schedules first.`;
+      return;
+    }
+    this._editor.note = "";
+    this._change({ [id]: week });
+    this._editor.copied = [...this._editor.copied, id];
+  }
+
+  _words() {
+    const { id, days } = this._editor;
+    const { onOff, min, max } = this._places.get(id);
+    const lowest = Math.min(...this._points().map(([, value]) => Number(value)));
+    const said = readWords(this._host.shadowRoot.querySelector("input").value, {
+      onOff,
+      min,
+      max,
+      rest: lowest,
+    });
+    if (said.error) {
+      this._editor.note = said.error;
+      return;
+    }
+    this._editor.days = said.days.length ? said.days : days;
+    this._edit((points) => {
+      points.splice(0, points.length, ...said.points);
+      return 0;
+    });
+  }
+
+  // ---- Its chart ---------------------------------------------------------
+
+  /** Where a value is in the chart, in percent of its height. */
+  _height(value) {
+    if (typeof value === "boolean") return value ? 74 : 18;
+    return clamp(((value - LOW) / (HIGH - LOW)) * 100, 6, 92);
+  }
+
+  /** Drag a part up and down, or the line of a change sideways. */
+  _drag(chart, e) {
+    if (this._busy || !this._week(this._editor.id)) return;
+    const grip = e.target.closest?.("[data-grip]")?.dataset.grip;
+    const index = Number(grip ?? e.target.closest?.("[data-index]")?.dataset.index);
+    if (e.button || Number.isNaN(index)) return;
+    if (index < 0) {
+      this._editor.note = "This part is the last change of the day before.";
+      this._drawEditor();
+      return;
+    }
+    const { id } = this._editor;
+    const { min, max } = this._places.get(id);
+    const box = chart.getBoundingClientRect();
+    const before = copyOf(this._points()[index]);
+    const past = [...this._past, copyOf(this._drafts)];
+    this._editor.pick = index;
+    this._editor.note = "";
+    const move = (at) => {
+      const point = copyOf(before);
+      if (grip !== undefined) {
+        const minute =
+          Math.round((((at.clientX - e.clientX) / box.width) * DAY) / STEP) * STEP;
+        if (minute) {
+          const [low, high] = this._room(this._points(), index);
+          const there = Math.round((before[0] + minute) / STEP) * STEP;
+          point[0] = clamp(there, low, high);
+        }
+      } else {
+        const up = (e.clientY - at.clientY) / box.height;
+        if (typeof before[1] === "boolean") {
+          if (Math.abs(up) > 0.12) point[1] = up > 0;
+        } else {
+          const degrees = Math.round(up * (HIGH - LOW) * 2) / 2;
+          point[1] = clamp(before[1] + degrees, min, max);
+        }
+      }
+      const last = this._past;
+      this._edit((points) => {
+        points[index] = point;
+        return index;
+      });
+      // One drag is one step to undo.
+      if (this._past !== last) this._past = past;
+      this._drawEditor();
+    };
+    this._follow(chart, e, move, () => this._refresh());
+  }
+
+  _addAt(chart, e) {
+    if (this._busy || !this._week(this._editor.id)) return;
+    const box = chart.getBoundingClientRect();
+    const minute =
+      Math.round((((e.clientX - box.left) / box.width) * DAY) / STEP) * STEP;
+    const { id, days } = this._editor;
+    const part = partsOf(this._week(id), days[0]).findLast(
+      (p) => p.from <= minute,
+    );
+    if (!part) return;
+    this._split(part, minute);
+    this._refresh();
+  }
+
+  _chart(week, base) {
+    const { days, pick } = this._editor;
+    const points = week[days[0]];
+    const place = (from, to) =>
+      `left:${percent(from)}%;width:${percent(to - from)}%`;
+    const parts = partsOf(week, days[0]);
+    const lines = typeof points[0][1] === "boolean" ? [] : [16, 20, 24];
+    const old = base && !sameWeek(base[days[0]], points);
+    return [
+      ...lines.map(
+        (t) => `<i class="grid" style="bottom:${this._height(t)}%">${t}°</i>`,
+      ),
+      ...parts.map(
+        ({ from, to, value, index }) =>
+          `<div class="part ${index === pick ? "on" : ""} ${index < 0 ? "early" : ""}"
+            data-index="${index}" style="${place(from, to)};height:${this._height(value)}%;background:${colorOf(value)}"></div>`,
+      ),
+      ...parts.map(({ from, to, value }) =>
+        to - from < 60
+          ? ""
+          : `<span class="value ${
+              to - from < 130 && (!from || to === DAY) ? "short" : ""
+            }" style="${place(from, to)};bottom:${this._height(value)}%">${text(value)}</span>`,
+      ),
+      ...(old
+        ? partsOf(base, days[0]).map(
+            ({ from, to, value }) =>
+              `<i class="old" style="${place(from, to)};bottom:${this._height(value)}%"></i>`,
+          )
+        : []),
+      ...points.map(([minute, value], i) => {
+        const before = i ? points[i - 1][1] : carried(week, days[0]);
+        const top = Math.max(this._height(value), this._height(before));
+        // Close to the one before: its time goes above that one.
+        const near = i % 2 && minute - points[i - 1][0] < 210 ? "near" : "";
+        const edge = minute < 100 ? "first" : minute > DAY - 100 ? "last" : "";
+        return `<div class="grip ${near} ${edge}" data-grip="${i}" style="left:${percent(minute)}%">
+            <i style="height:${top}%"></i><b></b><span>${clock(minute)}</span></div>`;
+      }),
+    ].join("");
+  }
+
+  _drawEditor() {
+    const root = this._host?.shadowRoot;
+    const { id, days, pick, note, copying, copied } = this._editor;
+    const place = this._places.get(id);
+    if (!root) return;
+    if (!place) {
+      // The zone is gone, or its entity.
+      this._closeEditor();
+      return;
+    }
+    const fill = (part, html) => {
+      const el = root.querySelector(`[data-part="${part}"]`);
+      if (el.shown === html) return;
+      el.innerHTML = html;
+      el.shown = html;
+    };
+    const week = this._week(id);
+    const off = Boolean(this._busy);
+    const round = (action, arg, sign, title) =>
+      button(action, sign, { arg, title, cls: "sch-round", off });
+    fill(
+      "head",
+      `<div class="ed-head">${round("zone", -1, "‹", "Zone before")}
+        <div><h2>${esc(place.name)}</h2><small>${
+          place.temperature === null ? "" : `now ${fmtTemp(place.temperature)}`
+        }</small></div>
+        ${round("zone", 1, "›", "Next zone")}
+        ${button("close", "✕", { title: "Close", cls: "sch-round plain" })}</div>`,
+    );
+    fill("bar", this.bar());
+    root.querySelector(".ed").classList.toggle("unread", !week);
+    if (!week) {
+      const chart = root.querySelector("[data-chart]");
+      chart.innerHTML = `<p>${off ? "Reading the schedule from the controller…" : "No schedule read."}</p>`;
+      return;
+    }
+    const base = this._base(id);
+    const points = week[days[0]];
+    const old = base && !sameWeek(base[days[0]], points);
+    fill(
+      "title",
+      `<div class="ed-title"><b>${daysText(days)}</b> <small>${points.length} of ${MAX_CHANGES} changes a day${
+        old ? " · dashed: what the controller has now" : ""
+      }</small></div>`,
+    );
+    root.querySelector("[data-chart]").innerHTML = this._chart(week, base);
+    const point = points[Math.min(pick, points.length - 1)];
+    fill(
+      "tools",
+      `<div class="ed-tools">
+        <span class="ed-step">${round("time", -STEP, "−", "Earlier")}<b>${clock(point[0])}</b>${round("time", STEP, "+", "Later")}</span>
+        <span class="ed-step">${
+          place.onOff
+            ? button("flip", `Turn ${point[1] ? "off" : "on"}`, { off })
+            : `${round("warm", -0.5, "−", "Colder")}<b>${text(point[1])}</b>${round("warm", 0.5, "+", "Warmer")}`
+        }</span>
+        ${button("remove", "Remove", { off })}${button("add", "Add a change", { off })}
+        ${button("copy", "Copy this day to…", { arg: "day", on: copying === "day", off })}
+      </div>${
+        copying === "day"
+          ? `<div class="ed-copy"><small>Copy ${daysText(days)} to:</small>${DAYS.map(
+              (name, d) =>
+                days.includes(d)
+                  ? ""
+                  : button("to-day", `${copied.includes(d) ? "✓ " : ""}${name}`, {
+                      arg: d,
+                      on: copied.includes(d),
+                      off,
+                    }),
+            ).join("")}</div>`
+          : ""
+      }`,
+    );
+    const today = this._now().day;
+    fill(
+      "days",
+      `<div class="ed-days">${DAYS.map((name, d) => {
+        const on = days.includes(d);
+        return `<div class="ed-day ${on ? "on" : ""} ${d === today ? "today" : ""}">
+            <button type="button" class="ed-tick" role="checkbox" aria-checked="${on}"
+              data-sch="tick" data-arg="${d}" title="${
+                on ? "Edited now" : "Edit this day along: it gets this program"
+              }" ${off ? "disabled" : ""}><i>${on ? "✓" : ""}</i>${name.slice(0, 3)}</button>
+            <button type="button" class="band" data-sch="look" data-arg="${d}"
+              title="Edit only ${name}" aria-label="Edit only ${name}">${band(week, d)}</button>
+          </div>`;
+      }).join("")}</div>`,
+    );
+    root.querySelector("input").placeholder = place.onOff
+      ? "Or say it: weekdays on from 5:30 to 7:30, on from 16:30 to 21"
+      : "Or say it: weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17";
+    root.querySelector('form [data-arg="zone"]').hidden = place.onOff;
+    const others = [...this._places.values()].filter(
+      (p) => !p.onOff && p.id !== id,
+    );
+    fill(
+      "note",
+      `${
+        copying === "zone" && !place.onOff
+          ? `<div class="ed-copy"><small>Give the 7 days of ${esc(place.name)} to:</small>${others
+              .map((p) =>
+                button(
+                  "to-zone",
+                  `${copied.includes(p.id) ? "✓ " : ""}${esc(p.name)}${
+                    p.system === place.system ? "" : ` (${esc(p.systemName)})`
+                  }`,
+                  { arg: p.id, on: copied.includes(p.id), off },
+                ),
+              )
+              .join("")}</div>`
+          : ""
+      }${note ? `<div class="sch-bad" role="status">${esc(note)}</div>` : ""}`,
+    );
+  }
+}
+
+/** Shared by the card and the window. */
+export const SCHEDULE_STYLE = `
+  .sch-chip, .sch-round, .sch-day, .sch-target {
+    font: inherit; font-size: 13px; cursor: pointer; background: none;
+    color: var(--primary-text-color); border: 1px solid var(--divider-color);
+  }
+  .sch-chip { min-height: 36px; padding: 0 12px; border-radius: 18px; }
+  .sch-round {
+    width: 44px; height: 44px; flex: none; padding: 0; border-radius: 50%;
+    font-size: 20px; line-height: 1;
+  }
+  .sch-round.plain { border-color: transparent; }
+  .sch-chip.on, .sch-day.on {
+    border-color: var(--primary-color); color: var(--primary-color);
+  }
+  .sch-chip:disabled, .sch-round:disabled { opacity: .45; cursor: default; }
+  .sch-send {
+    border-color: var(--primary-color); background: var(--primary-color);
+    color: var(--text-primary-color, #fff); font-weight: 500;
+  }
+  .band {
+    position: relative; display: block; overflow: hidden; height: 22px;
+    border-radius: 5px; background: var(--secondary-background-color);
+  }
+  .band > span {
+    position: absolute; top: 0; bottom: 0; box-sizing: border-box;
+    overflow: hidden; border-right: 1px solid var(--card-background-color);
+    font-size: 12px; font-weight: 500; line-height: 22px; text-align: center;
+    white-space: nowrap;
+  }
+  .band em {
+    padding-left: 8px; font-size: 12px; line-height: 22px;
+    color: var(--secondary-text-color);
+  }
+  .sch-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    justify-content: center; padding: 8px 12px; margin-bottom: 12px;
+    border: 1px solid var(--primary-color); border-radius: 10px;
+    background: var(--card-background-color); font-size: 14px;
+  }
+  .sch-actions { display: flex; gap: 8px; }
+  .sch-bad { color: var(--error-color, #db4437); font-size: 13px; }
+
+  .house {
+    margin-top: 12px; padding-top: 12px;
+    border-top: 1px solid var(--divider-color);
+  }
+  .house-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .house-head > b { font-size: 16px; font-weight: 500; }
+  .house-clock { color: var(--warning-color, #ffa600); }
+  .house-days { display: flex; gap: 4px; }
+  .sch-day { width: 42px; height: 36px; padding: 0; border-radius: 6px; }
+  .sch-day i { font-style: normal; }
+  .house-rows {
+    position: relative; margin-top: 8px; cursor: ew-resize;
+    touch-action: pan-y; user-select: none; --names: 110px;
+  }
+  .house-row { display: flex; align-items: center; height: 30px; }
+  .house-row > :first-child { width: var(--names); flex: none; }
+  .house-row > :last-child { flex: 1; min-width: 0; }
+  .house-name {
+    box-sizing: border-box; padding-right: 8px; font-size: 13px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .hours {
+    display: flex; justify-content: space-between; font-size: 12px;
+    color: var(--secondary-text-color);
+  }
+  .hours i { font-style: normal; }
+  .house-head-line {
+    position: absolute; inset: 24px 0 0 var(--names); pointer-events: none;
+  }
+  .house-head-line b, .sch-now {
+    position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
+    background: var(--primary-text-color);
+  }
+  .house-head-line b::before {
+    content: ""; position: absolute; top: -4px; left: -5px; width: 12px;
+    height: 12px; border-radius: 50%; background: inherit;
+  }
+  .zone-temps .sch-target {
+    min-height: 36px; padding: 0 10px; border-radius: 18px; font-size: 15px;
+    color: var(--secondary-text-color);
+  }
+  .sch-zone {
+    display: block; width: 100%; min-height: 44px; padding: 0; border: none;
+    background: none; font: inherit; font-size: 13px; text-align: left;
+    color: var(--secondary-text-color); cursor: pointer;
+  }
+  .sch-zone .band { height: 16px; margin-bottom: 5px; }
+  .sch-setting {
+    display: flex; flex-direction: column; gap: 8px; padding: 8px;
+    border-radius: 8px; background: var(--card-background-color);
+  }
+  .sch-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sch-pick b { font-size: 22px; font-weight: 400; }
+  .sch-pick .sch-chip { flex: 1; }
+  .sch-holds { display: flex; flex-wrap: wrap; gap: 4px; }
+  .sch-holds .sch-chip { padding: 0 8px; }
+  @container home (max-width: 600px) {
+    .house-rows { --names: 84px; }
+    .house-days { flex: 1 1 100%; order: 5; }
+    .sch-day { flex: 1; }
+    .sch-day i { display: none; }
+    .band > .short { font-size: 0; }
+  }
+`;
+
+const EDITOR_STYLE = `
+  * { box-sizing: border-box; }
+  dialog {
+    width: min(1000px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+    padding: 0; border: none; border-radius: var(--ha-card-border-radius, 12px);
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color, #212121);
+    font-family: var(--ha-font-family-body, Roboto, sans-serif); font-size: 14px;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  .ed { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+  .ed.unread > :is([data-part="title"], [data-part="tools"], [data-part="days"], [data-part="note"], form) { display: none; }
+  .ed > :empty { display: none; }
+  .ed small { font-size: 13px; color: var(--secondary-text-color); }
+  .ed-head { display: flex; align-items: center; gap: 8px; }
+  .ed-head > div { flex: 1; min-width: 0; text-align: center; }
+  .ed-head h2 {
+    margin: 0; font-size: 20px; font-weight: 400;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ed-title { margin-bottom: -8px; }
+  .ed-title b { font-size: 16px; font-weight: 500; }
+  .chart {
+    position: relative; height: 260px; overflow: hidden; border-radius: 10px;
+    background: var(--primary-background-color, #fafafa);
+    touch-action: none; user-select: none;
+  }
+  .chart p { text-align: center; padding-top: 80px; color: var(--secondary-text-color); }
+  .chart > * { position: absolute; }
+  .chart > p { inset: 0; margin: 0; }
+  .grid {
+    left: 0; right: 0; padding-left: 4px; font-size: 11px; font-style: normal;
+    border-top: 1px dashed var(--divider-color);
+    color: var(--secondary-text-color); pointer-events: none;
+  }
+  .part {
+    bottom: 0; border: 2px solid transparent; border-bottom: none;
+    border-radius: 6px 6px 0 0; background-clip: padding-box; cursor: ns-resize;
+  }
+  .part.on { border-color: var(--primary-text-color); }
+  .part.early { opacity: .45; cursor: default; }
+  .value {
+    padding-bottom: 2px; font-size: 15px; font-weight: 500; text-align: center;
+    white-space: nowrap; pointer-events: none;
+  }
+  .old {
+    border-top: 2px dashed var(--secondary-text-color); pointer-events: none;
+  }
+  .grip { top: 0; bottom: 0; width: 28px; margin-left: -14px; cursor: ew-resize; }
+  .grip > * { position: absolute; }
+  .grip > i { left: 13px; bottom: 0; width: 2px; background: var(--primary-text-color); }
+  .grip > b {
+    left: 7px; bottom: 34px; width: 14px; height: 28px; border-radius: 7px;
+    background: var(--primary-text-color);
+  }
+  .grip > span {
+    left: 14px; bottom: 8px; transform: translateX(-50%); padding: 1px 4px;
+    border-radius: 4px; font-size: 12px; font-weight: 600;
+    background: var(--primary-text-color); color: var(--card-background-color, #fff);
+  }
+  .grip.first > span { transform: translateX(-10%); }
+  .grip.last > span { transform: translateX(-90%); }
+  .ed-tools, .ed-copy, .ed-words { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ed-copy { margin-top: 10px; }
+  [data-part="note"] .ed-copy { margin-top: 0; }
+  .ed-step { display: flex; align-items: center; gap: 6px; margin-right: 6px; }
+  .ed-step b { width: 54px; text-align: center; font-size: 17px; font-weight: 400; }
+  .ed-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+  .ed-day { display: flex; align-items: center; gap: 8px; }
+  .ed-tick {
+    display: flex; align-items: center; gap: 8px; flex: none; width: 66px;
+    min-height: 36px; padding: 0; border: none; background: none; font: inherit;
+    color: inherit; cursor: pointer;
+  }
+  .ed-tick i {
+    width: 18px; height: 18px; flex: none; border-radius: 3px; font-style: normal;
+    font-size: 13px; line-height: 16px; text-align: center;
+    border: 1px solid var(--secondary-text-color);
+  }
+  .on > .ed-tick i {
+    border-color: var(--primary-color); background: var(--primary-color);
+    color: var(--text-primary-color, #fff);
+  }
+  .today > .ed-tick { font-weight: 700; }
+  .ed-day .band {
+    flex: 1; min-width: 0; height: 28px; padding: 0; cursor: pointer;
+    border: 2px solid transparent;
+  }
+  .ed-day.on .band { border-color: var(--primary-color); }
+  .ed-words input {
+    flex: 1 1 260px; min-width: 0; height: 44px; padding: 0 12px; font: inherit;
+    border: 1px solid var(--secondary-text-color); border-radius: 8px;
+    background: var(--primary-background-color, #fafafa); color: inherit;
+  }
+  [hidden] { display: none !important; }
+  [data-part="bar"] { position: sticky; bottom: 0; }
+  [data-part="bar"] .sch-bar { margin: 0; }
+  button:focus-visible, input:focus-visible {
+    outline: 2px solid var(--primary-color); outline-offset: 2px;
+  }
+  @media (max-width: 600px) {
+    dialog {
+      width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh;
+      margin: 0; border-radius: 0;
+    }
+    .ed { gap: 10px; padding: 10px; }
+    .chart { height: 220px; }
+    .chart > .short { display: none; }
+    .grip.near > span { bottom: 68px; }
+    .ed-days { gap: 2px 10px; }
+    .ed-tick { width: 56px; }
+  }
+`;

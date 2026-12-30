@@ -516,10 +516,28 @@ Each tab has its own browser history entry (`#overview`, `#home` for the heating
 the tab before instead of leaving the panel.
 
 **Dashboard**: the view of the heating is also a card, `custom:ramses-rf-ui-home-card`
-(options `controller`, `show_other_devices`, `title`, `phone_columns`), and
+(options `controller`, `show_other_devices`, `title`, `phone_columns`,
+`show_schedules`), and
 a dashboard,
 _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 `custom:ramses-rf-ui`), with a view per controller when there are several.
+
+**Schedules and setpoints**, on the card and the dashboard:
+
+- **The day of the house**: the schedules of all zones and the hot water under each other,
+  coloured by temperature. Pick a day, or drag the line to see another time.
+- Each zone shows its own day and what comes next. A tap on it opens its 7 days: drag a part
+  up or down for the temperature, a line sideways for the time, or say it in words
+  ("weekdays 21 from 6:30 to 8, else 17"). Copy a day to other days of the room, or the
+  week to other rooms.
+- Nothing changes until **Send to controller**. The controller keeps the schedules; if it
+  has another one meanwhile, you are told before it is replaced.
+- A tap on the setpoint of a zone or the hot water changes it until the next change, for 1
+  or 3 hours, or for good, or goes back to the schedule.
+- `ramses_cc` does not read schedules by itself: press **Read the schedules** once. It goes
+  over the radio and takes a while.
+
+`show_schedules: false` on the card leaves all of this out.
 
 The layout adapts to phones (portrait and landscape), tablets and large
 monitors, and follows the Home Assistant theme (light, dark). On a phone in
@@ -557,7 +575,7 @@ only a card for dashboards: its box says so, and has nothing to open or to set.
 
 The Heating page is for setting up the heating: zones, their devices, names, order and
 faked sensors. The mode and the preset of a controller are only shown there. They are
-changed on the dashboard card or the dashboard.
+changed on the dashboard card or the dashboard, as are the setpoints and the schedules.
 
 Heating Configuration has three switches of its own: the Heating page of the panel, the card
 for Home Assistant dashboards, and the Home Assistant dashboard. All three are on as long

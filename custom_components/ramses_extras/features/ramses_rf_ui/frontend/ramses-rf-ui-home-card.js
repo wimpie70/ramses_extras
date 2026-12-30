@@ -29,6 +29,13 @@ const {
   ).href
 );
 
+const { Schedules, SCHEDULE_STYLE } = await import(
+  new URL(
+    `./ramses-rf-ui-schedule.js${new URL(import.meta.url).search}`,
+    import.meta.url,
+  ).href
+);
+
 /** The controller/zone/device tree, shared by all cards on a page. */
 let treeCache = null;
 let treePromise = null;
@@ -63,7 +70,8 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     this._timer = null;
     this._retry = null;
     this._selected = "all";
-    this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+    this._drawer = new Drawer(`${HOME_STYLE}${SCHEDULE_STYLE}${CARD_STYLE}`);
+    this._schedules = new Schedules(() => this._render());
     this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
     // The browser tab is hidden, or shown again.
@@ -127,6 +135,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     clearTimeout(this._retry);
     this._timer = null;
     this._lights.stop();
+    this._schedules.stop();
   }
 
   async _fetch() {
@@ -159,7 +168,12 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     if (document.hidden) return;
     // Don't close a mode/preset select under the user's mouse, or redraw
     // between the press and the release of a click.
-    if (homeBusy(this.shadowRoot) || this._drawer.pressed) this._queue();
+    if (
+      homeBusy(this.shadowRoot) ||
+      this._drawer.pressed ||
+      this._schedules.dragging
+    )
+      this._queue();
     else this._render(true);
   }
 
@@ -185,10 +199,14 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     const title = this._config.title
       ? `<h1 class="card-title">${esc(this._config.title)}</h1>`
       : "";
+    const tree = this._visibleTree();
+    const schedules =
+      this._config.show_schedules === false ? null : this._schedules;
+    if (this._hass) schedules?.update(this._hass, tree);
     const body = this._hass
       ? renderHome(
           this._hass,
-          this._visibleTree(),
+          tree,
           this._error,
           this._selected,
           {
@@ -196,13 +214,15 @@ export class RamsesRfUiHomeCard extends HTMLElement {
             reloading: this._wait.waiting,
             controllerButtons: this._config.controller_buttons !== false,
             control: true,
+            schedules,
           },
         )
       : "";
     const note = this._wait.waiting ? RELOAD_NOTE : "";
-    const html = `<ha-card>${title}<div class="content">${note}${body}</div></ha-card>`;
+    const html = `<ha-card>${title}<div class="content">${note}${schedules?.bar() ?? ""}${body}</div></ha-card>`;
     const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
     this._lights.update(this._hass);
+    schedules?.bind(this.shadowRoot);
     if (!drawn) return;
     bindHomeControls(this.shadowRoot, () => this._hass);
     this.shadowRoot.querySelectorAll("[data-system]").forEach((b) =>

@@ -60,6 +60,8 @@ It comes as:
 - [The dashboard card](#the-dashboard-card)
   - [Adding the card](#adding-the-card)
   - [What it does not do](#what-it-does-not-do)
+  - [Schedules](#schedules)
+  - [Setpoints](#setpoints)
   - [Who can do what on the card](#who-can-do-what-on-the-card)
   - [Examples](#examples)
 - [The dashboard](#the-dashboard)
@@ -1233,6 +1235,7 @@ controller: '01:145038' # optional, only this controller
 show_other_devices: true # optional, default true
 phone_columns: 2 # optional, zones per row on a phone: 1 or 2
 controller_buttons: true # optional, default true
+show_schedules: true # optional, default true
 ```
 
 | Option               | Default | What it does                                                                                     |
@@ -1242,6 +1245,7 @@ controller_buttons: true # optional, default true
 | `show_other_devices` | `true`  | `false` hides _Gateways_ and _Other devices_.                                                    |
 | `phone_columns`      | `2`     | Zones per row when the card is phone-width: `1` or `2`.                                          |
 | `controller_buttons` | `true`  | `false` hides the controller picker, for a dashboard with a tab per controller.                  |
+| `show_schedules`     | `true`  | `false` leaves out the [schedules](#schedules) and the buttons for the [setpoints](#setpoints).  |
 
 <a href="ramses-rf-ui/card.png"><img src="ramses-rf-ui/card.png" width="800"/></a>
 
@@ -1259,6 +1263,76 @@ the settings. Those change the system schema, and stay in the panel. The zone or
 you set with **Arrange zones**, and the device order you set with **⇅** in
 the panel, are used by the card too.
 
+### Schedules
+
+A controller keeps a schedule of 7 days for each zone and for the hot water. The card
+and the dashboard show them, and change them in the controller.
+
+**Reading them.** `ramses_cc` does not read the schedules by itself. Press **Read the
+schedules** under the name of the controller. They come over the radio, one zone after the
+other, which takes a while. After a restart of Home Assistant they may have to be read again. If you
+change a schedule on the controller itself, press **Read again**.
+
+**The day of the house** has a row for each zone and the hot water, coloured by
+temperature, with a line at the time it is now:
+
+- pick another day at the top;
+- drag the line to another time. Each zone then says what its schedule has at that
+  time. **Back to now** returns.
+
+Each zone also has a small bar with its own day, and what comes next: _Next 22:30 → 16.5°_.
+It says _In the schedule_ instead while the zone does not follow its schedule.
+
+**Changing one.** Tap the bar of a zone:
+
+<a href="ramses-rf-ui/schedule-window.png"><img src="ramses-rf-ui/schedule-window.png" width="900"/></a>
+
+- **The chart**: drag a part up or down for its temperature, or a line sideways for its time.
+  A double click splits a part. The buttons under it do the same: − and + for the time and
+  the temperature, **Remove** and **Add a change**.
+- **The days**: the ticked days are edited together. The window starts with all days that have
+  the same program as today. A tap on the bar of a day edits only that one. A tick on
+  another day gives it the program you are editing.
+- **Copy this day to…** gives the program to other days of the same room. They are not
+  edited together after that.
+- **In words**: _weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17_, then **Draw
+  it**. Without days it is for the ticked ones. Without _else_, the lowest temperature of
+  the day is used. For the hot water: _weekend on from 7 to 10_.
+- **Copy this week to other rooms** gives all 7 days to another zone, also of another
+  controller. The schedule of that zone has to be read first.
+- **‹** and **›** go to the other zones.
+
+The dashed line is what the controller has now. Times go in steps of 10 minutes,
+temperatures in steps of 0.5°, with up to 6 changes a day.
+
+**Sending it.** Nothing goes to the controller until **Send to controller**. Until then the
+card says what is not sent yet, with **Undo** and **Discard**. Leaving the dashboard
+drops it as well. When you send:
+
+- the schedule is read from the controller once more first. If it was changed there in the
+  meantime, nothing is written: look at the dashed line, and send again to replace it;
+- the whole week of the zone is written. If that fails, you see why, and your change is
+  still there to send again.
+
+<a href="ramses-rf-ui/schedule-phone.png"><img src="ramses-rf-ui/schedule-phone.png" width="300"/></a>
+
+_On a phone the window takes the whole screen._
+
+### Setpoints
+
+Tap the setpoint of a zone (_→ 21.0°_) to change it. Pick the temperature with − and +, then
+how long it holds:
+
+| Button                  | What it does                                                      |
+| ----------------------- | ----------------------------------------------------------------- |
+| **Until next change**   | Until the next change in the schedule.                            |
+| **1 hour**, **3 hours** | For that time, then the schedule again.                           |
+| **For good**            | Until you change it.                                              |
+| **Follow the schedule** | Back to the schedule. Only there while a zone does not follow it. |
+
+Only this last tap sends it. For the hot water you pick **On** or **Off** instead of a
+temperature.
+
 ### Who can do what on the card
 
 Any user who can see the dashboard:
@@ -1267,6 +1341,8 @@ Any user who can see the dashboard:
 - can change a controller's **Mode** (`heat`, `off`, `auto`, as the controller
   offers) and **Preset** (`none`, `eco`, `away`, …). They call the Home
   Assistant climate services, as a thermostat card does. The panel only shows them;
+- can change the [setpoints](#setpoints) and the [schedules](#schedules), if they are
+  allowed to control these entities in Home Assistant;
 - clicking a zone opens its climate entity; clicking a device opens its Home
   Assistant device page for users allowed to change Home Assistant settings,
   and the device's entity details for everyone else.

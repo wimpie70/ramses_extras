@@ -1,0 +1,614 @@
+/**
+ * Tests for the schedules and setpoints on the heating card and dashboard:
+ * the week of ramses_cc and back, a program in words, what is shown, and
+ * what is sent to the controller, with what goes wrong on the way.
+ */
+
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+
+import {
+  alike,
+  daysText,
+  houseNow,
+  nextChange,
+  partsOf,
+  readSchedule,
+  readWords,
+  valueAt,
+  writeSchedule,
+} from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule-data.js';
+import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+
+const CTL = '01:145038';
+const [HALL, ATTIC, WATER] = ['climate.hall', 'climate.attic', 'water_heater.stored'];
+
+const clock = (m) =>
+  `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+/** A schedule as ramses_cc gives it, with other changes on some days. */
+const schedule = (points, others = {}) =>
+  [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+    day_of_week: day,
+    switchpoints: (others[day] ?? points).map(([minute, value]) => ({
+      time_of_day: clock(minute),
+      ...(typeof value === 'boolean' ? { enabled: value } : { heat_setpoint: value }),
+    })),
+  }));
+const WORK = [
+  [390, 21],
+  [480, 18],
+  [960, 21],
+  [1350, 16.5],
+];
+const REST = [
+  [480, 21],
+  [1380, 16.5],
+];
+const HALL_WEEK = schedule(WORK, { 5: REST, 6: REST });
+const ATTIC_WEEK = schedule([[420, 19]]);
+const WATER_WEEK = schedule([
+  [330, true],
+  [450, false],
+]);
+
+describe('A schedule of ramses_cc', () => {
+  test('becomes a week and back without a change', () => {
+    for (const list of [HALL_WEEK, WATER_WEEK])
+      expect(writeSchedule(readSchedule(list))).toEqual(list);
+    // Also as the answer of the service, and in any order.
+    const mixed = JSON.parse(JSON.stringify(HALL_WEEK)).reverse();
+    mixed[3].switchpoints.reverse();
+    expect(writeSchedule(readSchedule({ schedule: mixed }))).toEqual(HALL_WEEK);
+  });
+
+  test.each([
+    ['nothing', null],
+    ['a week with a day missing', HALL_WEEK.slice(1)],
+    ['a day without changes', schedule(WORK, { 2: [] })],
+    [
+      'a time that is none',
+      [{ day_of_week: 0, switchpoints: [{ time_of_day: 'x', enabled: true }] }],
+    ],
+    [
+      'a change without a value',
+      HALL_WEEK.map((d) => ({ ...d, switchpoints: [{ time_of_day: '06:00' }] })),
+    ],
+  ])('is not known from %s', (_, list) => {
+    expect(readSchedule(list)).toBeNull();
+  });
+});
+
+describe('A week', () => {
+  const week = readSchedule(HALL_WEEK);
+
+  test('goes on over midnight', () => {
+    // Monday night still has the value of Sunday evening.
+    expect(partsOf(week, 0)[0]).toEqual({ from: 0, to: 390, value: 16.5, index: -1 });
+    const late = schedule(WORK, { 6: [[600, 15]] });
+    expect(valueAt(readSchedule(late), 0, 0)).toBe(15);
+    expect(partsOf(week, 0).at(-1)).toEqual({ from: 1350, to: 1440, value: 16.5, index: 3 });
+    expect(valueAt(week, 0, 389)).toBe(16.5);
+    expect(valueAt(week, 0, 390)).toBe(21);
+    expect(nextChange(week, 0, 390)).toEqual({ day: 0, minute: 480, value: 18 });
+    // After the last change of Sunday comes Monday.
+    expect(nextChange(week, 6, 1400)).toEqual({ day: 0, minute: 390, value: 21 });
+  });
+
+  test('knows the days with the same program', () => {
+    expect(alike(week, 2)).toEqual([2, 0, 1, 3, 4]);
+    expect(alike(week, 6)).toEqual([6, 5]);
+    expect(daysText([2, 0, 1, 3, 4])).toBe('Weekdays');
+    expect(daysText([6, 5])).toBe('Weekend');
+    expect(daysText([0])).toBe('Monday');
+    expect(daysText([3, 0])).toBe('Mon, Thu');
+  });
+
+  test('uses the time where the house is', () => {
+    const date = new Date('2026-12-30T23:30:00Z');
+    expect(houseNow('UTC', date)).toEqual({ day: 2, minute: 23 * 60 + 30 });
+    expect(houseNow('Europe/Amsterdam', date)).toEqual({ day: 3, minute: 30 });
+  });
+});
+
+describe('A program in words', () => {
+  test.each([
+    [
+      'weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17',
+      [0, 1, 2, 3, 4],
+      [
+        [390, 21],
+        [480, 17],
+        [1020, 22],
+        [1350, 17],
+      ],
+    ],
+    [
+      'Saturdays and sun 20.5° from 8 to 23, rest 16',
+      [5, 6],
+      [
+        [480, 20.5],
+        [1380, 16],
+      ],
+    ],
+    [
+      'fri-mon 20 from 8 until 9',
+      [4, 5, 6, 0],
+      [
+        [480, 20],
+        [540, 15],
+      ],
+    ],
+    // One part right after the other needs no change in between.
+    [
+      '22 from 6 to 8, 20 from 8 to 9',
+      [],
+      [
+        [360, 22],
+        [480, 20],
+        [540, 15],
+      ],
+    ],
+    // Up to midnight, the value would else hold until the morning.
+    [
+      'every day 19 from 20 to 24',
+      [0, 1, 2, 3, 4, 5, 6],
+      [
+        [0, 15],
+        [1200, 19],
+      ],
+    ],
+  ])('%s', (said, days, points) => {
+    expect(readWords(said, { rest: 15 })).toEqual({ days, points });
+  });
+
+  test('for the hot water', () => {
+    expect(readWords('weekend on from 7 to 8:30', { onOff: true })).toEqual({
+      days: [5, 6],
+      points: [
+        [420, true],
+        [510, false],
+      ],
+    });
+  });
+
+  test.each([
+    ['warmer please', /could not read/],
+    ['21 from 8 to 7', /after they start/],
+    ['21 from 6:05 to 7', /steps of 10 minutes/],
+    ['21 from 6 to 8, 20 from 7 to 9', /overlap/],
+    ['40 from 6 to 7', /from 5 to 35/],
+    ['21 from 6 to 7, else 3', /from 5 to 35/],
+    ['20 from 6 to 7, 20 from 8 to 9, 20 from 10 to 11, 20 from 12 to 13', /makes 8 changes/],
+  ])('says what is wrong with: %s', (said, error) => {
+    expect(readWords(said, { rest: 15 }).error).toMatch(error);
+  });
+});
+
+// ---- The card --------------------------------------------------------------
+
+const tree = {
+  systems: [
+    {
+      id: CTL,
+      type: 'CTL',
+      main: true,
+      schema_name: 'House',
+      entities: [],
+      devices: [],
+      zones: [
+        { id: `${CTL}_00`, index: '00', name: null, entities: [HALL], devices: [] },
+        { id: `${CTL}_01`, index: '01', name: 'Attic', entities: [ATTIC], devices: [] },
+      ],
+      dhw: { entities: [WATER], devices: [] },
+    },
+  ],
+  gateways: [],
+  other_devices: [],
+};
+const zoneState = (entity_id, name, attributes) => ({
+  entity_id,
+  state: 'heat',
+  attributes: {
+    friendly_name: name,
+    current_temperature: 20,
+    temperature: 21,
+    min_temp: 5,
+    max_temp: 35,
+    mode: { mode: 'follow_schedule' },
+    ...attributes,
+  },
+});
+
+/**
+ * A Home Assistant with ramses_cc: `controller` has the schedules, that an
+ * entity shows after they were read or set. `fail` maps a service to an error.
+ */
+const makeHouse = async ({ known = true, config = {}, attic = {} } = {}) => {
+  const controller = { [HALL]: HALL_WEEK, [ATTIC]: ATTIC_WEEK, [WATER]: WATER_WEEK };
+  const shown = (id) => (known ? controller[id] : null);
+  const house = { controller, fail: {}, calls: [] };
+  const show = (id, attributes) => {
+    const state = house.hass.states[id];
+    house.hass = {
+      ...house.hass,
+      states: {
+        ...house.hass.states,
+        [id]: { ...state, attributes: { ...state.attributes, ...attributes } },
+      },
+    };
+    house.card.hass = house.hass;
+  };
+  house.hass = {
+    states: {
+      [HALL]: zoneState(HALL, 'Hall', { schedule: shown(HALL) }),
+      [ATTIC]: zoneState(ATTIC, 'Attic', { schedule: shown(ATTIC), ...attic }),
+      [WATER]: {
+        ...zoneState(WATER, 'Hot water', { schedule: shown(WATER) }),
+        state: 'auto',
+      },
+    },
+    config: { time_zone: 'UTC' },
+    devices: {},
+    entities: {},
+    user: { is_admin: false },
+    callWS: async () => tree,
+    callService: async (domain, service, data, _target, _notify, response) => {
+      const id = data.entity_id;
+      house.calls.push([`${domain}.${service}`, data]);
+      if (house.fail[service]) throw new Error(house.fail[service]);
+      if (service.startsWith('get_')) {
+        show(id, { schedule: controller[id] });
+        return response ? { response: { [id]: { schedule: controller[id] } } } : {};
+      }
+      if (service.endsWith('_schedule')) {
+        controller[id] = data.schedule;
+        show(id, { schedule: data.schedule });
+      }
+      return {};
+    },
+  };
+  const card = new (customElements.get('ramses-rf-ui-home-card'))();
+  house.card = card;
+  // The suite setup mocks the shadow root: use a real element.
+  const root = document.createElement('div');
+  document.body.append(root);
+  card.shadowRoot = root;
+  card.setConfig(config);
+  card.connectedCallback();
+  card.hass = house.hass;
+  await jest.advanceTimersByTimeAsync(10);
+  house.root = root;
+  const click = async (where, selector) => {
+    const el = where.querySelector(selector);
+    if (!el) throw new Error(`Not there: ${selector}`);
+    el.click();
+    await jest.advanceTimersByTimeAsync(10);
+  };
+  house.click = (selector) => click(root, selector);
+  house.window = () => card._schedules._host?.shadowRoot;
+  house.press = (selector) => click(house.window(), selector);
+  house.sent = () => house.calls.filter(([name]) => name.includes('.set_'));
+  house.week = (id) => readSchedule(controller[id]);
+  return house;
+};
+
+let day = 0;
+let house;
+const open = async (options) => (house = await makeHouse(options));
+const editHall = async (options) => {
+  await open(options);
+  await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+};
+const text = (where, selector) =>
+  where.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim();
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  // The cards share the tree they loaded last: each test is a week later,
+  // always on a Wednesday at 16:40.
+  jest.setSystemTime(Date.UTC(2026, 0, 7 + 7 * day++, 16, 40));
+  window.HTMLDialogElement.prototype.showModal ??= function showModal() {
+    this.open = true;
+  };
+});
+
+afterEach(() => {
+  house?.card.disconnectedCallback();
+  house = null;
+  document.body.replaceChildren();
+  jest.useRealTimers();
+});
+
+describe('The card', () => {
+  test('shows the day of all zones, and what comes next in each', async () => {
+    await open();
+    const rows = [...house.root.querySelectorAll('.house-name')].map((e) => e.textContent);
+    expect(rows).toEqual(['Hall', 'Attic', 'Hot water']);
+    expect(text(house.root, '.house-clock')).toBe('Now');
+    expect([...house.root.querySelectorAll('.sch-next')].map((e) => e.textContent)).toEqual([
+      'Next 22:30 → 16.5°',
+      'Next Thu 07:00 → 19.0°',
+      'Next Thu 05:30 → On',
+    ]);
+
+    await house.click('[data-sch="day"][data-arg="6"]');
+    expect(text(house.root, '.house-clock')).toBe('Sunday 16:40');
+    expect(text(house.root, '.sch-next')).toBe('Sun 16:40: 21.0°');
+    await house.click('[data-sch="now"]');
+    expect(text(house.root, '.house-clock')).toBe('Now');
+  });
+
+  test('says when a zone does not follow its schedule', async () => {
+    await open({ attic: { mode: { mode: 'permanent_override' } } });
+    expect(house.root.querySelectorAll('.sch-next')[1].textContent).toMatch(/^In the schedule:/);
+  });
+
+  test('asks the controller only when the user wants it', async () => {
+    await open({ known: false });
+    expect(house.root.textContent).toContain('Not read from the controller yet.');
+    await jest.advanceTimersByTimeAsync(180000);
+    expect(house.calls).toEqual([]);
+
+    await house.click('[data-sch="read"]');
+    expect(house.calls).toEqual([
+      ['ramses_cc.get_zone_schedule', { entity_id: HALL, force_io: false }],
+      ['ramses_cc.get_zone_schedule', { entity_id: ATTIC, force_io: false }],
+      ['ramses_cc.get_dhw_schedule', { entity_id: WATER, force_io: false }],
+    ]);
+    expect(house.root.querySelectorAll('.house-row .band > span')).not.toHaveLength(0);
+
+    // The next time all of it is read anew.
+    await house.click('[data-sch="read"]');
+    expect(house.calls.at(-1)[1].force_io).toBe(true);
+  });
+
+  test('says which schedules could not be read', async () => {
+    await open({ known: false });
+    house.fail.get_dhw_schedule = 'timed out';
+    await house.click('[data-sch="read"]');
+    expect(text(house.root, '.sch-bad')).toBe('Could not read: Hot water (timed out)');
+    expect(text(house.root, '.house-row em')).toBe('not read');
+  });
+
+  test('can leave them out', async () => {
+    await open({ config: { show_schedules: false } });
+    expect(house.root.querySelector('[data-sch], .house')).toBeNull();
+    expect(text(house.root, '.target')).toBe('→ 21.0°');
+  });
+
+  test.each([
+    ['until the next change', 0, { mode: 'advanced_override' }],
+    ['for hours', 2, { mode: 'temporary_override', duration: { hours: 3 } }],
+    ['for good', 3, { mode: 'permanent_override' }],
+  ])('sets a zone %s', async (_, hold, mode) => {
+    await open();
+    await house.click(`[data-sch="set"][data-arg="${HALL}"]`);
+    await house.click('[data-sch="step"][data-arg="0.5"]');
+    expect(house.calls).toEqual([]);
+    await house.click(`[data-sch="hold"][data-arg="${hold}"]`);
+    expect(house.calls).toEqual([
+      ['ramses_cc.set_zone_mode', { entity_id: HALL, setpoint: 21.5, ...mode }],
+    ]);
+    expect(house.root.querySelector('.sch-setting')).toBeNull();
+  });
+
+  test('switches the hot water, and goes back to a schedule', async () => {
+    await open({ attic: { mode: { mode: 'temporary_override' } } });
+    await house.click(`[data-sch="set"][data-arg="${WATER}"]`);
+    await house.click('[data-sch="switch"][data-arg="true"]');
+    await house.click('[data-sch="hold"][data-arg="1"]');
+    await house.click(`[data-sch="set"][data-arg="${ATTIC}"]`);
+    await house.click('[data-sch="follow"]');
+    expect(house.calls).toEqual([
+      [
+        'ramses_cc.set_dhw_mode',
+        { entity_id: WATER, active: true, mode: 'temporary_override', duration: { hours: 1 } },
+      ],
+      ['ramses_cc.set_zone_mode', { entity_id: ATTIC, mode: 'follow_schedule' }],
+    ]);
+  });
+
+  test('keeps the setpoint that could not be set', async () => {
+    await open();
+    house.fail.set_zone_mode = 'no answer';
+    await house.click('[data-sch="set"]');
+    await house.click('[data-sch="hold"]');
+    expect(text(house.root, '.sch-bad')).toBe('Hall: could not be set. no answer');
+    expect(house.root.querySelector('.sch-setting')).not.toBeNull();
+  });
+});
+
+describe('The window of a zone', () => {
+  const days = () =>
+    [...house.window().querySelectorAll('.ed-tick')].map((e) => e.getAttribute('aria-checked'));
+  const title = () => text(house.window(), '.ed-title b');
+
+  test('edits the days with the same program together', async () => {
+    await editHall();
+    expect(title()).toBe('Weekdays');
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="send"]');
+
+    const changed = WORK.map(([m, v], i) => [m, i ? v : 21.5]);
+    expect(house.sent()).toEqual([
+      [
+        'ramses_cc.set_zone_schedule',
+        { entity_id: HALL, schedule: schedule(changed, { 5: REST, 6: REST }) },
+      ],
+    ]);
+    expect(text(house.window(), '.sch-bar')).toBe('Stored in the controller.');
+  });
+
+  test('edits one day, and copies it to others without tying them', async () => {
+    await editHall();
+    await house.press('[data-sch="look"][data-arg="0"]');
+    expect(title()).toBe('Monday');
+    await house.press('[data-sch="time"][data-arg="10"]');
+    await house.press('[data-sch="copy"][data-arg="day"]');
+    await house.press('[data-sch="to-day"][data-arg="5"]');
+    expect(days()).toEqual(['true', ...Array(6).fill('false')]);
+    // Only Monday changes again.
+    await house.press('[data-sch="time"][data-arg="10"]');
+    await house.press('[data-sch="send"]');
+
+    const at = (minute) => [[minute, 21], ...WORK.slice(1)];
+    expect(house.week(HALL)).toEqual([at(410), WORK, WORK, WORK, WORK, at(400), REST]);
+  });
+
+  test('gives a ticked day the program, and edits it along', async () => {
+    await editHall();
+    await house.press('[data-sch="look"][data-arg="5"]');
+    await house.press('[data-sch="tick"][data-arg="0"]');
+    await house.press('[data-sch="warm"][data-arg="-0.5"]');
+    await house.press('[data-sch="send"]');
+    const cooler = [[480, 20.5], REST[1]];
+    expect(house.week(HALL)).toEqual([cooler, WORK, WORK, WORK, WORK, cooler, REST]);
+  });
+
+  test('copies the week to another room, as far as that takes it', async () => {
+    await editHall({ attic: { max_temp: 20 } });
+    await house.press('[data-sch="copy"][data-arg="zone"]');
+    await house.press(`[data-sch="to-zone"][data-arg="${ATTIC}"]`);
+    expect(text(house.window(), '[data-part="note"] .sch-bad')).toBe('Attic only takes 5 to 20°.');
+    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    // Not to the hot water, that is only on or off.
+    expect(house.window().querySelector(`[data-sch="to-zone"][data-arg="${WATER}"]`)).toBeNull();
+    house.card.disconnectedCallback();
+
+    await editHall();
+    await house.press('[data-sch="copy"][data-arg="zone"]');
+    await house.press(`[data-sch="to-zone"][data-arg="${ATTIC}"]`);
+    await house.press('[data-sch="send"]');
+    expect(house.week(ATTIC)).toEqual(house.week(HALL));
+    expect(house.sent()).toHaveLength(1);
+  });
+
+  test('takes a program in words', async () => {
+    await editHall();
+    const root = house.window();
+    root.querySelector('input').value = 'weekend 22 from 9 to 23';
+    root.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+    expect(title()).toBe('Weekend');
+    await house.press('[data-sch="send"]');
+    const said = [
+      [540, 22],
+      [1380, 16.5],
+    ];
+    expect(house.week(HALL)).toEqual([WORK, WORK, WORK, WORK, WORK, said, said]);
+  });
+
+  test('adds changes up to what the controller takes, and removes them', async () => {
+    await editHall();
+    for (let i = 0; i < 3; i++) await house.press('[data-sch="add"]');
+    expect(text(house.window(), '.ed-title small')).toMatch(/^6 of 6 changes/);
+    expect(text(house.window(), '.sch-bad')).toMatch(/at most 6 changes/);
+    for (let i = 0; i < 6; i++) await house.press('[data-sch="remove"]');
+    expect(text(house.window(), '.ed-title small')).toMatch(/^1 of 6 changes/);
+    expect(text(house.window(), '.sch-bad')).toBe('A day needs at least one change.');
+  });
+
+  test('keeps the changes in order', async () => {
+    await editHall();
+    // 06:30 can go up to ten minutes before 08:00.
+    for (let i = 0; i < 12; i++) await house.press('[data-sch="time"][data-arg="10"]');
+    expect(text(house.window(), '.ed-step b')).toBe('07:50');
+  });
+
+  test('undoes and discards what was not sent', async () => {
+    await editHall();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="undo"]');
+    expect(house.window().querySelectorAll('.ed-step b')[1].textContent).toBe('21.5°');
+    await house.press('[data-sch="undo"]');
+    // As in the controller again: nothing to send.
+    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="discard"]');
+    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    expect(house.calls).toEqual([]);
+  });
+
+  test('does not write over a change made on the controller', async () => {
+    await editHall();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    const other = schedule([[600, 19]]);
+    house.controller[HALL] = other;
+    await house.press('[data-sch="send"]');
+    expect(house.sent()).toEqual([]);
+    expect(house.controller[HALL]).toBe(other);
+    expect(text(house.window(), '.sch-bad')).toMatch(/changed in the controller meanwhile/);
+
+    // The user has seen it now.
+    await house.press('[data-sch="send"]');
+    expect(house.sent()).toHaveLength(1);
+    expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
+  });
+
+  test('keeps what could not be sent', async () => {
+    await editHall();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    house.fail.set_zone_schedule = 'rejected';
+    await house.press('[data-sch="send"]');
+    expect(text(house.window(), '.sch-bad')).toBe('Hall: not sent. rejected');
+    expect(text(house.window(), '.sch-bar')).toContain('Not sent yet: Hall');
+    house.fail = {};
+    await house.press('[data-sch="send"]');
+    expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
+  });
+
+  test('reads a schedule that is not known yet', async () => {
+    await open({ known: false });
+    house.fail.get_zone_schedule = 'timed out';
+    await house.click('[data-sch="open"]');
+    expect(text(house.window(), '.sch-bad')).toBe('Could not read Hall. timed out');
+    expect(text(house.window(), '.chart')).toBe('No schedule read.');
+    await house.press('[data-sch="close"]');
+
+    house.fail = {};
+    await house.click('[data-sch="open"]');
+    expect(title()).toBe('Weekdays');
+    expect(house.window().querySelectorAll('.grip')).toHaveLength(4);
+  });
+
+  test('follows a drag, as one step to undo', async () => {
+    await editHall();
+    const chart = house.window().querySelector('[data-chart]');
+    chart.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 190 });
+    const at = (type, clientX, clientY) => {
+      const e = new window.Event(type, { bubbles: true, cancelable: true });
+      return Object.assign(e, { clientX, clientY, button: 0, pointerId: 1 });
+    };
+    // Up: ten pixels are a degree here.
+    house
+      .window()
+      .querySelector('[data-index="2"]')
+      .dispatchEvent(at('pointerdown', 1000, 100));
+    chart.dispatchEvent(at('pointermove', 1000, 90));
+    chart.dispatchEvent(at('pointermove', 1000, 85));
+    chart.dispatchEvent(at('pointerup', 1000, 85));
+    chart.dispatchEvent(at('pointermove', 1000, 10));
+    // Sideways: a pixel is a minute, and it stops before the next change.
+    house
+      .window()
+      .querySelector('[data-grip="0"]')
+      .dispatchEvent(at('pointerdown', 390, 50));
+    chart.dispatchEvent(at('pointermove', 433, 50));
+    chart.dispatchEvent(at('pointerup', 433, 50));
+    expect(house.card._schedules._week(HALL)[0]).toEqual([
+      [430, 21],
+      [480, 18],
+      [960, 22.5],
+      [1350, 16.5],
+    ]);
+    await house.press('[data-sch="undo"]');
+    await house.press('[data-sch="undo"]');
+    expect(house.window().querySelector('.sch-bar')).toBeNull();
+  });
+
+  test('goes away with the card', async () => {
+    await editHall();
+    expect(document.body.children).toHaveLength(2);
+    house.card.disconnectedCallback();
+    expect(document.body.children).toHaveLength(1);
+  });
+});

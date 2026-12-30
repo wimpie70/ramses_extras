@@ -870,6 +870,12 @@ const nameAndId = (hass, dev) => {
   }<span class="mono ${name ? "dev-id" : ""}">${esc(dev.id)}</span></span>`;
 };
 
+/** The setpoint: a button where it can be changed (the dashboard card). */
+const targetOf = (state, r, schedules) =>
+  state && schedules
+    ? schedules.target(state, r.setpoint)
+    : `<span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>`;
+
 /**
  * @param {object} hass The Home Assistant object.
  * @param {object} zone The zone node.
@@ -950,7 +956,7 @@ const zoneBox = (hass, zone, opts = {}) => {
       )}
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
-        <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
+        ${targetOf(c, r, unavailable ? null : opts.schedules)}
         ${r.windowOpen ? '<span class="chip warn">window open</span>' : ""}
       </div>
       ${demandBar(r.heatDemand)}
@@ -961,6 +967,7 @@ const zoneBox = (hass, zone, opts = {}) => {
             }</div>`
           : ""
       }
+      ${unavailable ? "" : (opts.schedules?.zone(c) ?? "")}
       <ul class="devs">${
         zone.devices.length
           ? zone.devices
@@ -978,9 +985,10 @@ const zoneBox = (hass, zone, opts = {}) => {
     </div>`;
 };
 
-const dhwBox = (hass, dhw, edit = false, missing = false) => {
+const dhwBox = (hass, dhw, edit = false, missing = false, schedules = null) => {
   const r = readings(statesOf(hass, dhw.entities));
   const w = r.waterHeater;
+  const plan = isNone(w?.state) ? null : schedules;
   return `<div class="zone dhw ${missing ? "missing-sensor" : ""}">
       <div class="zone-head ${w ? "click" : ""}" ${moreInfo(w)}>
         <div>
@@ -991,8 +999,9 @@ const dhwBox = (hass, dhw, edit = false, missing = false) => {
       </div>
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
-        <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
+        ${targetOf(w, r, plan)}
       </div>
+      ${plan?.zone(w) ?? ""}
       <ul class="devs">${dhw.devices
         .map((d) => deviceRow(hass, d, edit ? "fixed" : null))
         .join("")}</ul>
@@ -1224,6 +1233,7 @@ const systemCard = (hass, sys, opts = {}) => {
               .join("")}</ul>`
           : ""
       }
+      ${opts.schedules?.house(sys) ?? ""}
       ${
         sys.zones.length || sys.dhw
           ? `<div class="zones ${opts.phoneColumns === 1 ? "phone-one" : ""}">
@@ -1232,6 +1242,7 @@ const systemCard = (hass, sys, opts = {}) => {
             zoneBox(hass, z, {
               edit,
               controller: sys.id,
+              schedules: opts.schedules,
               arrange: arranging,
               missing: opts.missingIn?.includes(z.id),
               first: n === 0,
@@ -1241,7 +1252,13 @@ const systemCard = (hass, sys, opts = {}) => {
           .join("")}
         ${
           sys.dhw
-            ? dhwBox(hass, sys.dhw, edit, opts.missingIn?.includes(`${sys.id}_HW`))
+            ? dhwBox(
+                hass,
+                sys.dhw,
+                edit,
+                opts.missingIn?.includes(`${sys.id}_HW`),
+                opts.schedules,
+              )
             : ""
         }
       </div>`
