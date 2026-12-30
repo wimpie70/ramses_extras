@@ -17,8 +17,10 @@ const { esc, errorText, fmtTemp, readings, statesOf, systemName } = await load(
 const {
   DAY,
   DAYS,
+  EXAMPLES,
   MAX_CHANGES,
   STEP,
+  WATER_EXAMPLES,
   alike,
   carried,
   clock,
@@ -310,16 +312,21 @@ export class Schedules {
       </div>`;
   }
 
-  /** Under the temperature of a zone: its day, and what comes next. */
+  /** Under the setpoint of a zone: the box to change it, when it is open. */
+  setting(state) {
+    const place = this._places.get(state?.entity_id);
+    return place && this._setting?.id === place.id ? this._settingBox(place) : "";
+  }
+
+  /** Under the name of a zone: its day, and what comes next. */
   zone(state) {
     const place = this._places.get(state?.entity_id);
     if (!place) return "";
     const week = this._week(place.id);
-    const setting =
-      this._setting?.id === place.id ? this._settingBox(place) : "";
     const { day } = this._at();
-    return `${setting}<button type="button" class="sch-zone" data-sch="open"
-        data-arg="${esc(place.id)}" aria-label="Schedule of ${esc(place.name)}">${
+    return `<button type="button" class="sch-zone" data-sch="open"
+        data-arg="${esc(place.id)}" title="Change the schedule"
+        aria-label="Schedule of ${esc(place.name)}">${
           week
             ? `<span class="band">${band(week, day)}<b class="sch-now" style="left:${this._headLeft()}%"></b></span>
                <span class="sch-next">${this._nextText(place, week)}</span>`
@@ -329,10 +336,25 @@ export class Schedules {
 
   /** What is not sent yet, what goes on, and what went wrong. */
   bar() {
-    const names = Object.keys(shared.drafts).map(
-      (id) => shared.places.get(id)?.name ?? id,
-    );
-    if (!shared.busy && !names.length && !shared.message) return "";
+    const drafts = Object.keys(shared.drafts);
+    const nameOf = (id) => shared.places.get(id)?.name ?? id;
+    const names = drafts.filter((id) => !this._clash(id)).map(nameOf);
+    if (!shared.busy && !drafts.length && !shared.message) return "";
+    // Which one is right is for the user to say.
+    const questions = shared.busy
+      ? ""
+      : drafts
+          .filter((id) => this._clash(id))
+          .map(
+            (id) => `<div class="sch-ask" role="alert">
+              <div><b>${esc(nameOf(id))}</b>: somebody else changed this schedule while you were
+                editing it. Which one do you want in the controller?</div>
+              <div class="sch-actions">${button("mine", "Send mine", {
+                arg: id,
+                cls: "sch-chip sch-send",
+              })}${button("theirs", "Keep the other one", { arg: id })}</div></div>`,
+          )
+          .join("");
     const message =
       shared.message && !shared.busy
         ? `<div class="${shared.message.bad ? "sch-bad" : ""}">${esc(shared.message.text)}</div>`
@@ -350,7 +372,7 @@ export class Schedules {
       : names.length
         ? `Not sent yet: ${esc(names.join(", "))}`
         : "";
-    return `<div class="sch-bar" role="status">${message}${
+    return `<div class="sch-bar" role="status">${message}${questions}${
       line ? `<div>${line}</div>` : ""
     }${actions}</div>`;
   }
@@ -447,7 +469,7 @@ export class Schedules {
 
   _act(action, arg) {
     // While something is sent, only look around.
-    if (shared.busy && !["day", "now", "show", "close", "look"].includes(action)) return;
+    if (shared.busy && !["day", "now", "show", "close", "look", "help", "example"].includes(action)) return;
     const act = {
       day: () => {
         const today = Number(arg) === this._now().day && this._minute === null;
@@ -465,6 +487,8 @@ export class Schedules {
       undo: () => this._undo(),
       discard: () => this._discard(),
       send: () => this._send(),
+      mine: () => this._replace(arg),
+      theirs: () => this._change({ [arg]: null }),
       close: () => this._closeEditor(),
       zone: () => this._otherZone(Number(arg)),
       look: () => this._look(Number(arg)),
@@ -478,6 +502,8 @@ export class Schedules {
       "to-day": () => this._copyDay(Number(arg)),
       "to-zone": () => this._copyWeek(arg),
       words: () => this._words(),
+      help: () => (this._editor.help = !this._editor.help),
+      example: () => this._example(Number(arg)),
     }[action];
     act?.();
     this._refresh();
@@ -592,8 +618,7 @@ export class Schedules {
   }
 
   /** Send the drafts. The controller takes a zone's whole week at a time. */
-  async _send() {
-    const ids = Object.keys(shared.drafts);
+  async _send(ids = Object.keys(shared.drafts).filter((id) => !this._clash(id))) {
     const failed = [];
     let sent = 0;
     shared.message = null;
@@ -609,13 +634,8 @@ export class Schedules {
         say("Checking");
         const there = await this._read(id, true);
         if (!sameWeek(there, week)) {
-          if (!sameWeek(there, shared.basis[id])) {
-            shared.basis[id] = there;
-            failed.push(
-              `${name}: its schedule was changed in the controller meanwhile. Look at it, and send again to replace it.`,
-            );
-            continue;
-          }
+          // Then the user is asked, see `bar`.
+          if (this._clash(id)) continue;
           say("Sending");
           const onOff = shared.places.get(id)?.onOff;
           const was = JSON.stringify(shared.places.get(id)?.raw ?? null);
@@ -641,6 +661,20 @@ export class Schedules {
     if (failed.length) this._fail(failed.join(" "));
     else if (sent) shared.message = { text: "Stored in the controller." };
     this._refresh(true);
+  }
+
+  /** Send a draft in place of what somebody else made of it. */
+  _replace(id) {
+    shared.basis[id] = this._base(id);
+    this._send([id]);
+  }
+
+  /** Whether a draft was made from another week than there is now. */
+  _clash(id) {
+    const [draft, now] = [shared.drafts[id], this._base(id)];
+    return Boolean(
+      draft && now && !sameWeek(now, shared.basis[id]) && !sameWeek(now, draft),
+    );
   }
 
   // ---- Drafts ------------------------------------------------------------
@@ -697,6 +731,30 @@ export class Schedules {
     };
     this._showDialog();
     if (!week) this._readForEditor(id);
+    else if (this._pulls()) this._check(id);
+  }
+
+  /**
+   * See whether somebody else changed a schedule that is opened: ramses_cc
+   * asks for its version, and reads it if that is another one.
+   */
+  async _check(id) {
+    const editor = this._editor;
+    const before = this._base(id);
+    editor.checking = true;
+    try {
+      const now = await this._read(id, false);
+      if (!shared.drafts[id] && !sameWeek(now, before)) {
+        // Days that were the same can differ now.
+        editor.days = alike(now, editor.days[0]);
+        editor.pick = 0;
+        editor.note = "Somebody else changed this schedule. This is how it is now.";
+      }
+    } catch {
+      // It is read again before anything is sent.
+    }
+    editor.checking = false;
+    this._refresh(true);
   }
 
   /** The first look at a zone reads its schedule. */
@@ -726,9 +784,10 @@ export class Schedules {
         <div class="chart" data-chart></div>
         <div data-part="tools"></div><div data-part="days"></div>
         <form class="ed-words"><input type="text" aria-label="Say it in words">
+          ${button("help", "?", { title: "Examples", cls: "sch-round" })}
           <button type="submit" class="sch-chip">Draw it</button>
           ${button("copy", "Copy this week to other rooms", { arg: "zone" })}</form>
-        <div data-part="note"></div><div data-part="bar"></div>
+        <div data-part="help"></div><div data-part="note"></div><div data-part="bar"></div>
       </div></dialog>`;
     document.body.append(this._host);
     const dialog = root.querySelector("dialog");
@@ -911,6 +970,16 @@ export class Schedules {
     this._editor.copied = [...this._editor.copied, id];
   }
 
+  _examples() {
+    const { onOff } = this._places.get(this._editor.id);
+    return onOff ? WATER_EXAMPLES : EXAMPLES;
+  }
+
+  /** Put an example in the box: to change it, and then draw it. */
+  _example(n) {
+    this._host.shadowRoot.querySelector("input").value = this._examples()[n][0];
+  }
+
   _words() {
     const { id, days } = this._editor;
     const { onOff, min, max } = this._places.get(id);
@@ -1047,7 +1116,7 @@ export class Schedules {
 
   _drawEditor() {
     const root = this._host?.shadowRoot;
-    const { id, days, pick, note, copying, copied } = this._editor;
+    const { id, days, pick, note, copying, copied, help, checking } = this._editor;
     const place = this._places.get(id);
     if (!root) return;
     if (!place) {
@@ -1070,7 +1139,7 @@ export class Schedules {
       `<div class="ed-head">${round("zone", -1, "‹", "Zone before")}
         <div><h2>${esc(place.name)}</h2><small>${
           place.temperature === null ? "" : `now ${fmtTemp(place.temperature)}`
-        }</small></div>
+        }${checking ? " · checking the controller for changes…" : ""}</small></div>
         ${round("zone", 1, "›", "Next zone")}
         ${button("close", "✕", { title: "Close", cls: "sch-round plain" })}</div>`,
     );
@@ -1137,6 +1206,22 @@ export class Schedules {
       ? "Or say it: weekdays on from 5:30 to 7:30, on from 16:30 to 21"
       : "Or say it: weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17";
     root.querySelector('form [data-arg="zone"]').hidden = place.onOff;
+    root
+      .querySelector('[data-sch="help"]')
+      .setAttribute("aria-expanded", Boolean(help));
+    fill(
+      "help",
+      help
+        ? `<div class="ed-help"><small>Tap an example to put it in the box, change it if you
+            like, and press <b>Draw it</b>.</small>${this._examples()
+              .map(
+                ([said, meaning], i) =>
+                  `<div>${button("example", said, { arg: i })}<small>${meaning}</small></div>`,
+              )
+              .join("")}<small>Times go in steps of ${STEP} minutes, with up to ${MAX_CHANGES}
+            changes a day. Nothing is sent before you press <b>Send to controller</b>.</small></div>`
+        : "",
+    );
     const others = [...this._places.values()].filter(
       (p) => !p.onOff && p.id !== id,
     );
@@ -1206,6 +1291,10 @@ export const SCHEDULE_STYLE = `
     min-height: 36px; font-size: 14px; cursor: pointer;
   }
   .sch-top input { width: 18px; height: 18px; margin: 0; }
+  .sch-ask {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    justify-content: center; flex: 1 1 100%;
+  }
   .sch-actions { display: flex; gap: 8px; }
   .sch-bad { color: var(--error-color, #db4437); font-size: 13px; }
 
@@ -1251,11 +1340,14 @@ export const SCHEDULE_STYLE = `
     color: var(--secondary-text-color);
   }
   .sch-zone {
-    display: block; width: 100%; min-height: 44px; padding: 0; border: none;
-    background: none; font: inherit; font-size: 13px; text-align: left;
-    color: var(--secondary-text-color); cursor: pointer;
+    display: block; box-sizing: border-box; width: 100%; min-height: 44px;
+    margin: 8px 0; padding: 8px; border-radius: 8px;
+    border: 1px solid var(--secondary-text-color);
+    background: var(--card-background-color); font: inherit; font-size: 13px;
+    text-align: left; color: var(--primary-text-color); cursor: pointer;
   }
-  .sch-zone .band { height: 16px; margin-bottom: 5px; }
+  .sch-zone:hover { border-color: var(--primary-color); }
+  .sch-zone .band { height: 20px; margin-bottom: 6px; }
   .sch-setting {
     display: flex; flex-direction: column; gap: 8px; padding: 8px;
     border-radius: 8px; background: var(--card-background-color);
@@ -1285,7 +1377,7 @@ const EDITOR_STYLE = `
   }
   dialog::backdrop { background: rgba(0, 0, 0, .6); }
   .ed { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
-  .ed.unread > :is([data-part="title"], [data-part="tools"], [data-part="days"], [data-part="note"], form) { display: none; }
+  .ed.unread > :is([data-part="title"], [data-part="tools"], [data-part="days"], [data-part="help"], [data-part="note"], form) { display: none; }
   .ed > :empty { display: none; }
   .ed small { font-size: 13px; color: var(--secondary-text-color); }
   .ed-head { display: flex; align-items: center; gap: 8px; }
@@ -1367,6 +1459,15 @@ const EDITOR_STYLE = `
     flex: 1 1 260px; min-width: 0; height: 44px; padding: 0 12px; font: inherit;
     border: 1px solid var(--secondary-text-color); border-radius: 8px;
     background: var(--primary-background-color, #fafafa); color: inherit;
+  }
+  .ed-help {
+    display: flex; flex-direction: column; gap: 8px; padding: 12px;
+    border: 1px solid var(--divider-color); border-radius: 8px;
+  }
+  .ed-help > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .ed-help .sch-chip { padding: 6px 12px; text-align: left; }
+  [data-sch="help"][aria-expanded="true"] {
+    border-color: var(--primary-color); color: var(--primary-color);
   }
   [hidden] { display: none !important; }
   [data-part="bar"] { position: sticky; bottom: 0; }

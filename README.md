@@ -527,12 +527,13 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 - **The day of the house**: the schedules of all zones and the hot water under each other,
   coloured by temperature. Pick a day, or drag the line to see another time. The tick at the
   top of the card hides it, in this browser.
-- Each zone shows its own day and what comes next. A tap on it opens its 7 days: drag a part
+- Each zone shows its own day and what comes next, under its name. A tap on it opens its 7 days: drag a part
   up or down for the temperature, a line sideways for the time, or say it in words
-  ("weekdays 21 from 6:30 to 8, else 17"). Copy a day to other days of the room, or the
+  ("weekdays 21 from 6:30 to 8, else 17", or "20 all day"; the **?** has examples). Copy a day to other days of the room, or the
   week to other rooms.
-- Nothing changes until **Send to controller**. The controller keeps the schedules; if it
-  has another one meanwhile, you are told before it is replaced.
+- Nothing changes until **Send to controller**. The controller keeps the schedules; if
+  somebody else changed one there, you see that when you open it, and are asked which one to
+  keep before anything is sent.
 - A tap on the setpoint of a zone or the hot water changes it until the next change, for 1
   or 3 hours, or for good, or goes back to the schedule.
 - `ramses_cc` does not read schedules by itself: press **Read the schedules** once. It goes

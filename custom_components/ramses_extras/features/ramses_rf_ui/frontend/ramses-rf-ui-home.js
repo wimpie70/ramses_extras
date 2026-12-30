@@ -962,6 +962,7 @@ const zoneBox = (hass, zone, opts = {}) => {
         zone.name_mismatch,
         opts.edit && !zone.learned ? `${opts.controller}|${zone.index}` : null,
       )}
+      ${plan?.zone(c) ?? ""}
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
         ${targetOf(c, r, plan)}
@@ -975,7 +976,7 @@ const zoneBox = (hass, zone, opts = {}) => {
             }</div>`
           : ""
       }
-      ${plan?.zone(c) ?? ""}
+      ${plan?.setting(c) ?? ""}
       <ul class="devs">${
         zone.devices.length
           ? zone.devices
@@ -1005,11 +1006,12 @@ const dhwBox = (hass, dhw, edit = false, missing = false, schedules = null) => {
         </div>
         <span class="badge">${esc(shown(w?.state))}</span>
       </div>
+      ${plan?.zone(w) ?? ""}
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
         ${targetOf(w, r, plan)}
       </div>
-      ${plan?.zone(w) ?? ""}
+      ${plan?.setting(w) ?? ""}
       <ul class="devs">${dhw.devices
         .map((d) => deviceRow(hass, d, edit ? "fixed" : null))
         .join("")}</ul>

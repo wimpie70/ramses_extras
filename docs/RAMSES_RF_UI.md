@@ -1285,7 +1285,7 @@ temperature, with a line at the time it is now:
 The tick **Show the day of the house** at the top of the card hides it, in this browser only.
 The zones keep their own schedule.
 
-Each zone also has a small bar with its own day, and what comes next: _Next 22:30 → 16.5°_.
+Each zone also has a bar under its name with its own day, and what comes next: _Next 22:30 → 16.5°_.
 It says _In the schedule_ instead while the zone does not follow its schedule.
 
 **Changing one.** Tap the bar of a zone:
@@ -1303,9 +1303,14 @@ It says _In the schedule_ instead while the zone does not follow its schedule.
 - **In words**: _weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17_, then **Draw
   it**. Without days it is for the ticked ones. Without _else_, the lowest temperature of
   the day is used. For the hot water: _weekend on from 7 to 10_.
+  One value for the whole day: _20 all day_, or _on all day_ for the hot water.
+  The **?** next to it has examples: a tap puts one in the box.
 - **Copy this week to other rooms** gives all 7 days to another zone, also of another
   controller. The schedule of that zone has to be read first.
 - **‹** and **›** go to the other zones.
+
+When you open a zone, the controller is asked whether somebody else changed its schedule. If so,
+you see the new one.
 
 The dashed line is what the controller has now. Times go in steps of 10 minutes,
 temperatures in steps of 0.5°, with up to 6 changes a day.
@@ -1314,8 +1319,9 @@ temperatures in steps of 0.5°, with up to 6 changes a day.
 card says what is not sent yet, with **Undo** and **Discard**. Loading the page
 again drops it as well. When you send:
 
-- the schedule is read from the controller once more first. If it was changed there in the
-  meantime, nothing is written: look at the dashed line, and send again to replace it;
+- the schedule is read from the controller once more first. If somebody else changed it in the
+  meantime, nothing is written and you are asked which one you want: **Send mine**, or
+  **Keep the other one**. The dashed line is the other one;
 - the whole week of the zone is written. If that fails, you see why, and your change is
   still there to send again.
 

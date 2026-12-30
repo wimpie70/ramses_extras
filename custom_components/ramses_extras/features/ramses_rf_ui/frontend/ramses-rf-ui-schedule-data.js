@@ -150,6 +150,30 @@ export const houseNow = (timeZone, date = new Date()) => {
 
 // ---- Words ---------------------------------------------------------------
 
+/** What can be typed, with what it means: `[text, meaning]`. */
+export const EXAMPLES = [
+  ["20 all day", "One temperature, for the ticked days"],
+  ["21 from 6:30 to 8, else 17", "17° outside these times"],
+  [
+    "weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17",
+    "More times in a day, Monday to Friday",
+  ],
+  ["weekend 21 from 8 to 23", "Outside it: the lowest temperature you have now"],
+  ["fri-sun 19.5 all day", "From Friday to Sunday"],
+  ["mon, wed 21 from 17 to 22, else 18", "Only these days"],
+  ["every day 21 from 6 to 22, else 16", "All 7 days"],
+];
+export const WATER_EXAMPLES = [
+  ["on from 6 to 7:30", "On at these times, for the ticked days"],
+  [
+    "weekdays on from 5:30 to 7:30, on from 16:30 to 21",
+    "More times in a day, Monday to Friday",
+  ],
+  ["weekend on from 7 to 10", "Saturday and Sunday"],
+  ["on all day", "Always on"],
+  ["sunday off all day", "Off on Sunday"],
+];
+
 const SHORT = DAYS.map((d) => d.slice(0, 3).toLowerCase());
 const DAY_NAME =
   "(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)s?";
@@ -174,7 +198,8 @@ const daysIn = (text) => {
 
 /**
  * Read a program in words: "weekdays 21 from 6:30 to 8, else 17", or for the
- * hot water "every day on from 6 to 7:30".
+ * hot water "every day on from 6 to 7:30". One value for the whole day is
+ * "20 all day".
  *
  * @param {string} text What the user typed.
  * @param {object} opts {onOff: hot water, min, max: the temperatures the
@@ -197,9 +222,17 @@ export const readWords = (text, { onOff, min = 5, max = 35, rest } = {}) => {
   const example = onOff
     ? "on from 6 to 7:30"
     : "21 from 6:30 to 8, else 17";
-  if (!found.length)
-    return { error: `I could not read a time in that. Try: ${example}` };
   const degrees = (v) => Number(v.replace(",", "."));
+  const any = onOff ? "(on|off)" : "(\\d{1,2}(?:[.,]\\d)?)";
+  const whole = "(?:all|the whole) day(?: long)?";
+  const allDay = words.match(
+    new RegExp(
+      `\\b${any}\\s*°?\\s*(?:c\\b)?\\s*${whole}\\b|\\b${whole}\\s+(?:at\\s+)?${any}(?![\\d:])`,
+    ),
+  );
+  const always = allDay?.[1] ?? allDay?.[2];
+  if (!found.length && !always)
+    return { error: `I could not read a time in that. Try: ${example}` };
   const parts = found
     .map((m) => ({
       value: onOff ? true : degrees(m[1]),
@@ -218,10 +251,16 @@ export const readWords = (text, { onOff, min = 5, max = 35, rest } = {}) => {
   const other = words.match(
     /\b(?:else|rest|otherwise)\s*(?:at\s*)?(\d{1,2}(?:[.,]\d)?)/,
   );
-  const between = onOff ? false : other ? degrees(other[1]) : rest;
+  // With other times too, "all day" is for the rest of the day.
+  const between = onOff
+    ? always === "on"
+    : other || always
+      ? degrees(other?.[1] ?? always)
+      : rest;
   const fits = (v) => onOff || (v >= min && v <= max && (v * 2) % 1 === 0);
   if (![between, ...parts.map((p) => p.value)].every(fits))
     return { error: `Temperatures go from ${min} to ${max}°, in steps of 0.5°.` };
+  if (!parts.length) return { days: daysIn(words), points: [[0, between]] };
   const points = [];
   parts.forEach((p, i) => {
     points.push([p.from, p.value]);

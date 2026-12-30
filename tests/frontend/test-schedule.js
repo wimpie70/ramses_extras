@@ -7,6 +7,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import {
+  EXAMPLES,
+  WATER_EXAMPLES,
   alike,
   daysText,
   houseNow,
@@ -18,7 +20,11 @@ import {
   writeSchedule,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule-data.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
-import { shared } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule.js';
+
+// Only once the card has loaded it: jest can give a module that waits for
+// others before it is ready, when two ask for it at the same time.
+const { shared } =
+  await import('../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule.js');
 
 const CTL = '01:145038';
 const [HALL, ATTIC, WATER] = ['climate.hall', 'climate.attic', 'water_heater.stored'];
@@ -111,6 +117,13 @@ describe('A week', () => {
 });
 
 describe('A program in words', () => {
+  test('understands all of its own examples', () => {
+    for (const [said] of EXAMPLES) expect(readWords(said, { rest: 15 }).error).toBeUndefined();
+    for (const [said] of WATER_EXAMPLES)
+      expect(readWords(said, { onOff: true }).error).toBeUndefined();
+    expect(readWords(EXAMPLES[5][0], { rest: 15 }).days).toEqual([0, 2]);
+  });
+
   test.each([
     [
       'weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17',
@@ -136,6 +149,18 @@ describe('A program in words', () => {
       [
         [480, 20],
         [540, 15],
+      ],
+    ],
+    ['20 all day', [], [[0, 20]]],
+    ['weekend 18,5° all day long', [5, 6], [[0, 18.5]]],
+    ['Friday the whole day at 19', [4], [[0, 19]]],
+    // With other times too, it is for the rest of the day.
+    [
+      '18 all day, 21 from 6 to 8',
+      [],
+      [
+        [360, 21],
+        [480, 18],
       ],
     ],
     // One part right after the other needs no change in between.
@@ -169,6 +194,11 @@ describe('A program in words', () => {
         [510, false],
       ],
     });
+    expect(readWords('on all day', { onOff: true })).toEqual({ days: [], points: [[0, true]] });
+    expect(readWords('sunday off all day', { onOff: true })).toEqual({
+      days: [6],
+      points: [[0, false]],
+    });
   });
 
   test.each([
@@ -178,6 +208,9 @@ describe('A program in words', () => {
     ['21 from 6 to 8, 20 from 7 to 9', /overlap/],
     ['40 from 6 to 7', /from 5 to 35/],
     ['21 from 6 to 7, else 3', /from 5 to 35/],
+    ['40 all day', /from 5 to 35/],
+    ['20.3 all day', /steps of 0.5/],
+    ['all day', /could not read/],
     ['20 from 6 to 7, 20 from 8 to 9, 20 from 10 to 11, 20 from 12 to 13', /makes 8 changes/],
   ])('says what is wrong with: %s', (said, error) => {
     expect(readWords(said, { rest: 15 }).error).toMatch(error);
@@ -409,6 +442,19 @@ describe('The card', () => {
     expect(house.root.querySelector(`[data-arg="${ATTIC}"]`)).toBeNull();
   });
 
+  test('has the schedule of a zone right under its name', async () => {
+    await open();
+    await house.click(`[data-sch="set"][data-arg="${HALL}"]`);
+    for (const zone of house.root.querySelectorAll('.zone')) {
+      expect(zone.querySelector('.zone-head').nextElementSibling.className).toBe('sch-zone');
+      expect(zone.querySelector('.sch-zone').nextElementSibling.className).toBe('zone-temps');
+    }
+    // The box to set the temperature stays at the temperature.
+    const box = house.root.querySelector('.sch-setting');
+    expect(house.root.querySelector('.zone').contains(box)).toBe(true);
+    expect(box.compareDocumentPosition(house.root.querySelector('.zone-temps'))).toBe(2);
+  });
+
   test('can hide the day of the house, and keeps the schedule of each zone', async () => {
     await open();
     const tick = () => house.root.querySelector('[data-sch="show"]');
@@ -547,6 +593,32 @@ describe('The window of a zone', () => {
     expect(house.sent()).toHaveLength(1);
   });
 
+  test('has examples behind a question mark, to put in the box', async () => {
+    await editHall();
+    const box = () => house.window().querySelector('input');
+    const shown = () =>
+      [...house.window().querySelectorAll('[data-sch="example"]')].map((e) => e.textContent);
+    expect(shown()).toEqual([]);
+    await house.press('[data-sch="help"]');
+    expect(shown()).toEqual(EXAMPLES.map(([said]) => said));
+
+    await house.press('[data-sch="example"][data-arg="0"]');
+    expect(box().value).toBe('20 all day');
+    expect(shared.drafts).toEqual({});
+    house
+      .window()
+      .querySelector('form')
+      .dispatchEvent(new window.Event('submit', { cancelable: true }));
+    expect(shared.drafts[HALL][0]).toEqual([[0, 20]]);
+
+    await house.press('[data-sch="help"]');
+    expect(shown()).toEqual([]);
+    await house.press('[data-sch="close"]');
+    await house.click(`[data-sch="open"][data-arg="${WATER}"]`);
+    await house.press('[data-sch="help"]');
+    expect(shown()).toEqual(WATER_EXAMPLES.map(([said]) => said));
+  });
+
   test('takes a program in words', async () => {
     await editHall();
     const root = house.window();
@@ -590,23 +662,110 @@ describe('The window of a zone', () => {
     await house.press('[data-sch="warm"][data-arg="0.5"]');
     await house.press('[data-sch="discard"]');
     expect(house.window().querySelector('.sch-bar')).toBeNull();
-    expect(house.calls).toEqual([]);
+    expect(house.sent()).toEqual([]);
   });
 
-  test('does not write over a change made on the controller', async () => {
-    await editHall();
-    await house.press('[data-sch="warm"][data-arg="0.5"]');
-    const other = schedule([[600, 19]]);
-    house.controller[HALL] = other;
-    await house.press('[data-sch="send"]');
-    expect(house.sent()).toEqual([]);
-    expect(house.controller[HALL]).toBe(other);
-    expect(text(house.window(), '.sch-bad')).toMatch(/changed in the controller meanwhile/);
+  describe('when somebody else changed the schedule', () => {
+    const OTHER = schedule([[600, 19]]);
+    /** Edit the hall, while it is changed on the controller. */
+    const clash = async () => {
+      await editHall();
+      await house.press('[data-sch="warm"][data-arg="0.5"]');
+      house.controller[HALL] = OTHER;
+      await house.press('[data-sch="send"]');
+    };
 
-    // The user has seen it now.
-    await house.press('[data-sch="send"]');
-    expect(house.sent()).toHaveLength(1);
-    expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
+    test('asks which one to keep, and sends nothing', async () => {
+      await clash();
+      expect(house.sent()).toEqual([]);
+      expect(house.controller[HALL]).toBe(OTHER);
+      expect(text(house.window(), '.sch-ask')).toMatch(/^Hall: somebody else changed/);
+      // There is nothing else to send, and no way around the question.
+      expect(house.window().querySelector('[data-sch="send"]')).toBeNull();
+      expect(text(house.root, '.sch-ask')).toMatch(/^Hall: somebody else changed/);
+    });
+
+    test('sends mine', async () => {
+      await clash();
+      await house.press('[data-sch="mine"]');
+      expect(house.sent()).toHaveLength(1);
+      expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
+      expect(text(house.window(), '.sch-bar')).toBe('Stored in the controller.');
+    });
+
+    test('keeps the other one', async () => {
+      await clash();
+      await house.press('[data-sch="theirs"]');
+      expect(house.sent()).toEqual([]);
+      expect(house.window().querySelector('.sch-bar')).toBeNull();
+      expect(house.window().querySelectorAll('.grip')).toHaveLength(1);
+    });
+
+    test('asks again when it was changed once more', async () => {
+      await clash();
+      house.controller[HALL] = ATTIC_WEEK;
+      await house.press('[data-sch="mine"]');
+      expect(house.sent()).toEqual([]);
+      expect(text(house.window(), '.sch-ask')).toMatch(/^Hall/);
+    });
+
+    test('sends the other rooms, and keeps the question', async () => {
+      await clash();
+      await house.press('[data-sch="zone"][data-arg="1"]');
+      await house.press('[data-sch="warm"][data-arg="0.5"]');
+      expect(text(house.window(), '.sch-bar')).toContain('Not sent yet: Attic');
+      house.calls.length = 0;
+      await house.press('[data-sch="send"]');
+      // The controller is not asked for the hall again.
+      expect(new Set(house.calls.map(([, { entity_id }]) => entity_id))).toEqual(new Set([ATTIC]));
+      expect(house.sent().map(([, { entity_id }]) => entity_id)).toEqual([ATTIC]);
+      expect(text(house.window(), '.sch-ask')).toMatch(/^Hall/);
+    });
+
+    test('sees it when the window is opened', async () => {
+      await open();
+      house.controller[HALL] = OTHER;
+      await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+      expect(house.calls).toEqual([
+        ['ramses_cc.pull_zone_schedule', { entity_id: HALL, force_io: false }],
+      ]);
+      expect(text(house.window(), '[data-part="note"]')).toMatch(/^Somebody else changed/);
+      expect(house.window().querySelectorAll('.grip')).toHaveLength(1);
+      expect(title()).toBe('Every day');
+      expect(house.window().querySelector('.sch-ask')).toBeNull();
+    });
+
+    test('asks when it was edited before the controller answered', async () => {
+      await open();
+      house.controller[HALL] = OTHER;
+      let answer;
+      const { callService } = house.hass;
+      house.hass.callService = async (...call) => {
+        await new Promise((resolve) => (answer = resolve));
+        return callService(...call);
+      };
+      await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+      expect(text(house.window(), '.ed-head')).toContain('checking the controller');
+      await house.press('[data-sch="warm"][data-arg="0.5"]');
+      expect(house.window().querySelector('.sch-ask')).toBeNull();
+      answer();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(text(house.window(), '.sch-ask')).toMatch(/^Hall/);
+      expect(text(house.window(), '.ed-head')).not.toContain('checking');
+    });
+
+    test('can still be edited when that could not be checked', async () => {
+      await open();
+      house.fail.pull_zone_schedule = 'timed out';
+      await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
+      expect(text(house.window(), '.ed-head')).not.toContain('checking');
+      expect(house.window().querySelectorAll('.grip')).toHaveLength(4);
+      // But not sent: it is not known what would be replaced.
+      await house.press('[data-sch="warm"][data-arg="0.5"]');
+      await house.press('[data-sch="send"]');
+      expect(house.sent()).toEqual([]);
+      expect(text(house.window(), '.sch-bad')).toBe('Hall: not sent. timed out');
+    });
   });
 
   test('keeps what could not be sent', async () => {
