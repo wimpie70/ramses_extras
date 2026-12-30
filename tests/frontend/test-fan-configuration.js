@@ -32,6 +32,63 @@ const GROUPS = [
   { value: 'rems', label: 'REMs' },
   { value: 'done', label: 'Finish editing device' },
 ];
+const SETTINGS_WS = 'ramses_extras/ramses_rf_ui/settings';
+const CONTROL_FEATURES = [
+  ['temp_control', 'feature_temp_control', 'Temperature Control'],
+  ['humidity_control', 'feature_humidity_control', 'Humidity Control'],
+  ['co2_control', 'feature_co2_control', 'CO2 Control'],
+];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const controlDescription = () => ({
+  groups: [],
+  features: CONTROL_FEATURES.map(([id, , name]) => ({
+    id,
+    name,
+    description: `${name} description`,
+    on: true,
+    parts: [],
+  })),
+  sections: Object.fromEntries(
+    CONTROL_FEATURES.map(([featureId, stepId]) => [
+      stepId,
+      {
+        settings: [],
+        groups: [],
+        device_settings: [
+          {
+            key: 'enabled',
+            name: 'Enabled',
+            help: `Use ${featureId} for this fan.`,
+            default: false,
+            value: false,
+          },
+          {
+            key: 'comfort_delta_activate',
+            name: 'Comfort delta on',
+            help: 'Start cooling above this difference.',
+            default: 1,
+            value: 1,
+            minimum: 0.1,
+            maximum: 5,
+            unit: '°C',
+            factor: 1,
+            integer: false,
+            step: 0.1,
+          },
+        ],
+        devices: FANS.map(({ value, label }, index) => ({
+          id: value,
+          name: label,
+          enabled: index === 0,
+          settings: {
+            enabled: index === 0,
+            comfort_delta_activate: index === 0 ? 1.7 : 1.2,
+          },
+        })),
+      },
+    ])
+  ),
+});
 
 const select = (options) => ({ select: { options, mode: 'list' } });
 const dropdown = (options) => ({ select: { options, mode: 'dropdown' } });
@@ -105,20 +162,100 @@ const remMenuStep = () =>
 /** A small server-side state machine with the shape of the real flow. */
 const makeHass = () => {
   const posted = [];
+  const controlSaves = [];
+  const controlValues = {};
   let fan = null;
   let group = null;
   let invalidOnce = false;
+  let invalidControlOnce = false;
+  const controlNow = () => {
+    const payload = controlDescription();
+    for (const [featureId, devices] of Object.entries(controlValues))
+      for (const [deviceId, values] of Object.entries(devices)) {
+        const device = payload.sections[`feature_${featureId}`].devices.find(
+          ({ id }) => id === deviceId
+        );
+        Object.assign(device.settings, values);
+        if (values.enabled !== undefined) device.enabled = values.enabled;
+      }
+    return payload;
+  };
+  const parameterSchema = {
+    31: {
+      name: 'Bypass position',
+      description: 'Bypass position',
+      min_value: 0,
+      max_value: 100,
+      precision: 1,
+      unit: '%',
+    },
+  };
+  const serviceCalls = [];
   const hass = {
     posted,
+    controlSaves,
+    serviceCalls,
+    states: {
+      'number.fan_32_111111_param_31': {
+        state: '7',
+        attributes: {
+          friendly_name: 'Bathroom bypass position',
+          min: 0,
+          max: 100,
+          step: 1,
+          unit_of_measurement: '%',
+        },
+      },
+      'number.fan_32_222222_param_31': {
+        state: '12',
+        attributes: {
+          friendly_name: 'Kitchen bypass position',
+          min: 0,
+          max: 100,
+          step: 1,
+          unit_of_measurement: '%',
+        },
+      },
+    },
     invalidateNextSave: () => {
       invalidOnce = true;
     },
+    invalidateNextControlSave: () => {
+      invalidControlOnce = true;
+    },
     localize: (key) => key,
     loadBackendTranslation: jest.fn(async () => {}),
-    callWS: jest.fn(async ({ type, domain }) => {
+    callWS: jest.fn(async (message) => {
+      const { type, domain } = message;
+      if (type === SETTINGS_WS) return controlNow();
+      if (type === 'ramses_extras/get_2411_schema') return parameterSchema;
+      if (type === `${SETTINGS_WS}/save`) {
+        controlSaves.push(clone(message));
+        if (invalidControlOnce) {
+          invalidControlOnce = false;
+          return {
+            errors: {
+              'device:temp_control:32:111111:comfort_delta_activate': 'Between 0.1 and 5 °C.',
+            },
+          };
+        }
+        for (const [featureId, devices] of Object.entries(message.device_options ?? {}))
+          for (const [deviceId, values] of Object.entries(devices)) {
+            controlValues[featureId] ??= {};
+            controlValues[featureId][deviceId] = {
+              ...(controlValues[featureId][deviceId] ?? {}),
+              ...values,
+            };
+          }
+        return controlNow();
+      }
       expect(type).toBe('config_entries/get');
       expect(domain).toBe('ramses_extras');
       return [{ entry_id: 'extras-entry', state: 'loaded' }];
+    }),
+    callService: jest.fn(async (domain, service, data) => {
+      serviceCalls.push({ domain, service, data: clone(data) });
+      return {};
     }),
     callApi: jest.fn(async (method, path, body = {}) => {
       if (method === 'DELETE') return {};
@@ -251,10 +388,12 @@ describe('fan workspace element', () => {
     root.getElementById = (id) => root.querySelector(`#${id}`);
     card.shadowRoot = root;
     window.confirm = jest.fn(() => true);
+    window.Element.prototype.scrollIntoView = jest.fn();
   });
 
   afterEach(() => {
     customElements.get.mockRestore?.();
+    delete window.Element.prototype.scrollIntoView;
     root.remove();
   });
 
@@ -278,8 +417,13 @@ describe('fan workspace element', () => {
       'aggregation',
       'zones',
       'rems',
+      'controls',
+      'parameters',
     ]);
     expect(root.querySelector('ha-form')).not.toBeNull();
+    expect(card.shadowRoot.querySelector('style').textContent).toContain(
+      '.form-actions[hidden] { display: none; }'
+    );
   });
 
   test('changing the fan navigates immediately and preserves the open task', async () => {
@@ -310,9 +454,22 @@ describe('fan workspace element', () => {
     expect(root.querySelector('ha-form')).not.toBeNull();
   });
 
+  test('a transient settings redraw does not restart the open flow', async () => {
+    await open('area_sensors');
+    hass.posted.length = 0;
+
+    card.disconnectedCallback();
+    card.connectedCallback();
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.querySelector('[data-group="area_sensors"]').classList.contains('on')).toBe(true);
+  });
+
   test('reconnecting after another panel page re-enters the same fan and task', async () => {
     await open('area_sensors');
     card.disconnectedCallback();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     hass.posted.length = 0;
 
     card.connectedCallback();
@@ -326,23 +483,251 @@ describe('fan workspace element', () => {
     expect(root.querySelector('[data-group="area_sensors"]').classList.contains('on')).toBe(true);
   });
 
-  test('a control-settings link carries the selected fan as shared context', async () => {
+  test('the Controls tab opens fan-scoped control settings without flow navigation', async () => {
     await open();
-    const seen = [];
-    card.dispatchEvent = (event) => {
-      seen.push(event.detail);
-      return true;
+    hass.posted.length = 0;
+
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.querySelector('[data-group="controls"]').classList.contains('on')).toBe(true);
+    const boxes = [...root.querySelectorAll('.device-setting-feature')];
+    expect(boxes.map((box) => box.dataset.section)).toEqual([
+      'temp_control',
+      'humidity_control',
+      'co2_control',
+    ]);
+    expect(boxes[0].querySelector('ha-form').data.comfort_delta_activate).toBe(1.7);
+    expect(root.querySelector('[data-control]')).toBeNull();
+  });
+
+  test('the Controls tab omits control features that are globally disabled', async () => {
+    await open();
+    const description = controlDescription();
+    description.features.find(({ id }) => id === 'temp_control').on = false;
+    hass.callWS.mockImplementationOnce(async () => description);
+
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+
+    expect(
+      [...root.querySelectorAll('.device-setting-feature')].map((box) => box.dataset.section)
+    ).toEqual(['humidity_control', 'co2_control']);
+  });
+
+  test('changing the fan on the Controls tab is local and keeps the tab open', async () => {
+    await open();
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+    hass.posted.length = 0;
+
+    const picker = root.getElementById('fanSelect');
+    picker.value = '32:222222';
+    picker.dispatchEvent(new Event('change'));
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.querySelector('[data-group="controls"]').classList.contains('on')).toBe(true);
+    const form = root.querySelector('[data-section="temp_control"] ha-form');
+    expect(form.data.comfort_delta_activate).toBe(1.2);
+    expect(card.dirty).toBe(false);
+  });
+
+  test('a control deep link opens its feature for the asked fan locally', async () => {
+    await open();
+    hass.posted.length = 0;
+
+    expect(card.openTarget({ section: 'feature_humidity_control', deviceId: '32:222222' })).toBe(
+      true
+    );
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.getElementById('fanSelect').value).toBe('32:222222');
+    expect(root.querySelector('[data-group="controls"]').classList.contains('on')).toBe(true);
+    const target = root.querySelector('[data-section="humidity_control"]');
+    expect(target.classList.contains('deep-target')).toBe(true);
+    expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  test('a control deep link that arrives while the flow loads keeps its fan target', async () => {
+    card.hass = hass;
+    expect(card.openTarget({ section: 'feature_temp_control', deviceId: '32:222222' })).toBe(true);
+    await settle();
+
+    expect(root.getElementById('fanSelect').value).toBe('32:222222');
+    expect(root.querySelector('[data-group="controls"]').classList.contains('on')).toBe(true);
+    const form = root.querySelector('[data-section="temp_control"] ha-form');
+    expect(form.data.comfort_delta_activate).toBe(1.2);
+  });
+
+  test('the Device parameters tab lists fan-scoped 2411 entities without flow navigation', async () => {
+    await open();
+    hass.posted.length = 0;
+
+    root.querySelector('[data-group="parameters"]').click();
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.querySelector('[data-group="parameters"]').classList.contains('on')).toBe(true);
+    expect(root.textContent).toContain('Device parameters (2411)');
+    expect(root.textContent).toContain('Bypass position');
+    const input = root.querySelector('[data-param-row="31"] input');
+    expect(input.value).toBe('7');
+    expect(input.dataset.entity).toBe('number.fan_32_111111_param_31');
+  });
+
+  test('changing the fan on Device parameters is local and reloads its rows', async () => {
+    await open();
+    root.querySelector('[data-group="parameters"]').click();
+    await settle();
+    hass.posted.length = 0;
+
+    const picker = root.getElementById('fanSelect');
+    picker.value = '32:222222';
+    picker.dispatchEvent(new Event('change'));
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.querySelector('[data-group="parameters"]').classList.contains('on')).toBe(true);
+    expect(root.querySelector('[data-param-row="31"] input').value).toBe('12');
+    expect(card.dirty).toBe(false);
+  });
+
+  test('live parameter states update an untouched input but not a typed one', async () => {
+    await open();
+    root.querySelector('[data-group="parameters"]').click();
+    await settle();
+    const input = root.querySelector('[data-param-row="31"] input');
+    const states = {
+      ...hass.states,
+      'number.fan_32_111111_param_31': {
+        ...hass.states['number.fan_32_111111_param_31'],
+        state: '8',
+      },
     };
 
-    root.querySelector('[data-control="feature_humidity_control"]').click();
+    card.hass = { ...hass, states };
+    expect(input.value).toBe('8');
 
-    expect(seen).toEqual([
-      {
-        domain: 'ramses_extras',
-        section: 'feature_humidity_control',
-        deviceId: '32:111111',
+    input.value = '42';
+    card.hass = {
+      ...hass,
+      states: {
+        ...states,
+        'number.fan_32_111111_param_31': {
+          ...states['number.fan_32_111111_param_31'],
+          state: '9',
+        },
       },
-    ]);
+    };
+    expect(input.value).toBe('42');
+  });
+
+  test('parameter update and refresh use the ramses_cc services for the selected fan', async () => {
+    await open();
+    root.querySelector('[data-group="parameters"]').click();
+    await settle();
+
+    const input = root.querySelector('[data-param-row="31"] input');
+    input.value = '42';
+    root.querySelector('[data-param="31"]').click();
+    await settle();
+
+    expect(hass.serviceCalls[0]).toEqual({
+      domain: 'ramses_cc',
+      service: 'set_fan_param',
+      data: { device_id: '32:111111', param_id: '31', value: '42' },
+    });
+    expect(root.querySelector('[data-param-row="31"]').classList.contains('success')).toBe(true);
+
+    root.querySelector('[data-refresh-parameters]').click();
+    await settle();
+    expect(hass.serviceCalls[1]).toEqual({
+      domain: 'ramses_cc',
+      service: 'update_fan_params',
+      data: { device_id: '32:111111' },
+    });
+    expect(root.textContent).toContain('Parameter refresh requested.');
+  });
+
+  test('an out-of-range parameter is refused locally before a device write', async () => {
+    await open();
+    root.querySelector('[data-group="parameters"]').click();
+    await settle();
+
+    const input = root.querySelector('[data-param-row="31"] input');
+    input.value = '101';
+    root.querySelector('[data-param="31"]').click();
+    await settle();
+
+    expect(hass.serviceCalls).toEqual([]);
+    expect(root.querySelector('[data-param-row="31"]').classList.contains('failed')).toBe(true);
+    expect(root.querySelector('[data-param-row="31"] .parameter-status').textContent).toBe(
+      'Invalid'
+    );
+  });
+
+  const changeControl = async (value) => {
+    const form = root.querySelector('[data-section="temp_control"] ha-form');
+    form.dispatchEvent(
+      new CustomEvent('value-changed', {
+        detail: {
+          value: { enabled: true, comfort_delta_activate: value },
+        },
+      })
+    );
+    await settle();
+  };
+
+  test('control edits save through the nested device settings websocket', async () => {
+    await open();
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+
+    await changeControl(1.25);
+    expect(card.dirty).toBe(true);
+    expect(card.changes()).toEqual(['FAN Configuration: unsaved control settings']);
+    expect(root.querySelector('.control-actions').hidden).toBe(false);
+
+    root.querySelector('.control-actions .save').click();
+    await settle();
+
+    expect(hass.controlSaves[0].device_options).toEqual({
+      temp_control: { '32:111111': { comfort_delta_activate: 1.25 } },
+    });
+    expect(card.dirty).toBe(false);
+    expect(root.textContent).toContain('Settings saved.');
+  });
+
+  test('backend control validation errors stay on their feature field', async () => {
+    await open();
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+    await changeControl(0.05);
+    hass.invalidateNextControlSave();
+
+    root.querySelector('.control-actions .save').click();
+    await settle();
+
+    expect(card.dirty).toBe(true);
+    expect(root.textContent).toContain('correct the highlighted control settings');
+    const form = root.querySelector('[data-section="temp_control"] ha-form');
+    expect(form.error).toEqual({ comfort_delta_activate: 'Between 0.1 and 5 °C.' });
+  });
+
+  test('discarding control edits restores the fan-scoped values', async () => {
+    await open();
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+    await changeControl(1.1);
+
+    card.discard();
+    await settle();
+
+    expect(card.dirty).toBe(false);
+    expect(card._controlData.temp_control.comfort_delta_activate).toBe(1.7);
   });
 
   test('fan and task selection do not show save actions until a value is edited', async () => {
@@ -409,6 +794,7 @@ describe('panel contribution', () => {
       element: 'ramses-fan-configuration',
       module: 'ramses-fan-configuration.js',
       config: { embedded: true },
+      absorbsSections: ['feature_temp_control', 'feature_humidity_control', 'feature_co2_control'],
     });
   });
 

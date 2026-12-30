@@ -613,6 +613,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         featureId: part.featureId,
       });
     }
+    this._settings?.refreshPageSections?.();
   }
 
   /** Load the small example modules of these features. */

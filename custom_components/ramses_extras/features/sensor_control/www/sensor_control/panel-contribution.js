@@ -18,6 +18,11 @@ export const createPanelContribution = ({ t }) => ({
         element: "ramses-fan-configuration",
         module: "ramses-fan-configuration.js",
         config: { embedded: true },
+        absorbsSections: [
+          "feature_temp_control",
+          "feature_humidity_control",
+          "feature_co2_control",
+        ],
       },
       pages: [],
     },

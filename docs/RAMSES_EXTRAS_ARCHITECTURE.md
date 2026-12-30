@@ -1665,7 +1665,15 @@ Contract rules:
   `element`, a simple `.js` `module`, and optional static `config`. The shell
   imports and mounts it inside the matching settings section, supplies
   `hass`, and uses its optional `dirty`, `changes()`, `save()` and
-  `discard()` interface for the settings unsaved-changes guard. A part whose
+  `discard()` interface for the settings unsaved-changes guard. While the
+  same section is drawn again during navigation, the shell reuses the same
+  stateful editor element rather than discarding its in-progress edit. It may
+  also declare `absorbsSections`: backend-described settings step ids that
+  the editor owns and presents inside its own workspace. The shell hides
+  those absorbed entries from the gear navigation so they are not duplicated;
+  deep links to them are redirected to the owning editor and passed to its
+  optional `openTarget({ section, deviceId })` method. The backend
+  description and save API remain the single source of truth. A part whose
   `pages` is empty but which declares `settingsPage` is configuration-only:
   it does not become a top-level operational panel tab.
 - Feature modules must not import panel-shell internals. Reusable primitives

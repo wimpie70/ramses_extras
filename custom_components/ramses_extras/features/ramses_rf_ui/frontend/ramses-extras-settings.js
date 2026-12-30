@@ -51,7 +51,10 @@ export class DescribedSettings {
     this._ensureEditor = on.ensure;
     this._editorElement = null;
     this._editorStep = null;
+    this._editorHolder = null;
+    this._editorHolderStep = null;
     this._editorLoading = 0;
+    this._editorTarget = null;
     this._hass = null;
     /** The steps of the options flow to pick from: `{name, steps}` a group. */
     this.groups = [];
@@ -152,8 +155,35 @@ export class DescribedSettings {
     this.groups = groups;
   }
 
+  /** Settings sections a feature-owned editor absorbs into its own UI. */
+  _hiddenSteps() {
+    const hidden = new Set();
+    for (const editor of this._editors.values())
+      for (const step of editor.absorbsSections ?? []) hidden.add(step);
+    return hidden;
+  }
+
+  /** The settings editor step that absorbed this section, if one did. */
+  absorbingStep(step) {
+    for (const [stepId, editor] of this._editors)
+      if (editor.absorbsSections?.includes(step)) return stepId;
+    return null;
+  }
+
+  /** The groups without sections absorbed by a feature-owned editor. */
+  visibleGroups() {
+    const hidden = this._hiddenSteps();
+    return this.groups
+      .map((group) => ({
+        ...group,
+        steps: group.steps.filter((step) => !hidden.has(step)),
+      }))
+      .filter(({ steps }) => steps.length);
+  }
+
   /** Whether a section is one of these. */
   has(step) {
+    if (this._hiddenSteps().has(step)) return false;
     return (
       step === "features" || step in this._sections || this._editors.has(step)
     );
@@ -176,6 +206,29 @@ export class DescribedSettings {
     this._opened.add(id);
     this._focusDevice = id;
     return true;
+  }
+
+  /**
+   * Open the target of a deep link inside a feature-owned editor. The target
+   * is kept while the editor module and element are still loading.
+   */
+  openEditorTarget(step, target = {}) {
+    if (!this._editors.has(step)) return false;
+    this._editorTarget = { step, ...target };
+    this._applyEditorTarget();
+    return true;
+  }
+
+  /** Give the target to its editor once that editor is really there. */
+  _applyEditorTarget() {
+    const target = this._editorTarget;
+    if (!target || target.step !== this._editorStep || !this._editorElement)
+      return false;
+    const detail = { ...target };
+    delete detail.step;
+    const handled = this._editorElement.openTarget?.(detail);
+    this._editorTarget = null;
+    return handled !== false;
   }
 
   // ---- what is filled in ------------------------------------------------
@@ -310,13 +363,18 @@ export class DescribedSettings {
 
   /** Save all of it; false when that was not possible. */
   async save() {
+    let editorWasDirty = false;
     if (this._editorElement?.dirty) {
+      editorWasDirty = true;
       const editorSaved = await this._editorElement.save?.();
       if (!editorSaved) return false;
     }
     const changed = this._changed;
     if (changed.some((item) => this._wrong(item))) return false;
-    if (!changed.length) return true;
+    if (!changed.length) {
+      if (editorWasDirty) this._on.saved();
+      return true;
+    }
     const former = new Map(changed.map(({ id, value }) => [id, value]));
     const saved = await this._send(
       new Map(changed.map((item) => [item.id, this._now(item)])),
@@ -420,6 +478,8 @@ export class DescribedSettings {
     if (!editor) {
       this._editorElement = null;
       this._editorStep = null;
+      this._editorHolder = null;
+      this._editorHolderStep = null;
     }
     const body =
       step === "features"
@@ -436,11 +496,20 @@ export class DescribedSettings {
    * remains responsible for its own options-flow steps, validation and saves.
    */
   _renderEditor(step, editor) {
+    // Settings pages are drawn again while navigation work finishes. A
+    // feature-owned editor is stateful, so the same step keeps the same
+    // holder and element instead of losing the edit that is in progress.
+    if (this._editorHolderStep === step && this._editorHolder)
+      return this._editorHolder;
+    this._editorElement = null;
+    this._editorStep = null;
     const holder = el(
       "div",
       { className: "feature-settings-editor" },
       el("p", { className: "muted", textContent: "Loading…" }),
     );
+    this._editorHolder = holder;
+    this._editorHolderStep = step;
     const loading = ++this._editorLoading;
     (async () => {
       const loaded = this._ensureEditor
@@ -462,6 +531,7 @@ export class DescribedSettings {
       this._editorStep = step;
       holder.replaceChildren(element);
       if (this._hass) element.hass = this._hass;
+      this._applyEditorTarget();
     })();
     return holder;
   }

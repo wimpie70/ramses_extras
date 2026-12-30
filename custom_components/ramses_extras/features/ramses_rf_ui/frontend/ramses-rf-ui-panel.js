@@ -725,7 +725,8 @@ export class SettingsView {
   }
 
   get _pageMenu() {
-    const menu_options = this._page.groups.flatMap(({ steps }) => steps);
+    const groups = this._page.visibleGroups?.() ?? this._page.groups;
+    const menu_options = groups.flatMap(({ steps }) => steps);
     return { step_id: "main_menu", menu_options };
   }
 
@@ -862,10 +863,25 @@ export class SettingsView {
     this._wanted = domain ? { domain, id, deviceId } : null;
   }
 
-  /** Open the device fold a caller asked for, when this is a described page. */
+  /** A section absorbed by a feature editor opens in that editor instead. */
+  _resolveWanted(wanted) {
+    if (!wanted?.id || wanted.absorbedId || !this._page?.absorbingStep)
+      return wanted;
+    const absorbing = this._page.absorbingStep(wanted.id);
+    return absorbing
+      ? { ...wanted, id: absorbing, absorbedId: wanted.id }
+      : wanted;
+  }
+
+  /** Open the device or editor target a caller asked for. */
   _openWantedDevice(wanted) {
-    if (!wanted?.id || !wanted.deviceId || !this._page?.has(wanted.id))
-      return false;
+    if (!wanted?.id || !this._page?.has(wanted.id)) return false;
+    if (wanted.absorbedId)
+      return this._page.openEditorTarget(wanted.id, {
+        section: wanted.absorbedId,
+        deviceId: wanted.deviceId,
+      });
+    if (!wanted.deviceId) return false;
     return this._page.openDevice(wanted.id, wanted.deviceId);
   }
 
@@ -891,23 +907,29 @@ export class SettingsView {
       this._waiting = true;
       return;
     }
-    const wanted = this._wanted;
+    const requested = this._wanted;
     this._wanted = null;
     if (this._closed && !this._busy) {
-      await this._reopen(wanted);
+      await this._reopen(requested);
       return;
     }
     if (this._started || this.dirty) {
+      const wanted = this._resolveWanted(requested);
       const openedDevice = this._openWantedDevice(wanted);
       const section = this._busy ? null : this._elsewhere(wanted);
       if (section) this._selectSection(section);
       else this._render();
-      // The fold opens in the section that is already drawn.
-      if (!section && openedDevice) this._render();
+      // The fold opens in the section that is already drawn. A feature
+      // editor receives its target itself and must not be drawn again for it:
+      // that would replace the stateful element it just handled.
+      if (!section && openedDevice && !wanted?.absorbedId) this._render();
       return;
     }
     this._started = true;
-    await this._init(wanted?.domain ?? this._sources[0].domain, wanted);
+    await this._init(
+      requested?.domain ?? this._sources[0].domain,
+      requested,
+    );
     // Failed to load: try again the next time the tab is shown.
     if (!this._sections.length || this._incomplete) this._started = false;
   }
@@ -931,6 +953,7 @@ export class SettingsView {
    * could not be saved, its flow is closed: open its section again.
    */
   async _reopen(wanted) {
+    wanted = this._resolveWanted(wanted);
     this._closed = false;
     const typed = this._step?.type === "form";
     this._message = null;
@@ -1001,6 +1024,7 @@ export class SettingsView {
         }
       }
       const root = await this._loadSections(last);
+      wanted = this._resolveWanted(wanted);
       const section =
         this._sections.find(
           (s) => s.source === last && wanted?.id && s.id === wanted.id,
@@ -1039,6 +1063,32 @@ export class SettingsView {
     if (!this._sections.some((s) => s.source === source))
       throw new Error(`${name} does not have these settings now.`);
     return root;
+  }
+
+  /** Apply absorbed-section visibility after feature contributions arrive. */
+  refreshPageSections() {
+    if (!this._started || !this._page?.groups?.length) return;
+    const current = this._section;
+    this._listSections(this._pageMenu, this._pageSource);
+    const missing =
+      current &&
+      !this._sections.some(
+        (section) => section.id === current.id && section.source === current.source,
+      );
+    if (missing && !this.dirty) {
+      const absorbedBy = this._page.absorbingStep?.(current.id);
+      const fallback =
+        this._sections.find(
+          (section) =>
+            section.id === absorbedBy && section.source === this._pageSource,
+        ) ??
+        this._sections.find((section) => section.source === this._pageSource);
+      if (fallback) {
+        this._selectSection(fallback);
+        return;
+      }
+    }
+    this._drawNav();
   }
 
   /** The sections of an integration, from the menu of its flow. */
@@ -1287,7 +1337,10 @@ export class SettingsView {
 
   /** The groups of an integration: its page can say what is in each. */
   _groupsOf(source) {
-    const own = source === this._pageSource ? this._page.groups : [];
+    const own =
+      source === this._pageSource
+        ? (this._page.visibleGroups?.() ?? this._page.groups)
+        : [];
     if (!own.length) return source.groups;
     return own.map(({ name, steps }) => [
       name,

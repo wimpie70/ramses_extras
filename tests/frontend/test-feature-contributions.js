@@ -56,6 +56,7 @@ describe('panelContributionOf', () => {
             element: 'feature-settings-editor',
             module: 'feature-settings-editor.js',
             config: { embedded: true },
+            absorbsSections: ['feature_temp_control'],
           },
         },
       ],
@@ -124,6 +125,42 @@ describe('panelContributionOf', () => {
             pages: [],
             settingsSection: 'feature_feature_one',
             settingsPage: { element: 'feature-editor', module: '../feature-editor.js' },
+          },
+        ],
+      },
+    ],
+    [
+      'with non-list absorbed settings sections',
+      {
+        featureId: 'feature_one',
+        parts: [
+          {
+            ...part,
+            pages: [],
+            settingsSection: 'feature_feature_one',
+            settingsPage: {
+              element: 'feature-editor',
+              module: 'feature-editor.js',
+              absorbsSections: 'feature_temp_control',
+            },
+          },
+        ],
+      },
+    ],
+    [
+      'with an invalid absorbed settings section',
+      {
+        featureId: 'feature_one',
+        parts: [
+          {
+            ...part,
+            pages: [],
+            settingsSection: 'feature_feature_one',
+            settingsPage: {
+              element: 'feature-editor',
+              module: 'feature-editor.js',
+              absorbsSections: ['feature-temp-control'],
+            },
           },
         ],
       },

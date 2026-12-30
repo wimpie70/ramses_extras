@@ -108,6 +108,7 @@ export const featureTranslator = async (featureId, language) => {
 
 const TAB_ID = /^[a-z0-9][a-z0-9-]*$/;
 const ELEMENT_NAME = /^[a-z][a-z0-9-]*-[a-z0-9-]+$/;
+const SETTINGS_STEP = /^[a-z0-9_]+$/;
 const simpleModule = (name) =>
   typeof name === "string" &&
   name.endsWith(".js") &&
@@ -141,7 +142,10 @@ const contributionSettingsPage = (page, partId) => {
     !page ||
     !ELEMENT_NAME.test(page.element) ||
     !simpleModule(page.module) ||
-    (page.config !== undefined && !plainObject(page.config))
+    (page.config !== undefined && !plainObject(page.config)) ||
+    (page.absorbsSections !== undefined &&
+      (!Array.isArray(page.absorbsSections) ||
+        page.absorbsSections.some((step) => !SETTINGS_STEP.test(step))))
   )
     throw new Error(`Invalid settings page in ${partId}`);
   return page;

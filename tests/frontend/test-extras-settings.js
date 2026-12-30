@@ -538,10 +538,12 @@ beforeEach(() => {
   jest.spyOn(document, 'createElement').mockImplementation((name) => {
     const el = make(name);
     if (CARDS.includes(name)) el.setConfig = () => {};
-    if (name === 'ramses-fan-configuration')
+    if (name === 'ramses-fan-configuration') {
       el.setConfig = (config) => {
         el._config = config;
       };
+      el.openTarget = jest.fn(() => true);
+    }
     return el;
   });
 });
@@ -1773,7 +1775,7 @@ describe('Settings as rows', () => {
     expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
-  test('a deep link from the embedded FAN workspace switches inside the settings', async () => {
+  test('the embedded FAN workspace absorbs the separate control sections', async () => {
     useFanConfiguration();
     useTemperatureDevices();
     await open();
@@ -1781,13 +1783,17 @@ describe('Settings as rows', () => {
     await click(item(FAN_CONFIG));
     await settle();
     await wait();
-    const editor = $('.feature-settings-editor')?.firstElementChild;
-    expect(editor).not.toBeNull();
 
-    editor.dispatchEvent(
+    expect(labels()).toContain(FAN_CONFIG);
+    expect(labels()).not.toContain('Temperature Control');
+    expect(labels()).not.toContain('Humidity Control');
+    expect(labels()).not.toContain('CO2 Control');
+    const firstEditor = $('.feature-settings-editor')?.firstElementChild;
+    panel._settings._render();
+    expect($('.feature-settings-editor')?.firstElementChild).toBe(firstEditor);
+
+    root.dispatchEvent(
       new window.CustomEvent('ramses-extras-open-settings', {
-        bubbles: true,
-        composed: true,
         detail: {
           domain: 'ramses_extras',
           section: 'feature_temp_control',
@@ -1798,8 +1804,55 @@ describe('Settings as rows', () => {
     await wait(100);
 
     expect($('.settings')).not.toBeNull();
+    expect(heading()).toBe(FAN_CONFIG);
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    expect(editor.openTarget).toHaveBeenCalledWith({
+      section: 'feature_temp_control',
+      deviceId: '32:123456',
+    });
+  });
+
+  test('a deep link into an absorbed section starts its owning workspace', async () => {
+    useFanConfiguration();
+    useTemperatureDevices();
+    await open();
+
+    root.dispatchEvent(
+      new window.CustomEvent('ramses-extras-open-settings', {
+        detail: {
+          domain: 'ramses_extras',
+          section: 'feature_humidity_control',
+          deviceId: '32:123456',
+        },
+      })
+    );
+    await wait(100);
+    await settle();
+
+    expect(heading()).toBe(FAN_CONFIG);
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    expect(editor.openTarget).toHaveBeenCalledWith({
+      section: 'feature_humidity_control',
+      deviceId: '32:123456',
+    });
+  });
+
+  test('a section open while its absorbing editor arrives moves to that editor', async () => {
+    on.add('sensor_control');
+    useTemperatureDevices();
+    await openPage('Temperature Control');
     expect(heading()).toBe('Temperature Control');
-    expect(fold('Living room fan').open).toBe(true);
+
+    useSensorContribution();
+    tree.panel_contributions.push(SENSOR_PANEL);
+    panel._tree.panel_contributions.push(SENSOR_PANEL);
+    panel._syncPanelContributions();
+    await settle();
+    await wait(100);
+
+    expect([...panel._settingsEditorRegistry.keys()]).toContain('feature_sensor_control');
+    expect(heading()).toBe(FAN_CONFIG);
+    expect(labels()).not.toContain('Temperature Control');
   });
 
   test('unsaved embedded-editor changes are guarded when another settings page opens', async () => {
@@ -1817,13 +1870,34 @@ describe('Settings as rows', () => {
       editor.dirty = false;
     });
 
-    await click(item('Temperature Control'));
+    await click(item(FAN));
     expect(dialog()).not.toBeNull();
     expect(changes()).toContain('FAN Configuration: unsaved changes in Internal fan sensors');
 
     await say('Discard');
     expect(editor.discard).toHaveBeenCalled();
-    expect(heading()).toBe('Temperature Control');
+    expect(heading()).toBe(FAN);
+  });
+
+  test('saving only embedded-editor changes refreshes the panel data', async () => {
+    useFanConfiguration();
+    await open();
+    await click(gear());
+    await click(item(FAN_CONFIG));
+    await settle();
+    await wait();
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    editor.dirty = true;
+    editor.save = jest.fn(async () => {
+      editor.dirty = false;
+      return true;
+    });
+    const savedPanel = jest.spyOn(panel, '_settingsSaved');
+
+    await panel._settings._page.save();
+
+    expect(editor.save).toHaveBeenCalled();
+    expect(savedPanel).toHaveBeenCalled();
   });
 
   test('write numbers as Home Assistant does', async () => {
