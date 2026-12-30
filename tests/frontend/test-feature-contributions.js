@@ -179,7 +179,7 @@ describe('feature translations', () => {
 });
 
 describe('device simulator contribution', () => {
-  test('declares its shared workspace pages through the contribution contract', () => {
+  test('declares separate lazy section pages through the contribution contract', () => {
     expect(
       panelContributionOf({ panelContribution: simulatorContribution }, 'device_simulator')
     ).toBe(simulatorContribution);
@@ -199,15 +199,13 @@ describe('device simulator contribution', () => {
       'Events',
     ]);
     for (const [index, page] of pages.entries()) {
+      const tab = ['profiles', 'scenarios', 'options', 'devices', 'events'][index];
       expect(page).toMatchObject({
-        element: 'device-simulator-card',
-        module: 'device-simulator-card.js',
-        shared: 'workspace',
-        config: { hide_tabs: true },
+        element: `device-simulator-${tab}-card`,
+        module: `device-simulator-${tab}-card.js`,
       });
-      expect(page.config.simulator_tab).toBe(
-        ['profiles', 'scenarios', 'options', 'devices', 'events'][index]
-      );
+      expect(page.shared).toBeUndefined();
+      expect(page.config).toBeUndefined();
     }
   });
 });

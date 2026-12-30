@@ -1,17 +1,15 @@
 /**
  * Panel contribution of the Device Simulator feature.
  *
- * The simulator is one stateful workspace. Its pages share one card instance;
- * the card only hides its own standalone tab bar while the panel provides
- * the navigation.
+ * Every page lazily mounts its own thin section card. Those cards share the
+ * feature-local simulator store, so simulator state and websocket
+ * subscriptions survive navigation without duplicating backend traffic.
  */
 const page = (tab, name) => ({
   id: `simulator-${tab}`,
   name,
-  element: "device-simulator-card",
-  module: "device-simulator-card.js",
-  shared: "workspace",
-  config: { simulator_tab: tab, hide_tabs: true },
+  element: `device-simulator-${tab}-card`,
+  module: `device-simulator-${tab}-card.js`,
 });
 
 export const panelContribution = {

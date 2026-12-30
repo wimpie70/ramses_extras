@@ -1830,11 +1830,11 @@ describe('The Device Simulator contribution', () => {
     made = [];
     defaultGet = customElements.get.getMockImplementation();
     customElements.get.mockImplementation((name) =>
-      name === 'device-simulator-card' ? class {} : defaultGet(name)
+      name?.startsWith('device-simulator-') ? class {} : defaultGet(name)
     );
     const real = document.createElement.bind(document);
     create = jest.spyOn(document, 'createElement').mockImplementation((name) => {
-      if (name !== 'device-simulator-card') return real(name);
+      if (!name.startsWith('device-simulator-')) return real(name);
       const el = real('div');
       el.id = name;
       el.getDefaultConfig = () => ({});
@@ -1869,10 +1869,10 @@ describe('The Device Simulator contribution', () => {
 
     await click(box('Simulator'));
     expect(inner()).toEqual([]);
-    expect($('#feature-slot').firstElementChild.id).toBe('device-simulator-card');
+    expect($('#feature-slot').firstElementChild.id).toBe('device-simulator-profiles-card');
   });
 
-  test('shares one configured workspace card across its shell pages', async () => {
+  test('mounts separate unconfigured section cards on its shell pages', async () => {
     await open();
     await click(box('Simulator'));
     expect(inner()).toEqual([
@@ -1884,19 +1884,15 @@ describe('The Device Simulator contribution', () => {
     ]);
     expect(innerNames()).toEqual(['Profiles', 'Scenarios', 'Options', 'Devices', 'Events']);
     expect(made.length).toBe(1);
-    expect(made[0].setConfig).toHaveBeenLastCalledWith({
-      simulator_tab: 'profiles',
-      hide_tabs: true,
-    });
+    expect(made[0].id).toBe('device-simulator-profiles-card');
+    expect(made[0].setConfig).toHaveBeenLastCalledWith({});
 
     const tab = (name) => $(`nav:not(.parts) [data-tab="${name}"]`);
     await click(tab('simulator-scenarios'));
-    expect($('#feature-slot').firstElementChild).toBe(made[0]);
-    expect(made.length).toBe(1);
-    expect(made[0].setConfig).toHaveBeenLastCalledWith({
-      simulator_tab: 'scenarios',
-      hide_tabs: true,
-    });
+    expect(made.length).toBe(2);
+    expect(made[1].id).toBe('device-simulator-scenarios-card');
+    expect($('#feature-slot').firstElementChild).toBe(made[1]);
+    expect(made[1].setConfig).toHaveBeenLastCalledWith({});
   });
 });
 
