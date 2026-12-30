@@ -1872,7 +1872,12 @@ describe('The gear in the debugger', () => {
     expect($('.settings-back')).toBeNull();
     // Still in the debugger, with its pages next to it.
     expect(words($('.parts .on'))).toBe('Debugger');
-    expect($$('nav:not(.parts) .tab').map(words)).toEqual(['Log', 'Traffic', 'Packet log']);
+    expect($$('nav:not(.parts) .tab').map(words)).toEqual([
+      'Log',
+      'Traffic',
+      'Packet log',
+      'Downloads',
+    ]);
     expect($$('nav:not(.parts) .on')).toEqual([]);
     expect(gear().getAttribute('aria-pressed')).toBe('true');
     // Nothing is asked of RAMSES RF for it.

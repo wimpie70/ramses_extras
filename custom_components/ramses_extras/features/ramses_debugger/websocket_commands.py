@@ -14,6 +14,7 @@ to de-duplicate expensive work across multiple card instances.
 
 import logging
 from collections import Counter
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -33,6 +34,7 @@ from .debugger_cache import DebuggerCache, freeze_for_key
 from .log_backend import (
     LogSnapshot,
     discover_log_files,
+    extract_windowed_log,
     get_configured_log_path,
     get_configured_packet_log_path,
     read_file_lines,
@@ -676,6 +678,111 @@ async def ws_packet_log_get_messages(
         result = await _load_result()
 
     connection.send_result(msg["id"], _inject_version(hass, result))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "ramses_extras/ramses_debugger/log/prepare_download",
+        probatio.Required("source"): probatio.In(["ha_log", "packet_log"]),
+        probatio.Optional("window_minutes", default=120): probatio.All(
+            int, probatio.Range(min=5, max=7 * 24 * 60)
+        ),
+        probatio.Optional("max_chars", default=4_000_000): probatio.All(
+            int, probatio.Range(min=10_000, max=8_000_000)
+        ),
+        probatio.Optional("scrub_secrets", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_log_prepare_download(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Prepare a windowed raw log extract for browser download."""
+    source = msg.get("source")
+    window_minutes = int(msg.get("window_minutes", 120))
+    max_chars = int(msg.get("max_chars", 4_000_000))
+    scrub_secrets = bool(msg.get("scrub_secrets", True))
+
+    if source == "packet_log":
+        base = get_configured_packet_log_path(hass)
+        if base is None:
+            connection.send_error(
+                msg["id"], "packet_log_not_configured", "No packet log configured"
+            )
+            return
+    else:
+        base = get_configured_log_path(hass)
+
+    files = await hass.async_add_executor_job(discover_log_files, base)
+    if not files:
+        connection.send_error(
+            msg["id"], "log_not_found", f"No log file found at {base}"
+        )
+        return
+
+    now = datetime.now().astimezone()
+    since = now - timedelta(minutes=window_minutes)
+    paths = [file.path for file in files]
+    extract = await hass.async_add_executor_job(
+        partial(
+            extract_windowed_log,
+            paths,
+            since=since,
+            max_chars=max_chars,
+            scrub_secrets=scrub_secrets,
+        )
+    )
+
+    source_name = "ramses-packet" if source == "packet_log" else "home-assistant"
+    if source == "packet_log":
+        source_title = "Ramses packet log"
+    else:
+        source_title = "Home Assistant log"
+    if window_minutes % 60 == 0:
+        window_label = f"{window_minutes // 60}h"
+    else:
+        window_label = f"{window_minutes}m"
+    stamp = now.strftime("%Y%m%dT%H%M%S")
+    filename = f"{source_name}-last-{window_label}-{stamp}.log"
+
+    used_files = ", ".join(extract["files"]) or "none"
+    truncated = "yes" if extract["truncated"] else "no"
+    scrubbed = "yes" if scrub_secrets else "no"
+    header = (
+        "# Ramses Extras debug log extract\n"
+        f"# source: {source_title}\n"
+        f"# window: last {window_minutes} minutes\n"
+        f"# since: {since.isoformat(timespec='seconds')}\n"
+        f"# created: {now.isoformat(timespec='seconds')}\n"
+        f"# files: {used_files}\n"
+        f"# truncated: {truncated}\n"
+        f"# body character cap: {max_chars}\n"
+        f"# obvious secrets redacted: {scrubbed}\n"
+        "# privacy: review before sharing; device IDs and entity names may remain\n"
+        "\n"
+    )
+
+    connection.send_result(
+        msg["id"],
+        _inject_version(
+            hass,
+            {
+                **extract,
+                "source": source,
+                "window_minutes": window_minutes,
+                "scrub_secrets": scrub_secrets,
+                "max_chars": max_chars,
+                "since": since.isoformat(timespec="seconds"),
+                "created_at": now.isoformat(timespec="seconds"),
+                "filename": filename,
+                "content_type": "text/plain;charset=utf-8",
+                "text": header + extract["text"],
+            },
+        ),
+    )
 
 
 @websocket_api.websocket_command(

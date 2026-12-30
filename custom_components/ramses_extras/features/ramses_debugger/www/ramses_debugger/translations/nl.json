@@ -62,6 +62,41 @@
       "verdict_inconclusive": "Onbeslist",
       "warn_low_delta": "Buiten- en toevoertemperatuur zijn bijna gelijk — de bypass kan de toevoerlucht nauwelijks beïnvloeden, dus de run zal waarschijnlijk onbeslist zijn. Toch starten?",
       "hint_bypass_closed": "De bypass bleef het grootste deel van het venster dicht — controleer of hij echt open ging (de klep duurt max. ~1 min). Sommige units weigeren de bypass open te houden als de buitenlucht warmer is dan de binnenlucht; probeer opnieuw wanneer buiten < binnen."
+    },
+    "downloads": {
+      "title": "Diagnostiek en downloads",
+      "privacy": "Controleer deze bestanden voordat je ze openbaar deelt. Pakketlogs bevatten apparaat-ID’s; Home Assistant-logs kunnen entiteitsnamen, paden en lokale netwerkgegevens bevatten. Als deze optie is ingeschakeld, worden herkenbare geheimen in sleutel-waardeparen gemaskeerd, maar de bestanden zijn niet geanonimiseerd.",
+      "logs_title": "Ruwe logextracten",
+      "window": "Tijdvenster",
+      "windows": {
+        "5m": "afgelopen 5 minuten",
+        "15m": "afgelopen 15 minuten",
+        "30m": "afgelopen 30 minuten",
+        "1h": "afgelopen uur",
+        "2h": "afgelopen 2 uur",
+        "6h": "afgelopen 6 uur",
+        "12h": "afgelopen 12 uur",
+        "24h": "afgelopen 24 uur"
+      },
+      "ha_title": "Home Assistant-log",
+      "ha_description": "Het meest geschikt voor fouten in ramses_cc, ramses_extras en integraties.",
+      "packet_title": "Ramses-pakketlog",
+      "packet_description": "Het meest geschikt voor upstream ramses_rf-meldingen over protocol, decodering en berichtenverkeer.",
+      "download": "Downloaden",
+      "preparing": "Extract wordt voorbereid…",
+      "prepared": "{filename} gedownload ({size}).",
+      "truncated": "Het extract is afgekapt; alleen de nieuwste complete vermeldingen zijn opgenomen.",
+      "empty": "Er zijn geen regels met tijdstempel in dit venster gevonden.",
+      "failed": "Downloaden mislukt: {message}",
+      "loading": "Beschikbaarheid controleren…",
+      "no_file": "Geen logbestand gevonden.",
+      "files_found": "{count} logbestanden gevonden.",
+      "diagnostics_title": "Integratie-diagnostiek",
+      "cc_title": "ramses_cc-diagnostiek",
+      "cc_description": "De standaard gemaskeerde Home Assistant-diagnostiek van de ramses_cc-configuratie-entry.",
+      "diagnostics_unavailable": "Er is geen ramses_cc-diagnostiek beschikbaar.",
+      "scrub_secrets": "Maskeer herkenbare geheimen",
+      "admin_only": "Downloads vereisen een beheerdersaccount van Home Assistant."
     }
   },
   "panel": {
@@ -71,7 +106,8 @@
     "pages": {
       "log": "Log",
       "traffic": "Verkeer",
-      "packet_log": "Pakketlog"
+      "packet_log": "Pakketlog",
+      "downloads": "Downloads"
     },
     "rows": {
       "errors": "Fouten",
