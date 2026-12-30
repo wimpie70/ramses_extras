@@ -178,7 +178,7 @@ export function buildProfiles(card) {
         const skipHydrateChecked = (card._profileSkipHydrate[p.name] ?? true) ? " checked" : "";
         const clearLogChecked = (card._profileClearLog[p.name] ?? true) ? " checked" : "";
         const clearDiscoveryChecked = (card._profileClearDiscovery[p.name] ?? false) ? " checked" : "";
-        const autoAnswerChecked = (p.enable_auto_answer ?? true) ? " checked" : "";
+        const autoAnswerChecked = (card._profileAutoAnswer[p.name] ?? p.enable_auto_answer ?? true) ? " checked" : "";
         const deleteButton = p.can_delete
           ? `<button class="btn btn-secondary" data-action="delete-profile" data-profile="${p.name}" style="margin-left:auto;">Delete</button>`
           : "";
