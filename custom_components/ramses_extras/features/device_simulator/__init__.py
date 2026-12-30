@@ -1000,17 +1000,21 @@ async def _remove_ramses_database(hass: HomeAssistant) -> None:
         cc_entry = entries[0]
         cc_options = dict(cc_entry.options) if cc_entry.options else {}
         ramses_rf_config = cc_options.get("ramses_rf", {})
-        database_path = ramses_rf_config.get("database_path", "ramses.db")
 
-        if database_path:
+        if "database_path" in ramses_rf_config:
+            database_path = ramses_rf_config["database_path"]
+            if not database_path:
+                _LOGGER.warning("No database path configured")
+                return
             db_path = Path(database_path)
-            if db_path.exists():
-                db_path.unlink()
-                _LOGGER.info("Removed ramses database file: %s", db_path)
-            else:
-                _LOGGER.info("Database file not found: %s", db_path)
         else:
-            _LOGGER.warning("No database path configured")
+            db_path = Path(hass.config.path("ramses.db"))
+
+        if db_path.exists():
+            db_path.unlink()
+            _LOGGER.info("Removed ramses database file: %s", db_path)
+        else:
+            _LOGGER.info("Database file not found: %s", db_path)
 
     except Exception as err:
         _LOGGER.error("Failed to remove database file: %s", err)

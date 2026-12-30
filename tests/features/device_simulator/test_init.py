@@ -13,6 +13,7 @@ from custom_components.ramses_extras.features.device_simulator import (
     _pre_clear_ramses_cc_schema,
     _remember_original_port_name,
     _remember_original_ramses_cc_state,
+    _remove_ramses_database,
     _split_topic_and_gateway,
     async_restore_ramses_cc_gateway_topic,
     create_device_simulator_feature,
@@ -69,6 +70,61 @@ class TestPreClearRamsesCcSchema:
         ):
             await _pre_clear_ramses_cc_schema(hass, "test_profile")
             # Should not raise
+
+
+class TestRemoveRamsesDatabase:
+    """Test _remove_ramses_database function."""
+
+    @pytest.mark.asyncio
+    async def test_remove_ramses_database_uses_config_dir_default(self, tmp_path):
+        """Test the default database path inside the HA config directory."""
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.options = {}
+        hass.config_entries = MagicMock()
+        hass.config_entries.async_entries = MagicMock(return_value=[entry])
+        db_path = tmp_path / "ramses.db"
+        db_path.write_text("test", encoding="utf-8")
+        hass.config.path = MagicMock(return_value=str(db_path))
+
+        await _remove_ramses_database(hass)
+
+        assert not db_path.exists()
+        hass.config.path.assert_called_once_with("ramses.db")
+
+    @pytest.mark.asyncio
+    async def test_remove_ramses_database_uses_configured_path(self, tmp_path):
+        """Test that an explicitly configured database path wins."""
+        hass = MagicMock()
+        db_path = tmp_path / "custom-ramses.db"
+        db_path.write_text("test", encoding="utf-8")
+        entry = MagicMock()
+        entry.options = {"ramses_rf": {"database_path": str(db_path)}}
+        hass.config_entries = MagicMock()
+        hass.config_entries.async_entries = MagicMock(return_value=[entry])
+        hass.config.path = MagicMock()
+
+        await _remove_ramses_database(hass)
+
+        assert not db_path.exists()
+        hass.config.path.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_remove_ramses_database_respects_disabled_storage(self, tmp_path):
+        """Test that database_path=None leaves storage disabled."""
+        hass = MagicMock()
+        default_path = tmp_path / "ramses.db"
+        default_path.write_text("test", encoding="utf-8")
+        entry = MagicMock()
+        entry.options = {"ramses_rf": {"database_path": None}}
+        hass.config_entries = MagicMock()
+        hass.config_entries.async_entries = MagicMock(return_value=[entry])
+        hass.config.path = MagicMock(return_value=str(default_path))
+
+        await _remove_ramses_database(hass)
+
+        assert default_path.exists()
+        hass.config.path.assert_not_called()
 
 
 class TestEnforceSimulatorIsolation:
