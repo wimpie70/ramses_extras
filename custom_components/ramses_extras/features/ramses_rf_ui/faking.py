@@ -81,6 +81,10 @@ SZ_GONE: Final = "gone"
 SZ_FORGOTTEN: Final = "forgotten"
 # When the user power cycled its controller, to have it reported.
 SZ_CYCLED: Final = "cycled"
+# How many packets the scan counted that were sent to it, and since when
+# there are more.  Only while it is in no list.
+SZ_CALLS: Final = "calls"
+SZ_CALLED: Final = "called"
 
 ACTION_BIND: Final = "bind_device"
 CODE_BIND: Final = "1FC9"
@@ -108,6 +112,8 @@ MISSING_AFTER: Final = timedelta(minutes=5)
 LOST_AFTER: Final = timedelta(days=30)
 # How long one that the user forgot is kept, for when it is reported again.
 KEEP_FORGOTTEN: Final = timedelta(days=30)
+# A controller that sends something to it all the time: noted this often.
+CALLED_AGAIN: Final = timedelta(hours=1)
 # Gone for less is not gone: ramses_cc starts with an empty list.
 RESTART: Final = timedelta(hours=1)
 
@@ -485,6 +491,35 @@ def _time(known: Mapping[str, str], key: str) -> datetime | None:
     return parsed
 
 
+def _note_call(known: dict[str, str], count: int | None, now: datetime) -> None:
+    """Note in what is remembered of a sensor whether it was addressed.
+
+    Its controller still has a sensor that it sends something to.  The
+    scan only counts such a packet: its ``last_seen`` is of what a device
+    sent itself, and nothing sends for this one.
+
+    :param known: What is remembered of the sensor.
+    :type known: dict[str, str]
+    :param count: The packets sent to it, of the scan; None without any.
+    :type count: int | None
+    :param now: The time of this check.
+    :type now: datetime
+    :rtype: None
+    """
+    before = known.get(SZ_CALLS)
+    if count is None:
+        known.pop(SZ_CALLS, None)
+        known.pop(SZ_CALLED, None)
+    elif before is None or count < int(before):
+        # The first count, or the scan started again: nothing to compare.
+        known[SZ_CALLS] = str(count)
+    elif count > int(before):
+        called = _time(known, SZ_CALLED)
+        if called is None or now - called >= CALLED_AGAIN:
+            known[SZ_CALLS] = str(count)
+            known[SZ_CALLED] = now.isoformat()
+
+
 def _is_heard(last: datetime | None, *after: datetime | None) -> bool:
     """Return whether a device was heard after it was gone and forgotten."""
     return last is not None and after[0] is not None and last > max(filter(None, after))
@@ -535,7 +570,13 @@ class FakedSensorFeed:
                     },
                     **{
                         key: str(known[key])
-                        for key in (SZ_GONE, SZ_FORGOTTEN, SZ_CYCLED)
+                        for key in (
+                            SZ_GONE,
+                            SZ_FORGOTTEN,
+                            SZ_CYCLED,
+                            SZ_CALLS,
+                            SZ_CALLED,
+                        )
                         if known.get(key)
                     },
                 }
@@ -632,14 +673,17 @@ class FakedSensorFeed:
         So is the zone of one that is in no zone now.
         """
         now = dt_util.utcnow()
-        listed, heard = self._reports(schema)
+        listed, heard, calls = self._reports(schema)
         kept = {}
         for dev_id, known in self.sensors.items():
             gone, forgotten = _time(known, SZ_GONE), _time(known, SZ_FORGOTTEN)
             if forgotten and now - forgotten >= KEEP_FORGOTTEN:
                 self.sources.pop(dev_id, None)
                 continue
-            known = {k: v for k, v in known.items() if k != SZ_GONE}
+            was_called = {k: known[k] for k in (SZ_CALLS, SZ_CALLED) if k in known}
+            known = {
+                k: v for k, v in known.items() if k != SZ_GONE and k not in was_called
+            }
             back = dev_id in listed and gone and now - gone >= RESTART
             if back or _is_heard(heard.get(dev_id), gone, forgotten):
                 known.pop(SZ_FORGOTTEN, None)
@@ -647,6 +691,8 @@ class FakedSensorFeed:
                 known.pop(SZ_CYCLED, None)
             if dev_id not in listed:
                 known[SZ_GONE] = (gone or now).isoformat()
+                known.update(was_called)
+                _note_call(known, calls.get(dev_id), now)
             kept[dev_id] = known
         found = {
             dev_id: {
@@ -664,27 +710,37 @@ class FakedSensorFeed:
 
     def _reports(
         self, schema: Mapping[str, Any]
-    ) -> tuple[set[str], dict[str, datetime]]:
-        """Return the remembered sensors in a list, and when they were heard.
+    ) -> tuple[set[str], dict[str, datetime], dict[str, int]]:
+        """Return what there is of the remembered sensors.
 
-        In a list are those in the schema, and those ramses_rf has: the
-        controller reported them.  Heard by the passive device scan.
+        - Those in a list: in the schema, or ramses_rf has them, as the
+          controller reported them.
+        - When they were heard by the passive device scan, or addressed.
+        - How many packets the scan counted that were sent to them.
         """
         if not self.sensors:
-            return set(), {}
+            return set(), {}, {}
         listed = str({k: v for k, v in schema.items() if k != SZ_DEVICE_COMMENTS})
         heard = {}
+        calls = {}
         if (coordinator := loaded_coordinator(self._hass)) is not None:
             for dev in devices_left(coordinator, schema):
                 listed += f" {getattr(dev, 'id', '')}"
             for entry in scan_entries(coordinator):
+                if (dev_id := str(entry.get("device_id"))) not in self.sensors:
+                    continue
+                times = [_time(self.sensors[dev_id], SZ_CALLED)]
+                if isinstance(count := entry.get("destination_count"), int):
+                    calls[dev_id] = count
                 try:
                     last = datetime.fromisoformat(str(entry.get("last_seen")))
+                    # The scan has the local time, without a time zone.
+                    times.append(last.astimezone(UTC))
                 except ValueError:
-                    continue
-                # The scan has the local time, without a time zone.
-                heard[str(entry.get("device_id"))] = last.astimezone(UTC)
-        return {dev_id for dev_id in self.sensors if dev_id in listed}, heard
+                    pass
+                if known := [time for time in times if time]:
+                    heard[dev_id] = max(known)
+        return {dev_id for dev_id in self.sensors if dev_id in listed}, heard, calls
 
     async def async_check(self, _now: datetime | None = None) -> None:
         """Send the temperatures that changed, or are due for a repeat.
@@ -819,7 +875,7 @@ class FakedSensorFeed:
         :rtype: list[dict[str, Any]]
         """
         now = dt_util.utcnow()
-        listed, heard = self._reports(schema)
+        listed, heard, _ = self._reports(schema)
         found = []
         for dev_id, was in self.sensors.items():
             if not was[SZ_ZONE] or SZ_FORGOTTEN in was or sensor_kind(schema, dev_id):

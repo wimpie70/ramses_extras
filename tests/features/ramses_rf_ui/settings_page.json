@@ -48,7 +48,7 @@
     },
     {
       "id": "co2_control",
-      "name": "CO2 Configuration",
+      "name": "CO2 Control",
       "description": "CO2-based ventilation control with multi-zone monitoring",
       "on": false,
       "parts": [],

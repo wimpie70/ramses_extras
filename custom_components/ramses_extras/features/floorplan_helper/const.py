@@ -377,6 +377,10 @@ FEATURE_DEFINITION: dict[str, Any] = {
             Section(step_id="feature_floorplan_helper", group="other", order=10),
         ),
     ),
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 80,
+    },
     "websocket_commands": FLOORPLAN_WEBSOCKET_COMMANDS,
     "standalone_entities": FLOORPLAN_STANDALONE_ENTITIES,
     "frontend_resources": [STUDIO_PROVIDER_RESOURCE],

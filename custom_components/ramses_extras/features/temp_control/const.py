@@ -105,6 +105,24 @@ FEATURE_DEFINITION: dict[str, Any] = {
             Section(step_id="feature_temp_control", group="ventilation", order=40),
         ),
     ),
+    "ventilation_control": {
+        "label": "Temp control",
+        "boost_label": "Temperature boost",
+        "switch_template": "switch.temp_control_{slug}",
+        "active_template": "binary_sensor.temp_control_active_{slug}",
+        "trigger_templates": ["sensor.temp_control_status_{slug}"],
+        "knob_templates": ["select.temp_control_desired_speed_{slug}"],
+        "knob_title": "Desired speed — open to change",
+        "knob_kind": "select",
+    },
+    "panel_settings": {
+        "icon": "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z",
+    },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 50,
+        "requires_fan": True,
+    },
     "websocket_commands": TEMP_CONTROL_WEBSOCKET_COMMANDS,
     "required_entities": {
         "switch": ["temp_control"],

@@ -1513,29 +1513,6 @@ const airflowBlock = (hass, fan) => {
  * gives the number input or the speed dropdown — deeper tuning stays
  * in the fan card's settings.
  */
-const CONTROL_ROWS = [
-  {
-    labelText: "Dehumidify",
-    switchSuffix: "switch.dehumidify_",
-    activeSuffix: "binary_sensor.dehumidifying_active_",
-    knobSuffixes: ["number.relative_humidity_minimum_", "number.relative_humidity_maximum_"],
-    knobKind: "pct-range",
-  },
-  {
-    labelText: "CO2 control",
-    switchSuffix: "switch.co2_control_",
-    activeSuffix: "binary_sensor.co2_active_",
-    knobSuffixes: ["number.co2_threshold_"],
-    knobKind: "ppm",
-  },
-  {
-    labelText: "Temp control",
-    switchSuffix: "switch.temp_control_",
-    activeSuffix: "binary_sensor.temp_control_active_",
-    knobSuffixes: ["select.temp_control_desired_speed_"],
-    knobKind: "select",
-  },
-];
 
 /** The state of the fan entity whose id starts with the prefix. */
 const fanPrefixed = (hass, fan, prefix) => {
@@ -1545,44 +1522,44 @@ const fanPrefixed = (hass, fan, prefix) => {
 
 /** The knob text of a control row, with the entities it comes from. */
 const knobCell = (hass, fan, row) => {
-  const states = row.knobSuffixes
+  const states = row.knob_prefixes
     .map((prefix) => fanPrefixed(hass, fan, prefix))
     .filter(Boolean);
   if (!states.length) return "";
-  if (row.knobKind === "pct-range" && states.length === 2) {
+  if (row.knob_kind === "pct-range" && states.length === 2) {
     const [lo, hi] = states;
     const loV = isNone(lo.state) ? null : num(lo.state);
     const hiV = isNone(hi.state) ? null : num(hi.state);
     if (loV === null || hiV === null) return "";
     return `<span class="ctl-knob" data-more-info="${esc(lo.entity_id)}"
-        title="Humidity range — open to adjust (minimum, then maximum)">${loV.toFixed(0)}–${hiV.toFixed(0)}%</span>`;
+        title="${esc(row.knob_title ?? "")}">${loV.toFixed(0)}–${hiV.toFixed(0)}%</span>`;
   }
   const s = states[0];
   if (isNone(s.state)) return "";
   const text =
-    row.knobKind === "ppm"
+    row.knob_kind === "ppm"
       ? `${Math.round(num(s.state) ?? 0)} ppm`
       : esc(words(s.state));
   return `<span class="ctl-knob" data-more-info="${esc(s.entity_id)}"
-      title="${row.knobKind === "ppm" ? "CO2 threshold — open to adjust" : "Desired speed — open to change"}">${text}</span>`;
+      title="${esc(row.knob_title ?? "")}">${text}</span>`;
 };
 
 /**
- * The operational control rows of a fan: dehumidify, CO2 and temp
- * control, each with its toggle and state. Only rows whose feature is
- * enabled — its switch exists — appear.
+ * The operational control rows declared by enabled ventilation control
+ * features, each with its toggle and state. Only rows whose switch exists
+ * appear.
  */
 const controlRows = (hass, fan) =>
-  CONTROL_ROWS.map((row) => {
-    const sw = fanPrefixed(hass, fan, row.switchSuffix);
+  (fan.control_rows ?? []).map((row) => {
+    const sw = fanPrefixed(hass, fan, row.switch_prefix);
     if (!sw) return "";
     const on = sw.state === "on";
-    const active = fanPrefixed(hass, fan, row.activeSuffix);
+    const active = fanPrefixed(hass, fan, row.active_prefix);
     const busy = active && active.state === "on";
     return `<div class="ctl-row">
       <button class="ctl-toggle${on ? " on" : ""}" data-fan-toggle="${esc(sw.entity_id)}"
         title="${on ? "Switch off" : "Switch on"} — the fan stays under this control while it is on">
-        ${esc(row.labelText)}</button>
+        ${esc(row.label)}</button>
       ${busy ? '<span class="ctl-active" title="This control is driving the fan speed now">active</span>' : ""}
       ${knobCell(hass, fan, row)}
     </div>`;
@@ -1590,12 +1567,11 @@ const controlRows = (hass, fan) =>
 
 /**
  * The keys that mark an area as a trigger of what the fan does now:
- * the sources of the arbiter's active demands — an overrun slot is
- * "humidity_overrun:<area key>" — plus the trigger attributes of the
- * control features' status entities, the same attributes the fan card
- * reads. Boost demands themselves carry no area linkage
- * (source_id is just "humidity_control"), so without these attributes
- * a triggering area would never highlight.
+ * the sources of the arbiter's active demands, their feature-owned
+ * trigger metadata, plus the trigger attributes of the control features'
+ * status entities, the same attributes the fan card reads. Boost demands
+ * themselves carry no area linkage, so without these data a triggering
+ * area would never highlight.
  */
 const triggerKeys = (hass, fan) => {
   const keys = new Set();
@@ -1607,16 +1583,15 @@ const triggerKeys = (hass, fan) => {
   };
   for (const d of fan.control?.active_demands ?? []) {
     add(d.source_id);
-    const m = /^humidity_overrun:(.+)$/.exec(d.source_id ?? "");
-    if (m) add(m[1]);
+    const metadata = d.metadata ?? {};
+    add(metadata.trigger_area_id);
+    addList(metadata.trigger_area_ids);
   }
   const attrsOf = (prefix) => fanPrefixed(hass, fan, prefix)?.attributes ?? {};
-  const dehum = attrsOf("binary_sensor.dehumidifying_active_");
-  add(dehum.active_trigger_area_id);
-  add(dehum.active_trigger_source_id);
-  addList(dehum.active_trigger_source_ids);
-  addList(dehum.active_trigger_entity_ids);
-  for (const prefix of ["sensor.co2_zone_status_", "sensor.temp_control_status_"]) {
+  const triggerPrefixes = (fan.control_rows ?? []).flatMap(
+    (row) => row.trigger_prefixes ?? [],
+  );
+  for (const prefix of triggerPrefixes) {
     const attrs = attrsOf(prefix);
     add(attrs.active_trigger_source_id);
     addList(attrs.active_trigger_source_ids);
@@ -1650,9 +1625,9 @@ const areaIsTrigger = (area, keys) => {
 };
 
 /**
- * The areas a fan's sensor_control reads, with their live values, and
- * what the fan speed arbiter is doing. An area that is driving the fan
- * speed right now is highlighted.
+ * The areas contributed by enabled ventilation area features, with their
+ * live values, and what the fan speed arbiter is doing. An area that is
+ * driving the fan speed right now is highlighted.
  */
 const areasBlock = (hass, fan, opts = {}) => {
   // Disabled areas are configuration, not operation: they show greyed
@@ -1662,6 +1637,9 @@ const areasBlock = (hass, fan, opts = {}) => {
   );
   const control = fan.control ?? null;
   const keys = triggerKeys(hass, fan);
+  const areaControls = new Map(
+    (fan.area_controls ?? []).map((control) => [control.feature_id, control]),
+  );
   const rows = areas
     .map((a) => {
       const off = a?.enabled === false;
@@ -1672,11 +1650,14 @@ const areasBlock = (hass, fan, opts = {}) => {
         a.area_co2_enabled ? airValue(hass.states[a.co2_entity], "ppm") : null,
       ].filter(Boolean);
       const areaKey = a.area_id || a.source_id || "";
-      const toggle = opts.editable
+      const areaControl = areaControls.get(a.feature_id) ?? {};
+      const command = areaControl.set_enabled_command;
+      const owner = areaControl.label || "its feature";
+      const toggle = opts.editable && command
         ? `<button class="ctl-toggle area-toggle${off ? "" : " on"}"
             data-area-toggle data-area-device="${esc(fan.id)}" data-area-id="${esc(areaKey)}"
-            data-area-on="${off ? "0" : "1"}"
-            title="${off ? "Enable" : "Disable"} this area in the sensor_control settings">
+            data-area-command="${esc(command)}" data-area-on="${off ? "0" : "1"}"
+            title="${off ? "Enable" : "Disable"} this area in the ${esc(owner)} settings">
             ${off ? "off" : "on"}</button>`
         : "";
       return `<div class="air-row${active ? " area-active" : ""}${off ? " area-off" : ""}"
@@ -1684,7 +1665,7 @@ const areasBlock = (hass, fan, opts = {}) => {
           active
             ? "This area is driving the fan speed now"
             : off
-              ? "This area is disabled in the sensor_control settings"
+              ? `This area is disabled in the ${esc(owner)} settings`
               : ""
         }">
         <span class="muted">${esc(
@@ -1709,22 +1690,20 @@ const areasBlock = (hass, fan, opts = {}) => {
       : "";
   const ctl = controlRows(hass, fan);
   if (!rows && !note && !ctl) return "";
+  const owners = [
+    ...new Set(
+      (fan.area_controls ?? []).map((control) => control.label).filter(Boolean),
+    ),
+  ];
   return `<div class="zone air-block">
       <div class="zone-head"><div>
         <div class="zone-name">Areas &amp; control</div>
-        <div class="muted">sensor_control</div>
+        ${owners.length ? `<div class="muted">${esc(owners.join(" · "))}</div>` : ""}
       </div></div>
       ${ctl ? `<div class="ctl-rows">${ctl}</div>` : ""}
       ${rows ? `<div class="air-grid">${rows}</div>` : ""}
       ${note}
     </div>`;
-};
-
-/** The labels of the control features, for the fan's control chip. */
-const CONTROL_FEATURE_LABELS = {
-  humidity_control: "Humidity boost",
-  co2_control: "CO2 boost",
-  temp_control: "Temperature boost",
 };
 
 const CONTROL_MODE_LABELS = {
@@ -1744,8 +1723,10 @@ const controlChip = (hass, fan) => {
   }
   const demand = c?.winning_demand ?? c?.active_demands?.[0];
   if (demand) {
-    const text =
-      CONTROL_FEATURE_LABELS[demand.feature_id] ?? words(demand.feature_id);
+    const row = (fan.control_rows ?? []).find(
+      ({ feature_id }) => feature_id === demand.feature_id,
+    );
+    const text = row?.boost_label ?? words(demand.feature_id);
     return `<span class="chip on" title="${esc(
       words(demand.reason || "Driving the fan speed"),
     )}">${esc(text)}</span>`;
@@ -1879,7 +1860,7 @@ export const renderVentilation = (
   const shown = pick === "all" ? fans : fans.filter((f) => f.id === pick);
   // The full fan cards inline instead of the summary blocks: no areas
   // block and no rename in this view; the toggle brings them back. Only
-  // when the hvac_fan_card feature is on, as for the zoom.
+  // when a detailed ventilation card feature is on, as for the zoom.
   const cards = Boolean(opts.cardMode && opts.zoomEnabled);
   const toggle = opts.zoomEnabled
     ? `<div class="filters fan-view-toggle">${["summary", "cards"]

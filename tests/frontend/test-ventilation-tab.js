@@ -14,6 +14,42 @@ import {
 
 const [FAN, FAN2, REM, CO2] = ['32:155617', '32:200000', '37:168270', '29:099990'];
 
+const controlRows = () => [
+  {
+    feature_id: 'humidity_control',
+    label: 'Dehumidify',
+    boost_label: 'Humidity boost',
+    switch_prefix: 'switch.dehumidify_32_155617',
+    active_prefix: 'binary_sensor.dehumidifying_active_32_155617',
+    trigger_prefixes: ['binary_sensor.dehumidifying_active_32_155617'],
+    knob_prefixes: [
+      'number.relative_humidity_minimum_32_155617',
+      'number.relative_humidity_maximum_32_155617',
+    ],
+    knob_kind: 'pct-range',
+  },
+  {
+    feature_id: 'co2_control',
+    label: 'CO2 control',
+    boost_label: 'CO2 boost',
+    switch_prefix: 'switch.co2_control_32_155617',
+    active_prefix: 'binary_sensor.co2_active_32_155617',
+    trigger_prefixes: ['sensor.co2_zone_status_32_155617'],
+    knob_prefixes: ['number.co2_threshold_32_155617'],
+    knob_kind: 'ppm',
+  },
+  {
+    feature_id: 'temp_control',
+    label: 'Temp control',
+    boost_label: 'Temperature boost',
+    switch_prefix: 'switch.temp_control_32_155617',
+    active_prefix: 'binary_sensor.temp_control_active_32_155617',
+    trigger_prefixes: ['sensor.temp_control_status_32_155617'],
+    knob_prefixes: ['select.temp_control_desired_speed_32_155617'],
+    knob_kind: 'select',
+  },
+];
+
 /** A fan node as the systems tree has it. */
 const fan = (extra = {}) => ({
   id: FAN,
@@ -48,8 +84,15 @@ const fan = (extra = {}) => ({
   sensors: [{ id: CO2, type: 'CO2', role: 'sensor', schema_name: '', entities: [] }],
   areas: [],
   control: null,
+  control_rows: controlRows(),
   ...extra,
 });
+
+const AREA_CONTROL = {
+  feature_id: 'sensor_control',
+  label: 'sensor_control',
+  set_enabled_command: 'ramses_extras/sensor_control/set_area_enabled',
+};
 
 const state = (entity_id, st, attributes = {}) => ({
   entity_id,
@@ -93,7 +136,11 @@ const treeOf = (fans, extra = {}) => ({
   gateways: [],
   other_devices: [],
   device_names: {},
-  hvac_fan_card_enabled: true,
+  ventilation_card: {
+    feature_id: 'hvac_fan_card',
+    element: 'hvac-fan-card',
+    module: 'hvac-fan-card.js',
+  },
   ...extra,
 });
 
@@ -511,7 +558,7 @@ describe('panel fan-cards view', () => {
       // The real tag: without a registry definition jsdom makes an
       // unknown element, which is fine for mounting and querying.
       const el = origCreate(tag, ...rest);
-      if (tag === 'hvac-fan-card') {
+      if (tag === 'hvac-fan-card' || tag === 'test-fan-card') {
         el.setConfig = function (config) {
           this.config = config;
         };
@@ -521,7 +568,9 @@ describe('panel fan-cards view', () => {
     origGet = customElements.get.bind(customElements);
     jest
       .spyOn(customElements, 'get')
-      .mockImplementation((name) => (name === 'hvac-fan-card' ? class {} : origGet(name)));
+      .mockImplementation((name) =>
+        name === 'hvac-fan-card' || name === 'test-fan-card' ? class {} : origGet(name)
+      );
   });
   afterEach(() => {
     jest.restoreAllMocks();
@@ -542,6 +591,23 @@ describe('panel fan-cards view', () => {
     expect(panel._fanCardsMode).toBe(false);
     expect(root.querySelector('.fan-system')).not.toBeNull();
     expect(localStorage.getItem('ramses_cc.fanCards')).toBe('0');
+  });
+
+  test('the element and module come from the feature-owned manifest', async () => {
+    const tree = treeOf([fan()], {
+      ventilation_card: {
+        feature_id: 'test_card_feature',
+        element: 'test-fan-card',
+        module: 'test-fan-card.js',
+      },
+    });
+    const { panel, root } = panelWith('ventilation', tree);
+    panel._fanCardsMode = true;
+    panel._render();
+    await Promise.resolve();
+    const card = root.querySelector(`[data-fan-slot="${FAN}"] test-fan-card`);
+    expect(card).not.toBeNull();
+    expect(card.config).toEqual({ device_id: FAN });
   });
 
   test('a live hvac-fan-card is mounted in the slot, with config and hass', async () => {
@@ -582,7 +648,11 @@ describe('panel fan-cards view', () => {
 
 describe('airflow enrichment rows', () => {
   const fanWith = (entities, statesExtra) => {
-    const f = fan({ entities: [...fan().entities, ...entities] });
+    const rows = controlRows().filter((row) => entities.includes(row.switch_prefix));
+    const f = fan({
+      entities: [...fan().entities, ...entities],
+      control_rows: rows,
+    });
     const h = {
       ...hass,
       states: { ...hass.states, ...statesExtra },
@@ -799,7 +869,8 @@ describe('area trigger highlighting and disabled areas', () => {
   };
   const fanWithArea = (areaExtra = {}, fanExtra = {}) => {
     const f = fan({
-      areas: [{ ...AREA, ...areaExtra }],
+      areas: [{ feature_id: 'sensor_control', ...AREA, ...areaExtra }],
+      area_controls: [AREA_CONTROL],
       ...fanExtra,
     });
     const h = {
@@ -823,7 +894,7 @@ describe('area trigger highlighting and disabled areas', () => {
     expect(box.textContent).toContain('20.5');
   });
 
-  test('highlights via an overrun demand slot naming the area', () => {
+  test('highlights via feature-owned demand trigger metadata', () => {
     const [f, h] = fanWithArea(
       {},
       {
@@ -835,6 +906,7 @@ describe('area trigger highlighting and disabled areas', () => {
               source_id: 'humidity_overrun:potstal',
               requested_speed: 'fan_medium',
               reason: 'humidity_overrun',
+              metadata: { trigger_area_id: 'potstal' },
             },
           ],
         },
@@ -933,7 +1005,10 @@ describe('area enable toggles', () => {
     area_co2_enabled: false,
   };
   const fanWith = (enabled) => {
-    const f = fan({ areas: [{ ...AREA, enabled }] });
+    const f = fan({
+      areas: [{ feature_id: 'sensor_control', ...AREA, enabled }],
+      area_controls: [AREA_CONTROL],
+    });
     const h = {
       ...hass,
       states: {
@@ -957,6 +1032,28 @@ describe('area enable toggles', () => {
     expect(btn.dataset.areaId).toBe('potstal');
     expect(btn.dataset.areaOn).toBe('1');
     expect(btn.classList.contains('on')).toBe(true);
+  });
+
+  test('no toggle when the owning feature does not declare the command', () => {
+    const [f, h] = fanWith(true);
+    delete f.area_controls;
+    const edit = render([f], { editable: true }, h);
+    expect(edit.querySelector('[data-area-toggle]')).toBeNull();
+  });
+
+  test('the panel sends the command declared by the owning feature', async () => {
+    const [f, h] = fanWith(true);
+    const { panel, root } = panelWith('ventilation', treeOf([f]));
+    panel._hass = { ...h, callWS: jest.fn().mockResolvedValue({}) };
+    panel._render();
+    root.querySelector('[data-area-toggle]').click();
+    await Promise.resolve();
+    expect(panel._hass.callWS).toHaveBeenCalledWith({
+      type: 'ramses_extras/sensor_control/set_area_enabled',
+      device_id: FAN,
+      area_id: 'potstal',
+      enabled: false,
+    });
   });
 
   test('a disabled area shows its toggle as off in edit mode', () => {

@@ -92,6 +92,15 @@ describe('panel tab history', () => {
     panel.disconnectedCallback();
   });
 
+  test('a hash changed by hand opens the shown tab it names', () => {
+    const panel = open();
+
+    popTo(null, 'devices');
+
+    expect(panel._tab).toBe('devices');
+    panel.disconnectedCallback();
+  });
+
   test('an entry that is not one of the tabs is left alone', () => {
     const panel = open();
     panel._setTab('devices');

@@ -3,11 +3,35 @@
  */
 
 // Mock TextEncoder/TextDecoder for jsdom
+import { readFileSync } from 'node:fs';
 import { TextEncoder, TextDecoder } from 'node:util';
 import { jest, beforeEach, afterEach } from '@jest/globals';
 
 globalThis.TextEncoder = TextEncoder;
 globalThis.TextDecoder = TextDecoder;
+
+// Serve feature translation files as the deployed panel does. Tests can
+// replace fetch when they need a different response.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const match = String(url).match(/features\/([^/]+)\/translations\/([^?]+)\.json/);
+  if (match) {
+    const [, feature, language] = match;
+    try {
+      const file = `custom_components/ramses_extras/features/${feature}/www/${feature}/translations/${language}.json`;
+      const text = readFileSync(file, 'utf8');
+      return {
+        ok: true,
+        json: async () => JSON.parse(text),
+        text: async () => text,
+      };
+    } catch {
+      return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    }
+  }
+  if (realFetch) return realFetch(url);
+  throw new Error(`Unexpected fetch in test: ${url}`);
+};
 
 // Mock Home Assistant WebSocket connection
 globalThis.WebSocket = class MockWebSocket {

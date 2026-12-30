@@ -13,14 +13,12 @@
  * What opens in the heating or the ventilation, the device lists and the
  * settings are drawn by the class of ramses-rf-ui-panel.js.
  *
- * The page itself has no switch; the heating and the debugger do. The heating
- * can also be on without its page here, for just its card or dashboard. The
- * devices are those of all components: they are always there.
+ * The page itself has no switch. Feature contributions, such as the debugger,
+ * can add their own parts and pages when their feature is enabled. The devices
+ * are those of all components: they are always there.
  *
  * The overview and the bar are drawn from what that class loads anyway.
- *
- * The debugger has the cards of the Ramses Debugger feature, when that is
- * on. Only the card that is open is on the page: the others are silent.
+ * Only the feature card that is open is on the page: the others are silent.
  */
 
 // The same ?v= as this file, so the browser never mixes versions.
@@ -52,15 +50,42 @@ const {
   missingCount,
   perRowSwitch,
   readings,
+  renderHome,
+  renderVentilation,
   statesOf,
   systemName,
   zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
-const { BEHIND, EXAMPLES, EXAMPLE_STYLE } = await load(
-  "ramses-extras-examples.js"
+const { createExampleSupport, EXAMPLE_STYLE } = await load(
+  "example-fixtures.js"
 );
+const {
+  contributionParts,
+  ensureCustomElement,
+  loadPanelContributions,
+  loadPanelExamples,
+} = await load("feature-contributions.js");
 
 const isGateway = (d) => d.device_id.startsWith("18:");
+
+/** Call a render hook of a feature without letting it break the shell. */
+const contributionValue = (fn, ...args) => {
+  try {
+    return fn?.(...args);
+  } catch {
+    return undefined;
+  }
+};
+
+// Shell-owned artwork behind the operational core boxes. Feature-owned boxes
+// use the overviewBackground hook of their contribution instead.
+const shellExampleSupport = createExampleSupport(renderHome, renderVentilation);
+const CORE_BEHIND = {
+  devices: shellExampleSupport.deviceStatus,
+  heating: shellExampleSupport.heating,
+  ventilation: shellExampleSupport.fanCard,
+  gateways: shellExampleSupport.gateways,
+};
 
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 
@@ -122,27 +147,19 @@ const PARTS = {
       "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0" +
       "M6 4.5a8.5 8.5 0 0 1 12 0",
   },
-  debugger: {
-    name: "Debugger",
-    color: "#b39ddb",
-    icon: "M4 5h16v14H4zM7 9l3 3-3 3M13 15h4",
-  },
 };
-// The pages of the debugger: the cards of the ramses_debugger feature.
-const DEBUG_PAGES = {
-  log: { name: "Log", card: "ramses-log-explorer" },
-  traffic: { name: "Traffic", card: "ramses-traffic-analyser" },
-  "packet-log": { name: "Packet log", card: "ramses-packet-log-explorer" },
-};
-// The settings of only the debugger: what the gear opens in the debugger.
-const DEBUG_SETTINGS = "debugger-settings";
-
-const FAN_ICON = PARTS.ventilation.icon;
+// Ids of the shell itself: feature contributions cannot take them.
+const CORE_PANEL_IDS = [
+  "overview",
+  "devices",
+  "heating",
+  "home",
+  "ventilation",
+  "gateways",
+  "settings",
+];
 const FEATURES_ICON = "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01";
 const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
-
-// What the overview is about: without any of these there is little to see.
-const COMPONENTS = ["heating", "ventilation", "debugger"];
 
 /** The icon of a feature: that of its settings. */
 const featureIcon = (id) =>
@@ -204,13 +221,6 @@ const EXTRAS_SETTINGS = {
       {
         features: FEATURES_ICON,
         advanced_settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-        feature_heating_control: PARTS.heating.icon,
-        feature_ramses_debugger: PARTS.debugger.icon,
-        feature_hvac_fan_card: FAN_ICON,
-        feature_sensor_control: FAN_ICON,
-        feature_co2_control: FAN_ICON,
-        feature_temp_control: "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z",
-        feature_humidity_control: WATER_ICON,
       },
     ],
   ],
@@ -228,6 +238,16 @@ const EXTRAS_SETTINGS = {
   },
   // "Feature: Ramses Debugger" is in a list of only those.
   drop: /^[^:]+: /,
+};
+
+
+/** Add the feature-owned settings metadata of the systems tree. */
+const applyPanelSettings = (tree) => {
+  const icons = EXTRAS_SETTINGS.groups[0][1];
+  for (const meta of tree?.panel_settings ?? []) {
+    if (!meta?.feature_id || !meta.icon) continue;
+    icons[`feature_${meta.feature_id}`] = meta.icon;
+  }
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
 const NEXT_PATH = "M9 5l7 7-7 7";
@@ -356,40 +376,6 @@ const gatewayRows = (hass, gateways, reloading) => {
   ];
 };
 
-/** The problems in the log, and how many messages were heard. */
-const debuggerRows = (hass, { errors, warnings, messages }) => {
-  const rows = [];
-  const add = (name, n, look) => {
-    // Not known: nothing to say.
-    if (n === null || n === undefined) return;
-    const text = new Intl.NumberFormat(hass.locale?.language).format(n);
-    rows.push([name, text, n ? look : ""]);
-  };
-  add("Errors", errors, "bad");
-  add("Warnings", warnings, "warn");
-  add("Messages", messages, "");
-  return rows;
-};
-
-/**
- * The count in the corner of the debugger's tab: its errors, or its
- * warnings when there are no errors. Nothing for none.
- */
-const debuggerBadge = ({ errors, warnings }) => {
-  const n = errors || warnings;
-  if (!n) return "";
-  const text = [
-    [errors, "error"],
-    [warnings, "warning"],
-  ]
-    .filter(([count]) => count)
-    .map(([count, name]) => `${count} ${name}${count === 1 ? "" : "s"}`)
-    .join(" and ");
-  return `<span class="missing-count ${
-    errors ? "" : "warnings"
-  }" role="img" title="${text} in the log" aria-label="${text} in the log">${n}</span>`;
-};
-
 class RamsesExtrasPanel extends RamsesRfUiPanel {
   constructor() {
     super();
@@ -417,23 +403,38 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._choosing = null;
     this._screen = window.matchMedia?.(SMALL_SCREEN);
     this._onScreen = () => this._render();
-    // The cards of the debugger that were opened, by tab, and the loading
-    // of their modules.
-    this._debugCards = {};
-    this._debugLoads = {};
-    this._debugSettings = new SettingsView(
-      { saved: () => this._settingsSaved() },
-      [EXTRAS_SETTINGS],
-      "feature_ramses_debugger",
-    );
+    // Opened feature cards by page or shared key, and their module loads.
+    this._contributionCards = {};
+    this._contributionCardConfigs = {};
+    this._contributionCardKeys = {};
+    this._contributionLoads = {};
+    this._panelContributions = new Map();
+    this._panelContributionErrors = new Map();
+    this._panelContributionKey = null;
+    this._panelContributionLoading = false;
+    this._panelContributionRetryAt = 0;
+    this._panelExamples = new Map();
+    this._panelExampleErrors = new Map();
+    this._panelExampleKey = null;
+    this._panelExampleLoading = false;
+    this._panelExampleRetryAt = 0;
+    this._featureSettings = new Map();
+    this._contributionCardFeatures = {};
+    applyPanelSettings(this._tree);
+  }
+
+  /** Draw with the latest feature-owned settings metadata. */
+  _refresh() {
+    applyPanelSettings(this._tree);
+    super._refresh();
   }
 
   set hass(hass) {
     const before = this._hass;
-    this._debugSettings.hass = hass;
+    for (const settings of this._featureSettings.values()) settings.hass = hass;
     super.hass = hass;
     // The others get it when they are opened.
-    const card = this._debugCards[this._tab];
+    const card = this._contributionCards[this._contributionCardKeys[this._tab]];
     if (card) card.hass = this._hass;
     // Not every page is drawn again for a new state, the bar is.
     const isNew = (id) => this._hass.states[id] !== before?.states[id];
@@ -459,8 +460,36 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return tab === "overview" ? EXTRAS_SETTINGS.domain : super._settingsOf(tab);
   }
 
+  get _settingsTabs() {
+    return [
+      ...super._settingsTabs,
+      ...contributionParts(this._panelContributions)
+        .map((part) => part.settingsTab)
+        .filter(Boolean),
+    ];
+  }
+
+  /** The settings of a feature contribution, when its tab is open. */
+  _featureSettingsOf(part) {
+    if (!part?.settingsTab || !part.settingsSection) return null;
+    const key = `${part.featureId}:${part.settingsTab}`;
+    if (!this._featureSettings.has(key))
+      this._featureSettings.set(
+        key,
+        new SettingsView(
+          { saved: () => this._settingsSaved() },
+          [EXTRAS_SETTINGS],
+          part.settingsSection,
+        ),
+      );
+    const settings = this._featureSettings.get(key);
+    settings.hass = this._hass;
+    return settings;
+  }
+
   get _openSettings() {
-    return this._tab === DEBUG_SETTINGS ? this._debugSettings : super._openSettings;
+    const part = this._contributionPartOfTab(this._tab);
+    return this._featureSettingsOf(part) ?? super._openSettings;
   }
 
   /** On a big screen the gateways are in view in the settings too. */
@@ -475,8 +504,6 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   connectedCallback() {
     super.connectedCallback();
-    // A reload, or a link: the gear closes them to the debugger.
-    if (this._tab === DEBUG_SETTINGS) this._beforeSettings = "log";
     this._remember();
     this._screen?.addEventListener("change", this._onScreen);
   }
@@ -485,8 +512,151 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     super.disconnectedCallback();
     // Nobody can answer it any more.
     if (this._choosing) this._noDialog();
-    this._debugSettings.close();
+    for (const settings of this._featureSettings.values()) settings.close();
     this._screen?.removeEventListener("change", this._onScreen);
+  }
+
+  /** Load the small contribution modules declared in the tree. */
+  _syncPanelContributions() {
+    const manifests = Array.isArray(this._tree?.panel_contributions)
+      ? this._tree.panel_contributions.filter((m) => m?.feature_id)
+      : [];
+    const key = JSON.stringify(manifests);
+    if (key === this._panelContributionKey) {
+      const failed = manifests.some(({ feature_id }) =>
+        this._panelContributionErrors.has(feature_id),
+      );
+      const wait = Date.now() - this._panelContributionRetryAt < 10000;
+      if (!failed || wait) return;
+    }
+    this._panelContributionKey = key;
+    this._panelContributionRetryAt = Date.now();
+    if (!manifests.length) {
+      this._panelContributions = new Map();
+      this._panelContributionErrors = new Map();
+      this._panelContributionLoading = false;
+      return;
+    }
+    this._panelContributionLoading = true;
+    const loading = key;
+    loadPanelContributions(
+      manifests,
+      CORE_PANEL_IDS,
+      this._hass?.locale?.language,
+    )
+      .then(({ contributions, errors }) => {
+        if (this._gone || this._panelContributionKey !== loading) return;
+        this._panelContributions = contributions;
+        this._panelContributionErrors = errors;
+        this._panelContributionLoading = false;
+        const part = this._contributionPartOfTab(this._tab);
+        if (part?.settingsTab === this._tab && this._beforeSettings === "overview")
+          this._beforeSettings = part.pages?.[0]?.id ?? this._beforeSettings;
+        this._render();
+      })
+      .catch(() => {
+        if (this._panelContributionKey === loading)
+          this._panelContributionLoading = false;
+      });
+  }
+
+  /** Load the small example modules of these features. */
+  _syncPanelExamples(features) {
+    const wanted = new Set(features.map(({ id }) => id));
+    const all = Array.isArray(this._tree?.panel_examples)
+      ? this._tree.panel_examples.filter((m) => m?.feature_id)
+      : [];
+    const manifests = all.filter(({ feature_id }) => wanted.has(feature_id));
+    const key = JSON.stringify(manifests);
+    if (key === this._panelExampleKey) {
+      const failed = manifests.some(({ feature_id }) =>
+        this._panelExampleErrors.has(feature_id),
+      );
+      const wait = Date.now() - this._panelExampleRetryAt < 10000;
+      if (!failed || wait) return;
+    }
+    this._panelExampleKey = key;
+    this._panelExampleRetryAt = Date.now();
+    if (!manifests.length) {
+      this._panelExamples = new Map();
+      this._panelExampleErrors = new Map();
+      this._panelExampleLoading = false;
+      return;
+    }
+    this._panelExampleLoading = true;
+    const loading = key;
+    const controls = all
+      .filter((manifest) => manifest.ventilation_control)
+      .map((manifest) => ({
+        ...manifest.ventilation_control,
+        feature_id: manifest.feature_id,
+      }));
+    const support = createExampleSupport(
+      renderHome,
+      renderVentilation,
+      controls,
+    );
+    loadPanelExamples(manifests, support)
+      .then(({ examples, errors }) => {
+        if (this._gone || this._panelExampleKey !== loading) return;
+        this._panelExamples = examples;
+        this._panelExampleErrors = errors;
+        this._panelExampleLoading = false;
+        this._render();
+      })
+      .catch(() => {
+        if (this._panelExampleKey === loading)
+          this._panelExampleLoading = false;
+      });
+  }
+
+  /** The panel example metadata of a feature, when it declares one. */
+  _exampleManifest(id) {
+    return (this._tree?.panel_examples ?? []).find(
+      (manifest) => manifest.feature_id === id,
+    );
+  }
+
+  /** The visible parts contributed by enabled features. */
+  _featureParts() {
+    this._syncPanelContributions();
+    return contributionParts(this._panelContributions)
+      .filter((part) => contributionValue(part.visible, this._tree) ?? true)
+      .map((part) => {
+        const pages = part.pages ?? [];
+        return {
+          ...part,
+          pages,
+          tabs: [
+            ...pages.map(({ id }) => id),
+            ...(part.settingsTab ? [part.settingsTab] : []),
+          ],
+        };
+      });
+  }
+
+  /** The enabled feature contributions whose module could not be loaded. */
+  _failedContributionParts() {
+    const manifests = Array.isArray(this._tree?.panel_contributions)
+      ? this._tree.panel_contributions.filter((m) => m?.feature_id)
+      : [];
+    const features = this._tree?.features ?? [];
+    return manifests
+      .filter(({ feature_id }) => this._panelContributionErrors.has(feature_id))
+      .map(({ feature_id }) => {
+        const feature = features.find(({ id }) => id === feature_id);
+        return {
+          id: feature_id,
+          name: feature?.name ?? feature_id,
+          color: "var(--error-color, #db4437)",
+          icon: featureIcon(feature_id),
+        };
+      });
+  }
+
+  /** The feature contribution a tab belongs to, when there is one. */
+  _contributionPartOfTab(tab) {
+    return this._featureParts().find((part) => part.tabs.includes(tab));
   }
 
   /** The parts that are shown, each with its tabs. */
@@ -501,12 +671,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     if (tabs.includes("ventilation"))
       parts.push({ id: "ventilation", tabs: ["ventilation"] });
     if (this._small) parts.push({ id: "gateways", tabs: ["gateways"] });
-    // Only when the user turned the debugger on.
-    if (this._tree?.debugger)
-      parts.push({
-        id: "debugger",
-        tabs: [...Object.keys(DEBUG_PAGES), DEBUG_SETTINGS],
-      });
+    parts.push(...this._featureParts());
     return parts.map((part) => ({ ...PARTS[part.id], ...part }));
   }
 
@@ -525,9 +690,9 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
    */
   _setTab(tab, section) {
     const from = this._tab;
-    // In the debugger the gear is for the debugger.
-    if (tab === "settings" && this._part()?.id === "debugger")
-      tab = DEBUG_SETTINGS;
+    // In a feature part the gear is for that feature when it says so.
+    const featureSettings = this._part()?.settingsTab;
+    if (tab === "settings" && featureSettings) tab = featureSettings;
     if (tab === "overview" && history.state?.[FROM_OVERVIEW]) {
       history.back();
       return;
@@ -561,7 +726,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /**
    * The pages to open on: of the parts that are shown now, or the one used
-   * last. A part that is not there, as a debugger that was turned off,
+   * last. A part that is not there, as one of a feature that was turned off,
    * leaves the first: the overview.
    */
   _openOnOptions() {
@@ -644,9 +809,9 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _gatewayBar() {
     if (!this._hass || !this._tree?.gateways) return "";
     const open = this._barOpen;
-    // The settings and the debugger do not show what went wrong.
+    // The settings and feature pages do not show what went wrong.
     const error =
-      this._inSettings || DEBUG_PAGES[this._tab]
+      this._inSettings || this._contributionPage(this._tab)
         ? (this._error ?? this._treeNote)
         : null;
     return `<section class="gateway-bar ${open ? "open" : ""}" aria-label="Gateways">
@@ -749,6 +914,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   _render(onlyIfNew = false) {
+    this._syncPanelContributions();
     const scrollTop = this._bar?.scrollTop;
     super._render(onlyIfNew);
     if (scrollTop && this._bar) this._bar.scrollTop = scrollTop;
@@ -772,7 +938,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** The page, for when the user wants it again the next time. */
   _remember() {
-    if (!this._inSettings) keep(LAST_TAB_KEY, this._tab);
+    // Contribution settings may not be loaded yet, but the contract gives
+    // them this suffix.
+    if (!this._inSettings && !this._tab.endsWith("-settings"))
+      keep(LAST_TAB_KEY, this._tab);
   }
 
   _renderTitle() {
@@ -782,12 +951,13 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
           title="Back to the overview" aria-label="Back to the overview">${outline(
             BACK_PATH,
           )}</button>
-        <h1>${this._part()?.name ?? "Settings"}</h1>`;
+        <h1>${esc(this._part()?.name ?? "Settings")}</h1>`;
   }
 
   /** The counts in the tab or box of a part. */
   _partBadges(part) {
-    if (part.id === "debugger") return debuggerBadge(this._tree.debugger);
+    if (part.contribution)
+      return contributionValue(part.badge, this._tree) ?? "";
     // To be done in the heating, or on Devices.
     const missing = ["heating", "devices"].includes(part.id)
       ? missingCount(this._missingFaked().length)
@@ -805,22 +975,24 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
             (part) => `<button class="tab ${
               part.id === open?.id ? "on" : ""
             }" data-tab="${part.tabs[0]}">${outline(part.icon, part.color)}${
-              part.name
+              esc(part.name)
             }${this._partBadges(part)}</button>`,
           )
           .join("")}</nav>`;
-    if (open?.id === "debugger") return parts + this._debugTabs();
+    if (open?.contribution) return parts + this._contributionTabs(open);
     return parts;
   }
 
-  _debugTabs() {
-    return `<nav>${Object.entries(DEBUG_PAGES)
+  _contributionTabs(part) {
+    // One page is already represented by the part itself.
+    if ((part.pages ?? []).length === 1) return "";
+    return `<nav>${(part.pages ?? [])
       .map(
-        ([tab, { name }]) =>
+        (page) =>
           `<button class="tab ${
-            tab === this._tab ? "on" : ""
-          }" data-tab="${tab}">${name}${
-            tab === "log" ? debuggerBadge(this._tree.debugger) : ""
+            page.id === this._tab ? "on" : ""
+          }" data-tab="${page.id}">${esc(page.name)}${
+            contributionValue(page.badge, this._tree) ?? ""
           }</button>`,
       )
       .join("")}</nav>`;
@@ -829,13 +1001,16 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _rows(part) {
     const tree = this._tree;
     let rows;
-    if (part.id === "heating") rows = heatingRows(this._hass, tree, this._small);
+    if (part.contribution)
+      rows = part.overviewRows
+        ? (contributionValue(part.overviewRows, this._hass, tree) ?? [])
+        : [];
+    else if (part.id === "heating")
+      rows = heatingRows(this._hass, tree, this._small);
     else if (part.id === "devices") rows = this._deviceRows();
     else if (part.id === "ventilation")
       rows = ventilationRows(this._hass, tree.ventilation, this._small);
-    else if (part.id === "debugger")
-      rows = debuggerRows(this._hass, tree.debugger);
-    else {
+    else if (part.id === "gateways") {
       rows = gatewayRows(this._hass, tree.gateways ?? [], this._wait.waiting);
       const scanned = this._scannedGateways();
       const wrong = scanned.flatMap((d) => problems(d).map(([label]) => label));
@@ -843,7 +1018,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         rows.push(["Health", [...new Set(wrong)].join(", "), "warn"]);
       const isNew = scanned.filter((d) => d.status === "new");
       if (isNew.length) rows.push(["New gateways", String(isNew.length), "new"]);
-    }
+    } else rows = [];
     const missing = part.id === "heating" ? this._missingFaked().length : 0;
     if (missing)
       rows.push(["Faked sensors not detected", String(missing), "bad"]);
@@ -864,69 +1039,98 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return rows;
   }
 
+  /** The feature page a tab belongs to, with its part. */
+  _contributionPage(tab) {
+    const part = this._contributionPartOfTab(tab);
+    const page = part?.pages?.find(({ id }) => id === tab);
+    return part && page ? { part, page } : null;
+  }
+
+  /** The cache key of the card of a feature page. */
+  _contributionCardKey({ part, page }) {
+    return `${part.featureId}:${page.shared ?? page.id}`;
+  }
+
+  get _tabsSettled() {
+    return !this._panelContributionLoading;
+  }
+
   _ownPage(notes) {
     if (this._tab === "overview") return notes + this._overviewPage();
     if (this._tab === "gateways") return notes + this._gatewayPage();
-    if (!DEBUG_PAGES[this._tab]) return null;
-    return '<div id="debug-slot"><p class="empty">Loading…</p></div>';
+    if (this._contributionPage(this._tab))
+      return '<div id="feature-slot"><p class="empty">Loading…</p></div>';
+    if (!this._tabsSettled && !this._visibleTabs().includes(this._tab))
+      return '<div id="feature-slot"><p class="empty">Loading…</p></div>';
+    return null;
   }
 
-  /** A card of the debugger keeps itself up to date, once it is there. */
+  /** A feature card keeps itself up to date, once it is there. */
   _keepsPage() {
     return (
       super._keepsPage() ||
       Boolean(
-        this._tree?.debugger && this._debugCards[this._tab]?.isConnected,
+        this._contributionCards[this._contributionCardKeys[this._tab]]
+          ?.isConnected,
       )
     );
   }
 
   /**
-   * Put the card of the open page of the debugger in its place. The card
-   * is kept: it still has what the user picked when it is opened again.
+   * Put the card of the open feature page in its place. The card is kept:
+   * it still has what the user picked when it is opened again.
    */
-  async _mountDebugCard() {
-    const page = this._tab;
-    const slot = this.shadowRoot.getElementById("debug-slot");
-    // Not before the tree says that the debugger is on.
-    if (!slot || !this._tree?.debugger) return;
-    const loaded = await this._loadDebugCard(page);
+  async _mountContributionCard() {
+    const tab = this._tab;
+    const found = this._contributionPage(tab);
+    const slot = this.shadowRoot.getElementById("feature-slot");
+    if (!found || !slot) return;
+    const loaded = await this._loadContributionCard(found);
     // Another page was opened meanwhile, or this one was drawn again.
-    if (this.shadowRoot.getElementById("debug-slot") !== slot) return;
+    if (this.shadowRoot.getElementById("feature-slot") !== slot) return;
     if (!loaded) {
-      slot.innerHTML =
-        '<p class="empty">This page of the debugger could not be loaded.</p>';
+      slot.innerHTML = `<p class="empty">This page of the ${esc(
+        found.part.name.toLowerCase(),
+      )} could not be loaded.</p>`;
       return;
     }
-    let card = this._debugCards[page];
+    const key = this._contributionCardKey(found);
+    let card = this._contributionCards[key];
     if (!card) {
-      card = document.createElement(DEBUG_PAGES[page].card);
-      card.setConfig(card.getDefaultConfig?.() ?? {});
-      this._debugCards[page] = card;
+      card = document.createElement(found.page.element);
+      this._contributionCards[key] = card;
+      this._contributionCardFeatures[key] = found.part.featureId;
     }
+    const config = {
+      ...(card.getDefaultConfig?.() ?? {}),
+      ...(found.page.config ?? {}),
+    };
+    const configKey = JSON.stringify(config);
+    if (this._contributionCardConfigs[key] !== configKey) {
+      card.setConfig(config);
+      this._contributionCardConfigs[key] = configKey;
+    }
+    this._contributionCardKeys[tab] = key;
     card.hass = this._hass;
     slot.replaceChildren(card);
   }
 
-  /** Import the module of a card once; whether the card is there. */
-  async _loadDebugCard(page) {
-    const { card } = DEBUG_PAGES[page];
-    if (!customElements.get(card)) {
-      const base = window.ramsesExtras?.assetBase ?? "/local/ramses_extras";
-      // As main.js does: the browser keeps these files for a month.
-      this._debugLoads[page] ??= import(
-        `${base}/features/ramses_debugger/${card}.js?_=${Date.now()}`
-      ).catch(() => {
-        // The next time it is tried again.
-        this._debugLoads[page] = null;
-      });
-      await this._debugLoads[page];
+  /** Import the module of a feature card once; whether the card is there. */
+  async _loadContributionCard({ part, page }) {
+    if (!customElements.get(page.element)) {
+      this._contributionLoads[page.id] ??= ensureCustomElement(
+        part.featureId,
+        page,
+      ).catch(() => false);
+      await this._contributionLoads[page.id];
+      if (!customElements.get(page.element))
+        this._contributionLoads[page.id] = null;
     }
-    // The cards ask the list that the browser loaded with the page, which
-    // is older than the switch.
+    // Cards can ask the feature list that the browser loaded with the page,
+    // which is older than the switch.
     const { features } = window.ramsesExtras ?? {};
-    if (features) features.ramses_debugger = true;
-    return Boolean(customElements.get(card));
+    if (features) features[part.featureId] = true;
+    return Boolean(customElements.get(page.element));
   }
 
   _box(part) {
@@ -935,12 +1139,16 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const bad = rows.some(([, , look]) => look === "bad");
     // The picture has buttons of its own, so it cannot be in the button.
     return `<div class="box-place">
-        <div class="behind" aria-hidden="true" inert>${BEHIND[part.id](
-          this._hass,
-        )}</div>
+        <div class="behind" aria-hidden="true" inert>${
+          (part.contribution && part.overviewBackground
+            ? contributionValue(part.overviewBackground, this._hass)
+            : undefined) ??
+          CORE_BEHIND[part.id]?.(this._hass) ??
+          ""
+        }</div>
         <button class="box ${bad ? "bad" : ""}" data-tab="${part.tabs[0]}">
           <span class="box-head">${outline(part.icon, part.color)}<span>${
-            part.name
+            esc(part.name)
           }</span>${outline(NEXT_PATH)}</span>
           ${
             part.id === "heating" && !this._small
@@ -959,10 +1167,15 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** A feature that is on, and is only a card for the dashboards. */
   _cardBox({ id, name }) {
+    const page = this._panelExamples.get(id);
     return `<div class="box-place" data-card-only="${esc(id)}">
-        <div class="behind" aria-hidden="true" inert>${EXAMPLES[id].page(
-          this._hass,
-        )}</div>
+        ${
+          page
+            ? `<div class="behind" aria-hidden="true" inert>${page(
+                this._hass,
+              )}</div>`
+            : ""
+        }
         <div class="box still">
           <span class="box-head">${outline(featureIcon(id))}<span>${esc(
             name,
@@ -974,36 +1187,63 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         </div></div>`;
   }
 
+  _failedContributionBox(part) {
+    return `<div class="box-place">
+        <div class="box bad failed">
+          <span class="box-head">${outline(part.icon, part.color)}<span>${
+            esc(part.name)
+          }</span></span>
+          <span class="box-row"><span>Panel contribution</span><b class="bad">could not be loaded</b></span>
+        </div></div>`;
+  }
+
   _overviewPage() {
     if (this._treeError) return `<div class="error">${esc(this._treeError)}</div>`;
     if (!this._hass || !Array.isArray(this._tree?.systems))
       return `<p class="empty">Loading…</p>`;
     const parts = this._parts().filter((part) => part.id !== "overview");
-    const some = parts.some((part) => COMPONENTS.includes(part.id));
+    const failed = this._failedContributionParts();
+    // Devices and gateways are operational; the other parts are what the
+    // overview is really about.
+    const some =
+      parts.some((part) => !["devices", "gateways"].includes(part.id)) ||
+      failed.length > 0;
     const cards = (this._tree.features ?? []).filter(
-      ({ id, enabled }) => enabled && EXAMPLES[id]?.card,
+      ({ id, enabled }) => enabled && this._exampleManifest(id)?.card_only,
     );
     return `<div class="overview ${some ? "" : "alone"} ${
       this._perRow === PER_ROW[0] ? "" : `per-row per-${this._perRow}`
     }">${perRowSwitch("Cards", "data-per-row", PER_ROW, this._perRow)}
-        <div class="boxes">${parts.map((part) => this._box(part)).join("")}${cards
+        <div class="boxes">${parts.map((part) => this._box(part)).join("")}${failed
+          .map((part) => this._failedContributionBox(part))
+          .join("")}${cards
           .map((feature) => this._cardBox(feature))
           .join("")}</div>
-        ${this._moreFeatures(some)}</div>${this._chooseDialog()}`;
+        ${this._moreFeatures(some, cards)}</div>${this._chooseDialog()}`;
   }
 
-  /** An example of each feature that is off, and how to turn it on. */
-  _moreFeatures(some) {
+  /**
+   * An example of each feature that is off, and how to turn it on. `cards`
+   * are those that are on and have their example behind their box.
+   */
+  _moreFeatures(some, cards) {
     const features = this._tree.features ?? [];
     const on = features.filter((f) => f.enabled);
     if (on.some((f) => f.id === this._turningOn?.id)) this._turningOn = null;
     // They can be hidden once there is something else to see.
     const canHide = some || on.length > 0;
     const off = features.filter((f) => !f.enabled);
-    if (!off.length) return "";
     const hidden = canHide && !this._examples;
-    const order = Object.keys(EXAMPLES);
-    const place = ({ id }) => (id in EXAMPLES ? order.indexOf(id) : order.length);
+    const seen = hidden ? cards : [...cards, ...off];
+    if (seen.length) this._syncPanelExamples(seen);
+    if (!off.length) return "";
+    const order = (this._tree.panel_examples ?? []).map(
+      ({ feature_id }) => feature_id,
+    );
+    const place = ({ id }) => {
+      const index = order.indexOf(id);
+      return index === -1 ? order.length : index;
+    };
     off.sort((a, b) => place(a) - place(b));
     // Hidden: only the tick is left, to have them back.
     return `<section class="more">
@@ -1032,7 +1272,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   _example({ id, name, description }) {
-    const { page, fan, asks } = EXAMPLES[id] ?? {};
+    const manifest = this._exampleManifest(id);
+    const page = this._panelExamples.get(id);
+    const fan = Boolean(manifest?.requires_fan);
+    const asks = Boolean(manifest?.turn_on_in_settings);
     // It is there once Ramses Extras has reloaded. Else it can be tried again.
     const since = Date.now() - (this._turningOn?.at ?? -Infinity);
     const busy = since < RELOAD_MS ? this._turningOn.id : null;
@@ -1128,7 +1371,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** A button of an example. */
   async _turnOn(id) {
-    if (EXAMPLES[id]?.asks) {
+    if (this._exampleManifest(id)?.turn_on_in_settings) {
       this._chooseFeatures();
       return;
     }
@@ -1156,7 +1399,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   }
 
   _settingsPage() {
-    if (this._tab === DEBUG_SETTINGS) return super._settingsPage();
+    if (this._openSettings !== this._settings) return super._settingsPage();
     this._openOnDrawn = this._openOnOptions();
     return `<section class="card extras-settings">
         <label><span>Open on
@@ -1208,7 +1451,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this.shadowRoot
       .getElementById("chosen")
       ?.addEventListener("click", () => this._chosen());
-    this._mountDebugCard();
+    this._mountContributionCard();
   }
 }
 
@@ -1284,6 +1527,7 @@ const STYLE = `${EXAMPLE_STYLE}${DESCRIBED_STYLE}
   .box:not(.still):hover { border-color: var(--primary-color); }
   .box.still { cursor: default; }
   .box.bad { border-color: var(--error-color, #db4437); }
+  .box.failed:hover { border-color: var(--error-color, #db4437); }
   .overview { max-width: 1400px; margin: 0 auto; }
   .overview .phone-cols {
     display: flex; justify-content: flex-end; margin-bottom: 10px;

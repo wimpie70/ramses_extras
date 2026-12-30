@@ -185,6 +185,27 @@ FEATURE_DEFINITION = {
             Section(step_id="feature_co2_control", group="ventilation", order=50),
         ),
     ),
+    "ventilation_control": {
+        "label": "CO2 control",
+        "boost_label": "CO2 boost",
+        "switch_template": "switch.co2_control_{slug}",
+        "active_template": "binary_sensor.co2_active_{slug}",
+        "trigger_templates": ["sensor.co2_zone_status_{slug}"],
+        "knob_templates": ["number.co2_threshold_{slug}"],
+        "knob_title": "CO2 threshold — open to adjust",
+        "knob_kind": "ppm",
+    },
+    "panel_settings": {
+        "icon": (
+            "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4"
+            "M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0"
+        ),
+    },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 40,
+        "requires_fan": True,
+    },
     "websocket_commands": CO2_CONTROL_WEBSOCKET_COMMANDS,
     "required_entities": {
         "number": [

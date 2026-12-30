@@ -128,6 +128,10 @@ FEATURE_DEFINITION = {
     "settings_contribution": Contribution(
         sections=(Section(step_id="feature_hello_world", group="other", order=20),),
     ),
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 110,
+    },
     "websocket_commands": HELLO_WORLD_WEBSOCKET_COMMANDS,
     "entity_mappings": {
         "switch_state": "switch.hello_world_switch_{device_id}",

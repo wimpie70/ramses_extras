@@ -73,6 +73,21 @@ FEATURE_DEFINITION = {
             Section(step_id="feature_hvac_fan_card", group="ventilation", order=20),
         ),
     ),
+    "panel_settings": {
+        "icon": (
+            "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4"
+            "M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0"
+        ),
+    },
+    "panel_example": {
+        "module": "panel-example.js",
+        "order": 20,
+        "requires_fan": True,
+    },
+    "ventilation_card": {
+        "element": "hvac-fan-card",
+        "module": "hvac-fan-card.js",
+    },
     "websocket_commands": HVAC_FAN_CARD_WEBSOCKET_COMMANDS,
     "card_configs": HVAC_FAN_CARD_CONFIGS,
     "required_entities": {},

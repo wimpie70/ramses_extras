@@ -56,7 +56,7 @@
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
           "feature_hello_world": "Feature: Hello World",
-          "feature_co2_control": "Feature: CO2 Configuration",
+          "feature_co2_control": "Feature: CO2 Control",
           "feature_sensor_control": "Feature: FAN Configuration",
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
@@ -180,7 +180,7 @@
         "description": "Configure advanced fan card settings and controls"
       },
       "feature_co2_control": {
-        "title": "CO2 Configuration",
+        "title": "CO2 Control Configuration",
         "description": "Configure CO2-driven ventilation automation and priority logic"
       },
       "feature_hello_world": {

@@ -151,7 +151,7 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "has_device_config": True,
     },
     "co2_control": {
-        "name": "CO2 Configuration",
+        "name": "CO2 Control",
         "description": "CO2-based ventilation control with multi-zone monitoring",
         "feature_module": "features.co2_control",
         "handler": "handle_hvac_ventilator",
