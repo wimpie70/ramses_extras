@@ -1271,9 +1271,9 @@ and the dashboard show them, and change them in the controller.
 **Reading them.** `ramses_cc` does not read the schedules by itself. Press **Read the
 schedules** under the name of the controller. They come over the radio, one zone after the
 other, which takes a while. After a restart of Home Assistant they may have to be read again. If you
-change a schedule on the controller itself, press **Read again**. When `ramses_cc` has the actions
-`pull_zone_schedule` and `push_zone_schedule`, only the schedules that were changed are read then;
-the one of the hot water is always read.
+change a schedule on the controller itself, press **Read again**: only the schedules that were
+changed are read then. Some controllers have no version for the one of the hot water, which is always
+read then.
 
 **Schedules** has a row for each zone and the hot water, coloured by
 temperature, with a line marked **Now**:

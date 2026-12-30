@@ -266,13 +266,7 @@ const zoneState = (entity_id, name, attributes) => ({
  * A Home Assistant with ramses_cc: `controller` has the schedules, that an
  * entity shows after they were read or set. `fail` maps a service to an error.
  */
-const makeHouse = async ({
-  known = true,
-  config = {},
-  attic = {},
-  pulls = true,
-  annex = false,
-} = {}) => {
+const makeHouse = async ({ known = true, config = {}, attic = {}, annex = false } = {}) => {
   const controller = { [HALL]: HALL_WEEK, [ATTIC]: ATTIC_WEEK, [WATER]: WATER_WEEK };
   if (annex) controller[SHED] = HALL_WEEK;
   const shown = (id) => (known ? controller[id] : null);
@@ -299,7 +293,6 @@ const makeHouse = async ({
       ...(annex && { [SHED]: zoneState(SHED, 'Shed', { schedule: shown(SHED) }) }),
     },
     config: { time_zone: 'UTC' },
-    services: { ramses_cc: pulls ? { pull_zone_schedule: {} } : {} },
     devices: {},
     entities: {},
     user: { is_admin: false },
@@ -308,7 +301,7 @@ const makeHouse = async ({
       const id = data.entity_id;
       house.calls.push([`${domain}.${service}`, data]);
       if (house.fail[service]) throw new Error(house.fail[service]);
-      if (/^(get|pull)_/.test(service)) {
+      if (/^get_/.test(service)) {
         show(id, { schedule: controller[id] });
         return response ? { response: { [id]: { schedule: controller[id] } } } : {};
       }
@@ -343,7 +336,7 @@ const makeHouse = async ({
   house.click = (selector) => click(root, selector);
   house.window = () => card._schedules._host?.shadowRoot;
   house.press = (selector) => click(house.window(), selector);
-  house.sent = () => house.calls.filter(([name]) => /\.(set|push)_/.test(name));
+  house.sent = () => house.calls.filter(([name]) => /\.set_/.test(name));
   house.week = (id) => readSchedule(controller[id]);
   return house;
 };
@@ -443,9 +436,9 @@ describe('The card', () => {
 
     await house.click('[data-sch="read"]');
     expect(house.calls).toEqual([
-      ['ramses_cc.pull_zone_schedule', { entity_id: HALL, force_io: false }],
-      ['ramses_cc.pull_zone_schedule', { entity_id: ATTIC, force_io: false }],
-      ['ramses_cc.pull_dhw_schedule', { entity_id: WATER, force_io: false }],
+      ['ramses_cc.get_zone_schedule', { entity_id: HALL, force_io: false }],
+      ['ramses_cc.get_zone_schedule', { entity_id: ATTIC, force_io: false }],
+      ['ramses_cc.get_dhw_schedule', { entity_id: WATER, force_io: false }],
     ]);
     expect(house.root.querySelectorAll('.house-row .band > span')).not.toHaveLength(0);
 
@@ -454,23 +447,6 @@ describe('The card', () => {
     await house.click('[data-sch="read"]');
     expect(house.calls.at(-1)[1].force_io).toBe(false);
     expect(text(house.root, '.sch-next')).toContain('19');
-  });
-
-  test('uses the older actions when ramses_cc has no others', async () => {
-    await open({ known: false, pulls: false });
-    await house.click('[data-sch="read"]');
-    expect(house.calls.at(-1)).toEqual([
-      'ramses_cc.get_dhw_schedule',
-      { entity_id: WATER, force_io: false },
-    ]);
-    // These do not notice a change, so all of it is read anew.
-    await house.click('[data-sch="read"]');
-    expect(house.calls.at(-1)[1].force_io).toBe(true);
-
-    await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
-    await house.press('[data-sch="warm"][data-arg="0.5"]');
-    await house.press('[data-sch="send"]');
-    expect(house.sent().map(([name]) => name)).toEqual(['ramses_cc.set_zone_schedule']);
   });
 
   test('has no less for a zone or hot water whose mode is not known yet', async () => {
@@ -586,7 +562,7 @@ describe('The card', () => {
     expect(house.root.querySelector('.sch-zone')).toBeNull();
     await house.click('[data-sch="show"]');
     expect(text(house.root, '[data-sch="read"]')).toBe('Read the schedules');
-    house.fail.pull_dhw_schedule = 'timed out';
+    house.fail.get_dhw_schedule = 'timed out';
     await house.click('[data-sch="read"]');
     expect([...house.root.querySelectorAll('.sch-zone')].map((e) => e.dataset.arg)).toEqual([
       HALL,
@@ -596,7 +572,7 @@ describe('The card', () => {
 
   test('says which schedules could not be read', async () => {
     await open({ known: false });
-    house.fail.pull_dhw_schedule = 'timed out';
+    house.fail.get_dhw_schedule = 'timed out';
     await house.click('[data-sch="read"]');
     expect(text(house.root, '.sch-bad')).toBe('Could not read: Hot water (timed out)');
     expect(text(house.root, '.house-row em')).toBe('not read');
@@ -609,7 +585,7 @@ describe('The card', () => {
 
   test('leaves what was said after that', async () => {
     await open({ known: false });
-    house.fail = { pull_dhw_schedule: 'timed out', set_zone_mode: 'no answer' };
+    house.fail = { get_dhw_schedule: 'timed out', set_zone_mode: 'no answer' };
     await house.click('[data-sch="read"]');
     await house.click('[data-sch="set"]');
     await house.click('[data-sch="hold"]');
@@ -679,7 +655,7 @@ describe('The window of a zone', () => {
     const changed = WORK.map(([m, v], i) => [m, i ? v : 21.5]);
     expect(house.sent()).toEqual([
       [
-        'ramses_cc.push_zone_schedule',
+        'ramses_cc.set_zone_schedule',
         { entity_id: HALL, schedule: schedule(changed, { 5: REST, 6: REST }) },
       ],
     ]);
@@ -989,7 +965,7 @@ describe('The window of a zone', () => {
       house.controller[HALL] = OTHER;
       await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
       expect(house.calls).toEqual([
-        ['ramses_cc.pull_zone_schedule', { entity_id: HALL, force_io: false }],
+        ['ramses_cc.get_zone_schedule', { entity_id: HALL, force_io: false }],
       ]);
       expect(text(house.window(), '[data-part="note"]')).toMatch(/^Somebody else changed/);
       expect(house.window().querySelectorAll('.grip')).toHaveLength(1);
@@ -1018,7 +994,7 @@ describe('The window of a zone', () => {
 
     test('can still be edited when that could not be checked', async () => {
       await open();
-      house.fail.pull_zone_schedule = 'timed out';
+      house.fail.get_zone_schedule = 'timed out';
       await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
       expect(text(house.window(), '.ed-head')).not.toContain('checking');
       expect(house.window().querySelectorAll('.grip')).toHaveLength(4);
@@ -1033,7 +1009,7 @@ describe('The window of a zone', () => {
   test('keeps what could not be sent', async () => {
     await editHall();
     await house.press('[data-sch="warm"][data-arg="0.5"]');
-    house.fail.push_zone_schedule = 'rejected';
+    house.fail.set_zone_schedule = 'rejected';
     await house.press('[data-sch="send"]');
     expect(text(house.window(), '.sch-bad')).toBe('Hall: not sent. rejected');
     expect(text(house.window(), '.sch-bar')).toContain('Not sent yet: Hall');
@@ -1045,7 +1021,7 @@ describe('The window of a zone', () => {
   test('reads a schedule that is not known yet', async () => {
     // Only the attic was read: the hall is the zone before it.
     await open({ known: false, attic: { schedule: ATTIC_WEEK } });
-    house.fail.pull_zone_schedule = 'timed out';
+    house.fail.get_zone_schedule = 'timed out';
     await house.click('[data-sch="open"]');
     await house.press('[data-sch="zone"][data-arg="-1"]');
     expect(text(house.window(), '.sch-bad')).toBe('Could not read Hall. timed out');
