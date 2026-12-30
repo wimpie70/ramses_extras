@@ -15,7 +15,6 @@ import {
   FAN_CONFIGURATION_SECTION,
   FanConfigurationFlow,
   fieldOf,
-  isConfirmationStep,
   OPEN_SETTINGS_EVENT,
   optionsOf,
 } from "./fan-configuration-flow.js";
