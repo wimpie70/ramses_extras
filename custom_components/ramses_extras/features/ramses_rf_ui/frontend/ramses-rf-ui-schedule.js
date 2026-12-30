@@ -40,7 +40,7 @@ const CC = "ramses_cc";
 /** The temperatures at the bottom and the top of the chart. */
 const [LOW, HIGH] = [8, 27];
 const FOLLOW = "follow_schedule";
-/** Whether the schedules are shown, kept in this browser. */
+/** Whether the schedules at the top are shown, kept in this browser. */
 const SHOWN_KEY = "ramses_extras.show_schedules";
 
 const text = (value) =>
@@ -183,6 +183,8 @@ export class Schedules {
   /** The time that is looked at: `{day, minute, live}`. */
   _at() {
     const now = this._now();
+    // Folded, there is no other time to look at.
+    if (!shared.shown) return { ...now, live: true };
     const live = this._day === null && this._minute === null;
     return {
       day: this._day ?? now.day,
@@ -203,16 +205,8 @@ export class Schedules {
     return live ? "Now" : `${DAYS[day].slice(0, 3)} ${clock(minute)}`;
   }
 
-  /** At the top of the card: show the schedules, or not. */
-  top() {
-    if (!this._places.size) return "";
-    return `<label class="sch-top"><input type="checkbox"
-        data-sch="show" ${shared.shown ? "checked" : ""}>Show schedules</label>`;
-  }
-
-  /** The day of all zones of a controller under each other. */
+  /** The day of all zones of a controller under each other, or folded. */
   house(sys) {
-    if (!shared.shown) return "";
     const places = [...this._places.values()].filter((p) => p.system === sys.id);
     if (!places.length) return "";
     const { day, live } = this._at();
@@ -226,14 +220,20 @@ export class Schedules {
         title: "Ask the controller for the schedules over the radio, which takes a while",
       },
     );
+    const title = `<button type="button" class="sch-chip sch-fold ${shared.shown ? "on" : ""}"
+        data-sch="show" aria-expanded="${shared.shown}">Schedules</button>`;
+    if (!shared.shown)
+      return `<div class="house folded"><div class="house-head">
+          ${title}<span class="spacer"></span>${read}
+        </div></div>`;
     if (!known.length)
       return `<div class="house"><div class="house-head">
-          <b>Schedules</b>
+          ${title}
           <span class="muted">Not read from the controller yet.</span>${read}
         </div></div>`;
     return `<div class="house">
         <div class="house-head">
-          <b>Schedules</b>
+          ${title}
           ${button("now", live ? "Now" : "Back to now", { on: live })}
           <span class="spacer"></span>
           <span class="house-days">${DAYS.map((name, d) =>
@@ -258,8 +258,8 @@ export class Schedules {
           <div class="house-row"><span></span><span class="hours">${[0, 6, 12, 18, 24]
             .map((h) => `<i>${h}</i>`)
             .join("")}</span></div>
-          <div class="house-head-line"><b style="left:${this._headLeft()}%"></b><span
-            class="house-clock" style="left:${this._headLeft()}%;translate:-${this._headLeft()}%">${this._clockText()}</span></div>
+          <div class="house-head-line" style="--at:${this._headLeft()}%"><b></b><span
+            class="house-clock ${live ? "live" : ""}">${this._clockText()}</span></div>
         </div>
       </div>`;
   }
@@ -318,20 +318,17 @@ export class Schedules {
     return place && this._setting?.id === place.id ? this._settingBox(place) : "";
   }
 
-  /** Under the name of a zone: its day, and what comes next. */
+  /** Under the name of a zone: its day, and what comes next, once it is read. */
   zone(state) {
     const place = this._places.get(state?.entity_id);
-    if (!place || !shared.shown) return "";
-    const week = this._week(place.id);
+    const week = place && this._week(place.id);
+    if (!week) return "";
     const { day } = this._at();
     return `<button type="button" class="sch-zone" data-sch="open"
         data-arg="${esc(place.id)}" title="Change the schedule"
-        aria-label="Schedule of ${esc(place.name)}">${
-          week
-            ? `<span class="band">${band(week, day)}<b class="sch-now" style="left:${this._headLeft()}%"></b></span>
-               <span class="sch-next">${this._nextText(place, week)}</span>`
-            : '<span class="sch-next">Schedule: not read yet</span>'
-        }</button>`;
+        aria-label="Schedule of ${esc(place.name)}"><span class="band">${band(week, day)}<b
+          class="sch-now" style="left:${this._headLeft()}%"></b></span>
+        <span class="sch-next">${this._nextText(place, week)}</span></button>`;
   }
 
   /** What is not sent yet, what goes on, and what went wrong. */
@@ -432,10 +429,11 @@ export class Schedules {
     const left = `${this._headLeft()}%`;
     const set = (selector, change) =>
       this._root.querySelectorAll(selector).forEach(change);
-    set(".house-head-line b, .sch-now", (el) => (el.style.left = left));
+    set(".sch-now", (el) => (el.style.left = left));
+    set(".house-head-line", (el) => el.style.setProperty("--at", left));
     set(".house-clock", (el) => {
       el.textContent = this._clockText();
-      Object.assign(el.style, { left, translate: `-${left}` });
+      el.classList.remove("live");
     });
     set(".sch-zone", (el) => {
       const place = this._places.get(el.dataset.arg);
@@ -519,7 +517,6 @@ export class Schedules {
     } catch {
       // Then only until the page is loaded again.
     }
-    // Without its line, there is no other time to look at.
     if (!on) this._day = this._minute = null;
   }
 
@@ -562,6 +559,17 @@ export class Schedules {
 
   _fail(message) {
     shared.message = { text: message, bad: true };
+  }
+
+  /** Say what could not be read, for a while: nothing is lost by it. */
+  _notRead(message) {
+    this._fail(message);
+    const said = shared.message;
+    setTimeout(() => {
+      if (shared.message !== said) return;
+      shared.message = null;
+      this._refresh(true);
+    }, 10000);
   }
 
   // ---- The controller ----------------------------------------------------
@@ -616,7 +624,7 @@ export class Schedules {
       }
     }
     shared.busy = "";
-    if (failed.length) this._fail(`Could not read: ${failed.join(", ")}`);
+    if (failed.length) this._notRead(`Could not read: ${failed.join(", ")}`);
     this._refresh(true);
   }
 
@@ -770,7 +778,7 @@ export class Schedules {
       if (this._editor?.id === id)
         this._editor.days = alike(this._week(id), this._at().day);
     } catch (err) {
-      this._fail(`Could not read ${name}. ${errorText(err)}`);
+      this._notRead(`Could not read ${name}. ${errorText(err)}`);
     }
     shared.busy = "";
     this._refresh(true);
@@ -1289,11 +1297,6 @@ export const SCHEDULE_STYLE = `
     border: 1px solid var(--primary-color); border-radius: 10px;
     background: var(--card-background-color); font-size: 14px;
   }
-  .sch-top {
-    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-    min-height: 36px; font-size: 14px; cursor: pointer;
-  }
-  .sch-top input { width: 18px; height: 18px; margin: 0; }
   .sch-ask {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
     justify-content: center; flex: 1 1 100%;
@@ -1306,12 +1309,20 @@ export const SCHEDULE_STYLE = `
     border-top: 1px solid var(--divider-color);
   }
   .house-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-  .house-head > b { font-size: 16px; font-weight: 500; }
+  .folded .house-head {
+    padding: 6px 8px; border: 1px solid var(--divider-color); border-radius: 10px;
+  }
+  .sch-fold { font-size: 15px; font-weight: 500; }
+  .sch-fold::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 10px 1px 2px;
+    border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+  }
+  .sch-fold.on::before { margin-bottom: 4px; transform: rotate(45deg); }
   .house-days { display: flex; gap: 4px; }
   .sch-day { width: 42px; height: 36px; padding: 0; border-radius: 6px; }
   .sch-day i { font-style: normal; }
   .house-rows {
-    position: relative; margin-top: 8px; padding-top: 30px; cursor: ew-resize;
+    position: relative; margin-top: 8px; padding: 30px 16px 0 0; cursor: ew-resize;
     touch-action: pan-y; user-select: none; --names: 110px;
   }
   .house-row { display: flex; align-items: center; height: 30px; }
@@ -1327,18 +1338,21 @@ export const SCHEDULE_STYLE = `
   }
   .hours i { font-style: normal; }
   .house-head-line {
-    position: absolute; inset: 0 0 26px var(--names); pointer-events: none;
+    position: absolute; inset: 0 16px 26px var(--names); pointer-events: none;
   }
   .house-head-line b, .sch-now {
     position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
     background: var(--primary-text-color);
   }
-  /* Moved back by its place on the line: it stays on the line, and in the card. */
+  .house-head-line b { left: var(--at); }
+  /* In the middle of the line, but for the end of the day: it stays in the card. */
   .house-clock {
-    position: absolute; top: 0; padding: 0 10px; border-radius: 12px;
+    position: absolute; top: 0; left: min(var(--at), 100% - 18px);
+    transform: translateX(-50%); padding: 0 10px; border-radius: 12px;
     background: var(--primary-text-color); color: var(--card-background-color);
     font-size: 13px; font-weight: 600; line-height: 24px; white-space: nowrap;
   }
+  .house-clock.live { left: min(var(--at), 100% - 4px); }
   .zone-temps .sch-target {
     min-height: 36px; padding: 0 10px; border-radius: 18px; font-size: 15px;
     color: var(--secondary-text-color);

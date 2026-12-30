@@ -390,9 +390,8 @@ describe('The card', () => {
   test('has the time on the line, also when that is dragged', async () => {
     await open();
     const clockIs = () => {
-      const [line, label] = house.root.querySelector('.house-head-line').children;
-      expect(label.style.left).toBe(line.style.left);
-      return [label.textContent, label.style.left];
+      const line = house.root.querySelector('.house-head-line');
+      return [text(line, '.house-clock'), line.style.getPropertyValue('--at')];
     };
     expect(clockIs()[0]).toBe('Now');
     const rows = house.root.querySelector('[data-scrub]');
@@ -481,24 +480,40 @@ describe('The card', () => {
     expect(box.compareDocumentPosition(house.root.querySelector('.zone-temps'))).toBe(2);
   });
 
-  test('can hide the schedules, and keeps the setpoints', async () => {
+  test('folds the schedules at the top, not those of the zones', async () => {
     await open();
-    const tick = () => house.root.querySelector('[data-sch="show"]');
-    expect(tick().checked).toBe(true);
+    const title = () => house.root.querySelector('[data-sch="show"]');
+    const next = 'Next 22:30 → 16.5°';
+    expect(text(house.root, '[data-sch="show"]')).toBe('Schedules');
+    expect(title().getAttribute('aria-expanded')).toBe('true');
     await house.click('[data-sch="day"][data-arg="6"]');
 
     await house.click('[data-sch="show"]');
-    expect(tick().checked).toBe(false);
-    expect(house.root.querySelector('.house')).toBeNull();
-    expect(house.root.querySelector('.sch-zone')).toBeNull();
-    expect(house.root.querySelectorAll('[data-sch="set"]')).toHaveLength(3);
-    expect(text(house.root, '.sch-top')).toBe('Show schedules');
+    expect(title().getAttribute('aria-expanded')).toBe('false');
+    expect(house.root.querySelector('.house-rows, [data-sch="day"], [data-sch="now"]')).toBeNull();
+    expect(text(house.root, '[data-sch="read"]')).toBe('Read again');
+    // The zones stay, and are at the time it is now.
+    expect(house.root.querySelectorAll('.sch-zone')).toHaveLength(3);
+    expect(text(house.root, '.sch-next')).toBe(next);
     expect(localStorage.getItem('ramses_extras.show_schedules')).toBe('0');
 
     await house.click('[data-sch="show"]');
     expect(house.root.querySelectorAll('.house-name')).toHaveLength(3);
-    expect(house.root.querySelectorAll('.sch-zone')).toHaveLength(3);
+    expect(text(house.root, '.sch-next')).toBe(next);
     expect(localStorage.getItem('ramses_extras.show_schedules')).toBe('1');
+  });
+
+  test('has no schedule in a zone that was never read', async () => {
+    await open({ known: false });
+    expect(house.root.querySelector('.sch-zone')).toBeNull();
+    await house.click('[data-sch="show"]');
+    expect(text(house.root, '[data-sch="read"]')).toBe('Read the schedules');
+    house.fail.pull_dhw_schedule = 'timed out';
+    await house.click('[data-sch="read"]');
+    expect([...house.root.querySelectorAll('.sch-zone')].map((e) => e.dataset.arg)).toEqual([
+      HALL,
+      ATTIC,
+    ]);
   });
 
   test('says which schedules could not be read', async () => {
@@ -507,6 +522,21 @@ describe('The card', () => {
     await house.click('[data-sch="read"]');
     expect(text(house.root, '.sch-bad')).toBe('Could not read: Hot water (timed out)');
     expect(text(house.root, '.house-row em')).toBe('not read');
+
+    await jest.advanceTimersByTimeAsync(9900);
+    expect(house.root.querySelector('.sch-bad')).not.toBeNull();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(house.root.querySelector('.sch-bar')).toBeNull();
+  });
+
+  test('leaves what was said after that', async () => {
+    await open({ known: false });
+    house.fail = { pull_dhw_schedule: 'timed out', set_zone_mode: 'no answer' };
+    await house.click('[data-sch="read"]');
+    await house.click('[data-sch="set"]');
+    await house.click('[data-sch="hold"]');
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(text(house.root, '.sch-bad')).toBe('Hall: could not be set. no answer');
   });
 
   test('can leave them out', async () => {
@@ -810,15 +840,18 @@ describe('The window of a zone', () => {
   });
 
   test('reads a schedule that is not known yet', async () => {
-    await open({ known: false });
+    // Only the attic was read: the hall is the zone before it.
+    await open({ known: false, attic: { schedule: ATTIC_WEEK } });
     house.fail.pull_zone_schedule = 'timed out';
     await house.click('[data-sch="open"]');
+    await house.press('[data-sch="zone"][data-arg="-1"]');
     expect(text(house.window(), '.sch-bad')).toBe('Could not read Hall. timed out');
     expect(text(house.window(), '.chart')).toBe('No schedule read.');
     await house.press('[data-sch="close"]');
 
     house.fail = {};
     await house.click('[data-sch="open"]');
+    await house.press('[data-sch="zone"][data-arg="-1"]');
     expect(title()).toBe('Weekdays');
     expect(house.window().querySelectorAll('.grip')).toHaveLength(4);
   });
@@ -911,6 +944,16 @@ describe('The cards of two tabs of a dashboard', () => {
     expect(house.calls).toHaveLength(3);
     expect(other.root.querySelector('.sch-bar')).toBeNull();
     expect(other.root.querySelector('[data-sch="read"]').disabled).toBe(false);
+  });
+
+  test('both fold, and are at the time it is now then', async () => {
+    await open();
+    other = await secondCard();
+    await house.click('[data-sch="day"][data-arg="6"]');
+    expect(text(house.root, '.sch-next')).toBe('Sun 16:40: 21.0°');
+    other.root.querySelector('[data-sch="show"]').click();
+    expect(house.root.querySelector('.house-rows')).toBeNull();
+    expect(text(house.root, '.sch-next')).toBe('Next 22:30 → 16.5°');
   });
 
   test('a read goes on when its tab is left, which is not drawn anymore', async () => {

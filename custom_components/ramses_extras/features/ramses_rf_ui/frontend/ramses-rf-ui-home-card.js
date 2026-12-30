@@ -222,7 +222,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
         )
       : "";
     const note = this._wait.waiting ? RELOAD_NOTE : "";
-    const html = `<ha-card>${title}<div class="content">${note}${schedules?.top() ?? ""}${schedules?.bar() ?? ""}${body}</div></ha-card>`;
+    const html = `<ha-card>${title}<div class="content">${note}${schedules?.bar() ?? ""}${body}</div></ha-card>`;
     const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
     this._lights.update(this._hass);
     schedules?.bind(this.shadowRoot);

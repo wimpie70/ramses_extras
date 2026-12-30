@@ -1282,10 +1282,10 @@ temperature, with a line marked **Now**:
 - drag the line to another time, which it shows. Each zone then says what its schedule has at that
   time. **Back to now**, next to the title, returns.
 
-The tick **Show schedules** at the top of the card hides all schedules, also those of the zones,
-in this browser only.
+A press on **Schedules** folds this part, and another one opens it again, in this browser only. The
+zones keep their own schedule.
 
-Each zone also has a bar under its name with its own day, and what comes next: _Next 22:30 → 16.5°_.
+Once its schedule was read, each zone also has a bar under its name with its own day, and what comes next: _Next 22:30 → 16.5°_.
 It says _In the schedule_ instead while the zone does not follow its schedule.
 
 **Changing one.** Tap the bar of a zone:
