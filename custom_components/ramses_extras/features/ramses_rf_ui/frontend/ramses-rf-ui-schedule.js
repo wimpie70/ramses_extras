@@ -40,6 +40,8 @@ const CC = "ramses_cc";
 /** The temperatures at the bottom and the top of the chart. */
 const [LOW, HIGH] = [8, 27];
 const FOLLOW = "follow_schedule";
+/** How often schedules are read again by themselves, while they are shown. */
+const READ_AGAIN_MS = 60 * 60 * 1000;
 /** The controllers with their schedules folded, kept in this browser. */
 const FOLDED_KEY = "ramses_extras.schedules_folded";
 
@@ -137,6 +139,8 @@ export const shared = {
   folded: readFolded(),
   busy: "",
   message: null, // {text, bad}
+  readAt: {}, // When each was read last, or tried to, by entity.
+  reading: null, // A read that nobody asked for: a promise, while it goes on.
 };
 
 export class Schedules {
@@ -179,6 +183,10 @@ export class Schedules {
           min: Number(state.attributes?.min_temp ?? 5),
           max: Number(state.attributes?.max_temp ?? 35),
           onOff,
+          // ramses_cc does not read the schedule of a zone without a TRV.
+          readable:
+            onOff || (node.devices ?? []).some((d) => d.id.startsWith("04:")),
+          gone: state.state === "unavailable",
         });
       };
       for (const zone of sys.zones) add(zone, zone.name, false);
@@ -187,6 +195,7 @@ export class Schedules {
     for (const place of this._places.values())
       shared.places.set(place.id, place);
     if (this._editor) this._drawEditor();
+    this._readByItself();
   }
 
   /** The week in the controller, as far as known. */
@@ -234,12 +243,13 @@ export class Schedules {
     const { day, live } = this._at(sys.id);
     const shown = !shared.folded.has(sys.id);
     const known = places.filter((p) => this._week(p.id));
+    const reading = Boolean(shared.reading);
     const read = button(
       "read",
-      known.length ? "Read again" : "Read the schedules",
+      reading ? "Reading…" : known.length ? "Read again" : "Read the schedules",
       {
         arg: sys.id,
-        off: shared.busy,
+        off: shared.busy || reading,
         title: "Ask the controller for the schedules over the radio, which takes a while",
       },
     );
@@ -252,7 +262,11 @@ export class Schedules {
     if (!known.length)
       return `<div class="house" data-house="${esc(sys.id)}"><div class="house-head">
           ${title}
-          <span class="muted">Not read from the controller yet.</span>${read}
+          <span class="muted">${
+            reading
+              ? "Reading the schedules from the controller…"
+              : "Not read from the controller yet."
+          }</span>${read}
         </div></div>`;
     return `<div class="house" data-house="${esc(sys.id)}">
         <div class="house-head">
@@ -274,7 +288,9 @@ export class Schedules {
               const week = this._week(p.id);
               return `<div class="house-row"><span class="house-name">${esc(p.name)}</span>
                 <span class="band">${
-                  week ? band(week, day, true) : "<em>not read</em>"
+                  week
+                    ? band(week, day, true)
+                    : `<em>${p.readable ? "not read" : "not read: no TRV"}</em>`
                 }</span></div>`;
             })
             .join("")}
@@ -617,8 +633,53 @@ export class Schedules {
 
   // ---- The controller ----------------------------------------------------
 
+  /** The schedules on this card that are due to be read by themselves. */
+  _due() {
+    // Not in a tab that is gone or not seen, or while the user is at it.
+    if (
+      document.hidden ||
+      shared.busy ||
+      !shared.cards.has(this) ||
+      [...shared.cards].some((card) => card._editor)
+    )
+      return [];
+    const before = Date.now() - READ_AGAIN_MS;
+    return [...this._places.values()].filter(
+      (p) => p.readable && !p.gone && !(shared.readAt[p.id] > before),
+    );
+  }
+
+  /**
+   * Read the schedules when they are first shown, and again each hour: only
+   * what was changed, ramses_cc finds that out. One at a time for all cards.
+   */
+  async _readByItself() {
+    if (shared.reading || !this._due().length) return;
+    let place;
+    while (!shared.reading && ([place] = this._due()) && place) {
+      const { id } = place;
+      shared.readAt[id] = Date.now();
+      // What could not be read says so on the card, and is tried next hour.
+      shared.reading = Promise.resolve()
+        .then(() => {
+          this._refresh(true);
+          return this._ask(id, false);
+        })
+        .catch(() => {});
+      await shared.reading;
+      shared.reading = null;
+    }
+    this._refresh(true);
+  }
+
   /** Read a schedule; every part of it from the controller when `anew`. */
   async _read(id, anew) {
+    // Not at the same time as one that is read by itself.
+    await shared.reading;
+    return this._ask(id, anew);
+  }
+
+  async _ask(id, anew) {
     const place = shared.places.get(id);
     const was = JSON.stringify(place.raw);
     const known = this._base(id);
@@ -634,6 +695,7 @@ export class Schedules {
     const week = readSchedule(answer?.response?.[id]);
     if (!week) throw new Error("The controller gave no schedule of 7 days.");
     this._keep(id, week, was);
+    shared.readAt[id] = Date.now();
     return week;
   }
 
@@ -644,7 +706,13 @@ export class Schedules {
   }
 
   async _readAll(system) {
-    const places = [...this._places.values()].filter((p) => p.system === system);
+    const places = [...this._places.values()].filter(
+      (p) => p.system === system && p.readable,
+    );
+    if (!places.length) {
+      this._notRead("Nothing to read: no zone has a TRV.");
+      return;
+    }
     const house = places[0].systemName;
     const failed = [];
     shared.message = null;
@@ -665,6 +733,7 @@ export class Schedules {
   /** Send the drafts. The controller takes a zone's whole week at a time. */
   async _send(ids = Object.keys(shared.drafts).filter((id) => !this._clash(id))) {
     const failed = [];
+    const stored = [];
     let sent = 0;
     shared.message = null;
     for (const id of ids) {
@@ -692,12 +761,24 @@ export class Schedules {
             false,
           );
           this._keep(id, week, was);
+          stored.push(id);
         }
         delete shared.drafts[id];
         delete shared.basis[id];
         sent += 1;
       } catch (err) {
         failed.push(`${name}: not sent. ${errorText(err)}`);
+      }
+    }
+    // Show what the controller made of it, not what was sent.
+    for (const id of stored) {
+      shared.busy = `Reading ${shared.places.get(id)?.name ?? id} back…`;
+      this._refresh(true);
+      try {
+        await this._read(id, true);
+      } catch {
+        // It was stored: read it by itself later.
+        delete shared.readAt[id];
       }
     }
     shared.busy = "";

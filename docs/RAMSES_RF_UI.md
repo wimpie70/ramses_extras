@@ -1297,11 +1297,14 @@ the panel, are used by the card too.
 A controller keeps a schedule of 7 days for each zone and for the hot water. The card
 and the dashboard show them, and change them in the controller.
 
-**Reading them.** `ramses_cc` does not read the schedules by itself. Press **Read the
-schedules** under the name of the controller. They come over the radio, one zone after the
-other, which takes a while. After a restart of Home Assistant they may have to be read again. If you
-change a schedule on the controller itself, press **Read again**: only the schedules that were
-changed are read then. Some controllers have no version for the one of the hot water, which is always
+**Reading them.** The card and the dashboard read the schedules when you open them, and again every
+hour as long as they are on the screen, not in a hidden browser tab. They come over the radio, one zone
+after the other, which takes a while the first time. After that, only the schedules that were changed are
+read. While you have the window of a zone open, this waits. If you change a schedule on the controller
+itself and do not want to wait, press **Read again**.
+
+A zone needs a radiator valve (`04:`): without one its schedule is not read, and its row says
+_not read: no TRV_. A schedule that could not be read is tried again an hour later. Some controllers have no version for the one of the hot water, which is always
 read then.
 
 **Schedules** has a row for each zone and the hot water, coloured by
@@ -1357,7 +1360,8 @@ again drops it as well. When you send:
   meantime, nothing is written and you are asked which one you want: **Send mine**, or
   **Keep the other one**. The dashed line is the other one;
 - the whole week of the zone is written. If that fails, you see why, and your change is
-  still there to send again.
+  still there to send again;
+- after that the schedule is read back, so you see what the controller has.
 
 <a href="ramses-rf-ui/schedule-phone.png"><img src="ramses-rf-ui/schedule-phone.png" width="300"/></a>
 

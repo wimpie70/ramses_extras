@@ -27,6 +27,9 @@ const { shared } =
   await import('../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule.js');
 
 const CTL = '01:145038';
+const HOUR = 3600000;
+/** What a zone needs for its schedule to be read. */
+const TRV = { id: '04:000010', role: 'actuator' };
 const [HALL, ATTIC, WATER] = ['climate.hall', 'climate.attic', 'water_heater.stored'];
 
 const clock = (m) =>
@@ -229,8 +232,8 @@ const tree = {
       entities: [],
       devices: [],
       zones: [
-        { id: `${CTL}_00`, index: '00', name: null, entities: [HALL], devices: [] },
-        { id: `${CTL}_01`, index: '01', name: 'Attic', entities: [ATTIC], devices: [] },
+        { id: `${CTL}_00`, index: '00', name: null, entities: [HALL], devices: [TRV] },
+        { id: `${CTL}_01`, index: '01', name: 'Attic', entities: [ATTIC], devices: [TRV] },
       ],
       dhw: { entities: [WATER], devices: [] },
     },
@@ -245,7 +248,7 @@ const ANNEX = {
   id: '01:223344',
   main: false,
   schema_name: 'Annex',
-  zones: [{ id: '01:223344_00', index: '00', name: 'Shed', entities: [SHED], devices: [] }],
+  zones: [{ id: '01:223344_00', index: '00', name: 'Shed', entities: [SHED], devices: [TRV] }],
   dhw: null,
 };
 const zoneState = (entity_id, name, attributes) => ({
@@ -265,8 +268,17 @@ const zoneState = (entity_id, name, attributes) => ({
 /**
  * A Home Assistant with ramses_cc: `controller` has the schedules, that an
  * entity shows after they were read or set. `fail` maps a service to an error.
+ * The schedules were read just now, unless they are `due`.
  */
-const makeHouse = async ({ known = true, config = {}, attic = {}, annex = false } = {}) => {
+const makeHouse = async ({
+  known = true,
+  config = {},
+  attic = {},
+  annex = false,
+  due = false,
+  systems = null,
+} = {}) => {
+  if (!due) for (const id of [HALL, ATTIC, WATER, SHED]) shared.readAt[id] = Date.now();
   const controller = { [HALL]: HALL_WEEK, [ATTIC]: ATTIC_WEEK, [WATER]: WATER_WEEK };
   if (annex) controller[SHED] = HALL_WEEK;
   const shown = (id) => (known ? controller[id] : null);
@@ -296,7 +308,10 @@ const makeHouse = async ({ known = true, config = {}, attic = {}, annex = false 
     devices: {},
     entities: {},
     user: { is_admin: false },
-    callWS: async () => (annex ? { ...tree, systems: [...tree.systems, ANNEX] } : tree),
+    callWS: async () => ({
+      ...tree,
+      systems: systems ?? (annex ? [...tree.systems, ANNEX] : tree.systems),
+    }),
     callService: async (domain, service, data, _target, _notify, response) => {
       const id = data.entity_id;
       house.calls.push([`${domain}.${service}`, data]);
@@ -375,6 +390,8 @@ afterEach(() => {
     folded: new Set(),
     busy: '',
     message: null,
+    readAt: {},
+    reading: null,
   });
   jest.useRealTimers();
 });
@@ -428,7 +445,7 @@ describe('The card', () => {
     expect(house.root.querySelectorAll('.sch-next')[1].textContent).toMatch(/^In the schedule:/);
   });
 
-  test('asks the controller only when the user wants it', async () => {
+  test('asks the controller when the user wants it', async () => {
     await open({ known: false });
     expect(house.root.textContent).toContain('Not read from the controller yet.');
     await jest.advanceTimersByTimeAsync(180000);
@@ -1122,6 +1139,195 @@ describe('The window of a zone', () => {
     expect(document.body.children).toHaveLength(2);
     house.card.disconnectedCallback();
     expect(document.body.children).toHaveLength(1);
+  });
+});
+
+describe('Schedules are read by themselves', () => {
+  const read = () =>
+    house.calls.filter(([name]) => /\.get_/.test(name)).map(([, data]) => data.entity_id);
+  const wait = (ms) => jest.advanceTimersByTimeAsync(ms);
+  /** Read calls that wait until they are answered. */
+  const slow = () => {
+    const waiting = [];
+    const { callService } = house.hass;
+    house.hass.callService = async (...call) => {
+      if (/^get_/.test(call[1])) await new Promise((resolve) => waiting.push(resolve));
+      return callService(...call);
+    };
+    const answer = async () => {
+      waiting.shift()();
+      await wait(10);
+    };
+    return { waiting, answer };
+  };
+  const hide = (hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  };
+  afterEach(() => delete document.hidden);
+
+  test('when they are first shown', async () => {
+    await open({ known: false, due: true });
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+    // Only what was changed, ramses_cc finds that out.
+    for (const [, data] of house.calls) expect(data.force_io).toBe(false);
+    expect(text(house.root, '.sch-next')).toBe('Next 22:30 → 16.5°');
+    expect(text(house.root, '[data-sch="read"]')).toBe('Read again');
+  });
+
+  test('also when the entities have one, that can be old', async () => {
+    await open({ due: true });
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+  });
+
+  test('again each hour, as long as they are shown', async () => {
+    await open({ due: true });
+    house.calls.length = 0;
+    await wait(HOUR - 120000);
+    expect(read()).toEqual([]);
+    house.controller[HALL] = ATTIC_WEEK;
+    await wait(180000);
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+    expect(text(house.root, '.sch-next')).toContain('19');
+
+    house.calls.length = 0;
+    house.card.disconnectedCallback();
+    await wait(3 * HOUR);
+    expect(read()).toEqual([]);
+  });
+
+  test('not in a hidden browser tab, but once it is seen again', async () => {
+    await open({ due: true });
+    house.calls.length = 0;
+    hide(true);
+    await wait(2 * HOUR);
+    expect(read()).toEqual([]);
+    hide(false);
+    await wait(10);
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+  });
+
+  test('no further once the browser tab is hidden', async () => {
+    await open();
+    const { answer, waiting } = slow();
+    shared.readAt = {};
+    await wait(60000);
+    hide(true);
+    await answer();
+    expect(read()).toEqual([HALL]);
+    expect(waiting).toHaveLength(0);
+    hide(false);
+    await wait(10);
+    await answer();
+    await answer();
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+  });
+
+  test('not when the card leaves them out', async () => {
+    await open({ due: true, config: { show_schedules: false } });
+    await wait(2 * HOUR);
+    expect(read()).toEqual([]);
+  });
+
+  test('not of a zone without a TRV, or one that is gone', async () => {
+    const [sys] = tree.systems;
+    const zones = [
+      { ...sys.zones[0], devices: [{ id: '13:000012', role: 'actuator' }] },
+      sys.zones[1],
+    ];
+    await open({ known: false, due: true, systems: [{ ...sys, zones }] });
+    expect(read()).toEqual([ATTIC, WATER]);
+    expect(text(house.root, '.house-row em')).toBe('not read: no TRV');
+    // Not when the user asks for all of them either.
+    await house.click('[data-sch="read"]');
+    expect(read()).toEqual([ATTIC, WATER, ATTIC, WATER]);
+
+    house.calls.length = 0;
+    house.set(ATTIC, { state: 'unavailable' });
+    await wait(HOUR + 60000);
+    expect(read()).toEqual([WATER]);
+  });
+
+  test('once for all cards on the page', async () => {
+    await open({ known: false, due: true });
+    const card = new (customElements.get('ramses-rf-ui-home-card'))();
+    card.shadowRoot = document.createElement('div');
+    card.setConfig({});
+    card.connectedCallback();
+    card.hass = house.hass;
+    await wait(1100);
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+    card.disconnectedCallback();
+  });
+
+  test('one that fails is tried again an hour later, without a message', async () => {
+    await open({ known: false });
+    house.fail.get_zone_schedule = 'timed out';
+    shared.readAt = {};
+    await wait(60000);
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+    expect(house.root.querySelector('.sch-bar')).toBeNull();
+    expect(text(house.root, '.house-row em')).toBe('not read');
+    house.fail = {};
+    await wait(HOUR + 60000);
+    expect(read()).toHaveLength(6);
+    expect(house.root.querySelector('.house-row em')).toBeNull();
+  });
+
+  test('says so, and waits for the window to close', async () => {
+    await open();
+    const { waiting, answer } = slow();
+    shared.readAt = {};
+    house.card.hass = house.hass;
+    await wait(1100);
+    const button = house.root.querySelector('[data-sch="read"]');
+    expect([button.textContent, button.disabled]).toEqual(['Reading…', true]);
+
+    // The window looks for changes too, but not at the same time.
+    await house.click(`[data-sch="open"][data-arg="${ATTIC}"]`);
+    expect(waiting).toHaveLength(1);
+    await answer();
+    await answer();
+    expect(read()).toEqual([HALL, ATTIC]);
+    await wait(60000);
+    expect(read()).toHaveLength(2);
+
+    await house.press('[data-sch="close"]');
+    await wait(60000);
+    await answer();
+    expect(read()).toEqual([HALL, ATTIC, WATER]);
+    expect(text(house.root, '[data-sch="read"]')).toBe('Read again');
+  });
+
+  test('after they were sent, to show what the controller has', async () => {
+    await editHall();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    house.calls.length = 0;
+    await house.press('[data-sch="send"]');
+    expect(house.calls.map(([name, data]) => [name, data.force_io])).toEqual([
+      ['ramses_cc.get_zone_schedule', true],
+      ['ramses_cc.set_zone_schedule', undefined],
+      ['ramses_cc.get_zone_schedule', true],
+    ]);
+    expect(text(house.window(), '.sch-bar')).toContain('Stored in the controller.');
+  });
+
+  test('later, when that did not work: it is stored', async () => {
+    await editHall();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    const { callService } = house.hass;
+    house.hass.callService = async (...call) => {
+      if (call[1] === 'set_zone_schedule') house.fail.get_zone_schedule = 'timed out';
+      return callService(...call);
+    };
+    await house.press('[data-sch="send"]');
+    expect(text(house.window(), '.sch-bar')).toContain('Stored in the controller.');
+    expect(toSend()).toBe(false);
+    house.fail = {};
+    house.calls.length = 0;
+    await house.press('[data-sch="close"]');
+    await wait(60000);
+    expect(read()).toEqual([HALL]);
   });
 });
 

@@ -312,7 +312,9 @@ describe('the mode and the preset of a controller', () => {
       press(list, 'change');
       await jest.advanceTimersByTimeAsync(10);
     }
-    expect(hass.callService.mock.calls).toEqual([
+    // The card also reads the schedules by itself.
+    const calls = hass.callService.mock.calls.filter(([domain]) => domain === 'climate');
+    expect(calls).toEqual([
       ['climate', 'set_hvac_mode', { entity_id: 'climate.ctl', hvac_mode: 'off' }],
       ['climate', 'set_preset_mode', { entity_id: 'climate.ctl', preset_mode: 'away' }],
     ]);

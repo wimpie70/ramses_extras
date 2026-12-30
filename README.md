@@ -552,8 +552,10 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
   keep before anything is sent.
 - A tap on the setpoint of a zone or the hot water changes it until the next change, for 1
   or 3 hours, or for good, or goes back to the schedule.
-- `ramses_cc` does not read schedules by itself: press **Read the schedules** once. It goes
-  over the radio and takes a while. **Read again** only reads what was changed. A
+- The schedules are read when the card or dashboard is opened, again every hour while it is
+  shown, and after a change is sent. That goes over the radio: the first time takes a while,
+  after that only what was changed is read. **Read again** does it at once. A zone without a
+  radiator valve (`04:`) is not read. A
   controller that does not answer the gateway about schedules needs a `ramses_cc` with
   the fix for that.
 
