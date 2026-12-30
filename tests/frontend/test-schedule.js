@@ -238,6 +238,16 @@ const tree = {
   gateways: [],
   other_devices: [],
 };
+// A second controller, with a zone that has the week of the hall.
+const SHED = 'climate.shed';
+const ANNEX = {
+  ...tree.systems[0],
+  id: '01:223344',
+  main: false,
+  schema_name: 'Annex',
+  zones: [{ id: '01:223344_00', index: '00', name: 'Shed', entities: [SHED], devices: [] }],
+  dhw: null,
+};
 const zoneState = (entity_id, name, attributes) => ({
   entity_id,
   state: 'heat',
@@ -256,8 +266,15 @@ const zoneState = (entity_id, name, attributes) => ({
  * A Home Assistant with ramses_cc: `controller` has the schedules, that an
  * entity shows after they were read or set. `fail` maps a service to an error.
  */
-const makeHouse = async ({ known = true, config = {}, attic = {}, pulls = true } = {}) => {
+const makeHouse = async ({
+  known = true,
+  config = {},
+  attic = {},
+  pulls = true,
+  annex = false,
+} = {}) => {
   const controller = { [HALL]: HALL_WEEK, [ATTIC]: ATTIC_WEEK, [WATER]: WATER_WEEK };
+  if (annex) controller[SHED] = HALL_WEEK;
   const shown = (id) => (known ? controller[id] : null);
   const house = { controller, fail: {}, calls: [] };
   const show = (id, attributes) => {
@@ -279,13 +296,14 @@ const makeHouse = async ({ known = true, config = {}, attic = {}, pulls = true }
         ...zoneState(WATER, 'Hot water', { schedule: shown(WATER) }),
         state: 'auto',
       },
+      ...(annex && { [SHED]: zoneState(SHED, 'Shed', { schedule: shown(SHED) }) }),
     },
     config: { time_zone: 'UTC' },
     services: { ramses_cc: pulls ? { pull_zone_schedule: {} } : {} },
     devices: {},
     entities: {},
     user: { is_admin: false },
-    callWS: async () => tree,
+    callWS: async () => (annex ? { ...tree, systems: [...tree.systems, ANNEX] } : tree),
     callService: async (domain, service, data, _target, _notify, response) => {
       const id = data.entity_id;
       house.calls.push([`${domain}.${service}`, data]);
@@ -337,6 +355,8 @@ const editHall = async (options) => {
   await open(options);
   await house.click(`[data-sch="open"][data-arg="${HALL}"]`);
 };
+/** Whether the window has something that can be sent. */
+const toSend = () => house.window().querySelector('[data-sch="send"]')?.disabled === false;
 const text = (where, selector) =>
   where.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim();
 
@@ -359,7 +379,7 @@ afterEach(() => {
     basis: {},
     past: [],
     got: {},
-    shown: true,
+    folded: new Set(),
     busy: '',
     message: null,
   });
@@ -495,12 +515,70 @@ describe('The card', () => {
     // The zones stay, and are at the time it is now.
     expect(house.root.querySelectorAll('.sch-zone')).toHaveLength(3);
     expect(text(house.root, '.sch-next')).toBe(next);
-    expect(localStorage.getItem('ramses_extras.show_schedules')).toBe('0');
+    expect(JSON.parse(localStorage.getItem('ramses_extras.schedules_folded'))).toEqual([CTL]);
 
     await house.click('[data-sch="show"]');
     expect(house.root.querySelectorAll('.house-name')).toHaveLength(3);
     expect(text(house.root, '.sch-next')).toBe(next);
-    expect(localStorage.getItem('ramses_extras.show_schedules')).toBe('1');
+    expect(JSON.parse(localStorage.getItem('ramses_extras.schedules_folded'))).toEqual([]);
+  });
+
+  describe('with two controllers', () => {
+    const NOW = 'Next 22:30 → 16.5°';
+    const part = (n) => house.root.querySelectorAll('.house')[n];
+    const press = async (n, selector) => {
+      part(n).querySelector(selector).click();
+      await jest.advanceTimersByTimeAsync(10);
+    };
+    /** What the hall, and the shed of the other controller, say. */
+    const zones = () =>
+      [HALL, SHED].map((id) => text(house.root, `.sch-zone[data-arg="${id}"] .sch-next`));
+    const clocks = () => [0, 1].map((n) => text(part(n), '.house-clock'));
+
+    test('moves the line of only one', async () => {
+      await open({ annex: true });
+      const rows = part(1).querySelector('[data-scrub]');
+      rows.querySelector('.house-head-line').getBoundingClientRect = () => ({
+        left: 0,
+        width: 1440,
+      });
+      const at = (type) =>
+        Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
+          clientX: 720,
+          clientY: 0,
+          button: 0,
+          pointerId: 1,
+        });
+      rows.dispatchEvent(at('pointerdown'));
+      rows.dispatchEvent(at('pointermove'));
+      expect(clocks()).toEqual(['Now', 'Wed 12:00']);
+      expect(zones()).toEqual([NOW, 'Wed 12:00: 18.0°']);
+      const nowLeft = house.root.querySelector('.sch-now').style.left;
+      expect(nowLeft).not.toBe('50%');
+      rows.dispatchEvent(at('pointerup'));
+      expect(clocks()).toEqual(['Now', 'Wed 12:00']);
+      expect(zones()).toEqual([NOW, 'Wed 12:00: 18.0°']);
+      expect(house.root.querySelector('.sch-now').style.left).toBe(nowLeft);
+    });
+
+    test('picks a day, goes back to now, and folds only one', async () => {
+      await open({ annex: true });
+      await press(0, '[data-sch="day"][data-arg="6"]');
+      await press(1, '[data-sch="day"][data-arg="5"]');
+      expect(clocks()).toEqual(['Sun 16:40', 'Sat 16:40']);
+      expect(zones()).toEqual(['Sun 16:40: 21.0°', 'Sat 16:40: 21.0°']);
+      await press(1, '[data-sch="now"]');
+      expect(clocks()).toEqual(['Sun 16:40', 'Now']);
+
+      await press(1, '[data-sch="show"]');
+      expect(part(1).querySelector('.house-rows')).toBeNull();
+      expect(text(part(0), '.house-clock')).toBe('Sun 16:40');
+      await press(0, '[data-sch="show"]');
+      expect(zones()).toEqual([NOW, NOW]);
+      await press(1, '[data-sch="show"]');
+      expect(part(0).querySelector('.house-rows')).toBeNull();
+      expect(text(part(1), '.house-clock')).toBe('Now');
+    });
   });
 
   test('has no schedule in a zone that was never read', async () => {
@@ -605,7 +683,7 @@ describe('The window of a zone', () => {
         { entity_id: HALL, schedule: schedule(changed, { 5: REST, 6: REST }) },
       ],
     ]);
-    expect(text(house.window(), '.sch-bar')).toBe('Stored in the controller.');
+    expect(text(house.window(), '.sch-bar')).toMatch(/^Stored in the controller\./);
   });
 
   test('edits one day, and copies it to others without tying them', async () => {
@@ -639,7 +717,7 @@ describe('The window of a zone', () => {
     await house.press('[data-sch="copy"][data-arg="zone"]');
     await house.press(`[data-sch="to-zone"][data-arg="${ATTIC}"]`);
     expect(text(house.window(), '[data-part="note"] .sch-bad')).toBe('Attic only takes 5 to 20°.');
-    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    expect(toSend()).toBe(false);
     // Not to the hot water, that is only on or off.
     expect(house.window().querySelector(`[data-sch="to-zone"][data-arg="${WATER}"]`)).toBeNull();
     house.card.disconnectedCallback();
@@ -717,11 +795,136 @@ describe('The window of a zone', () => {
     expect(house.window().querySelectorAll('.ed-step b')[1].textContent).toBe('21.5°');
     await house.press('[data-sch="undo"]');
     // As in the controller again: nothing to send.
-    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    expect(toSend()).toBe(false);
     await house.press('[data-sch="warm"][data-arg="0.5"]');
     await house.press('[data-sch="discard"]');
-    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    expect(toSend()).toBe(false);
     expect(house.sent()).toEqual([]);
+  });
+
+  test('keeps its buttons when there is nothing to send', async () => {
+    const buttons = () =>
+      [...house.window().querySelectorAll('.sch-actions button')].map((b) => [
+        b.dataset.sch,
+        !b.disabled,
+      ]);
+    const none = [
+      ['undo', false],
+      ['discard', false],
+      ['send', false],
+    ];
+    await editHall();
+    expect(buttons()).toEqual(none);
+    expect(text(house.window(), '.sch-bar')).toMatch(/^Nothing to send\./);
+    for (const back of ['undo', 'discard']) {
+      await house.press('[data-sch="warm"][data-arg="0.5"]');
+      expect(buttons()).toEqual(none.map(([name]) => [name, true]));
+      await house.press(`[data-sch="${back}"]`);
+      expect(buttons()).toEqual(none);
+    }
+    // The card has no such bar without a reason.
+    expect(house.root.querySelector('.sch-bar')).toBeNull();
+  });
+
+  describe('discard leaves nothing of', () => {
+    const TO_ATTIC = `[data-sch="to-zone"][data-arg="${ATTIC}"]`;
+    test.each([
+      ['a warmer part', [], ['[data-sch="warm"][data-arg="0.5"]']],
+      ['a change that was added', [], ['[data-sch="add"]']],
+      ['a change that was removed', [], ['[data-sch="remove"]']],
+      ['a day edited along', [], ['[data-sch="tick"][data-arg="5"]']],
+      [
+        'a copied day',
+        ['[data-sch="copy"][data-arg="day"]'],
+        ['[data-sch="to-day"][data-arg="5"]'],
+      ],
+      ['a copied week', ['[data-sch="copy"][data-arg="zone"]'], [TO_ATTIC]],
+      ['words', [], ['form [type="submit"]']],
+    ])('%s', async (_, before, change) => {
+      await editHall();
+      for (const selector of before) await house.press(selector);
+      const input = house.window().querySelector('input');
+      const drawn = () => [house.window().querySelector('.ed').innerHTML, input.value];
+      const [was, card] = [drawn(), house.root.innerHTML];
+      input.value = '20 all day';
+      for (const selector of change) await house.press(selector);
+      expect(toSend()).toBe(true);
+      await house.press('[data-sch="discard"]');
+      expect(drawn()).toEqual(was);
+      expect(house.root.innerHTML).toBe(card);
+      expect(house.sent()).toEqual([]);
+    });
+  });
+
+  test('takes a copy to a room back when it is unticked', async () => {
+    const tick = `[data-sch="to-zone"][data-arg="${ATTIC}"]`;
+    const ticked = () => house.window().querySelector(tick).getAttribute('aria-checked');
+    await editHall();
+    await house.press('[data-sch="copy"][data-arg="zone"]');
+    expect(ticked()).toBe('false');
+    await house.press(tick);
+    expect(ticked()).toBe('true');
+    expect(text(house.window(), '.sch-bar')).toMatch(/^Not sent yet: Attic/);
+    await house.press(tick);
+    expect(ticked()).toBe('false');
+    expect(toSend()).toBe(false);
+    // Undo takes the tick along.
+    await house.press(tick);
+    await house.press('[data-sch="undo"]');
+    expect(ticked()).toBe('false');
+    // Another program than the room got: that is no copy of this one.
+    await house.press(tick);
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    expect(ticked()).toBe('false');
+    await house.press(tick);
+    await house.press(tick);
+    // What the controller has, not the first copy.
+    expect(text(house.window(), '.sch-bar')).toMatch(/^Not sent yet: Hall ?Undo/);
+  });
+
+  test('gives a room its own changes back when it is unticked', async () => {
+    await open();
+    await house.click(`[data-sch="open"][data-arg="${ATTIC}"]`);
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    const mine = JSON.stringify(shared.drafts[ATTIC]);
+    await house.press('[data-sch="zone"][data-arg="-1"]');
+    await house.press('[data-sch="copy"][data-arg="zone"]');
+    await house.press(`[data-sch="to-zone"][data-arg="${ATTIC}"]`);
+    expect(JSON.stringify(shared.drafts[ATTIC])).not.toBe(mine);
+    await house.press(`[data-sch="to-zone"][data-arg="${ATTIC}"]`);
+    expect(JSON.stringify(shared.drafts[ATTIC])).toBe(mine);
+  });
+
+  test('gives a day its latest changes back when it is unticked', async () => {
+    const saturday = () => shared.drafts[HALL][5][0][1];
+    await editHall();
+    await house.press('[data-sch="copy"][data-arg="day"]');
+    await house.press('[data-sch="to-day"][data-arg="5"]');
+    // Edited after it got the copy: that is what it has before the next one.
+    await house.press('[data-sch="look"][data-arg="5"]');
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    expect(saturday()).toBe(21.5);
+    await house.press('[data-sch="look"][data-arg="0"]');
+    await house.press('[data-sch="to-day"][data-arg="5"]');
+    expect(saturday()).toBe(21);
+    await house.press('[data-sch="to-day"][data-arg="5"]');
+    expect(saturday()).toBe(21.5);
+  });
+
+  test('takes a copy to a day back when it is unticked', async () => {
+    const day = (d) => house.window().querySelector(`[data-sch="to-day"][data-arg="${d}"]`);
+    await editHall();
+    await house.press('[data-sch="look"][data-arg="0"]');
+    await house.press('[data-sch="copy"][data-arg="day"]');
+    // Tuesday has this program in the controller too: nothing to copy.
+    expect([day(1).getAttribute('aria-checked'), day(1).disabled]).toEqual(['true', true]);
+    expect([day(5).getAttribute('aria-checked'), day(5).disabled]).toEqual(['false', false]);
+    await house.press('[data-sch="to-day"][data-arg="5"]');
+    expect(day(5).getAttribute('aria-checked')).toBe('true');
+    expect(shared.drafts[HALL][5]).toEqual(shared.drafts[HALL][0]);
+    await house.press('[data-sch="to-day"][data-arg="5"]');
+    expect(day(5).getAttribute('aria-checked')).toBe('false');
+    expect(toSend()).toBe(false);
   });
 
   describe('when somebody else changed the schedule', () => {
@@ -749,14 +952,14 @@ describe('The window of a zone', () => {
       await house.press('[data-sch="mine"]');
       expect(house.sent()).toHaveLength(1);
       expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
-      expect(text(house.window(), '.sch-bar')).toBe('Stored in the controller.');
+      expect(text(house.window(), '.sch-bar')).toMatch(/^Stored in the controller\./);
     });
 
     test('keeps the other one', async () => {
       await clash();
       await house.press('[data-sch="theirs"]');
       expect(house.sent()).toEqual([]);
-      expect(house.window().querySelector('.sch-bar')).toBeNull();
+      expect(toSend()).toBe(false);
       expect(house.window().querySelectorAll('.grip')).toHaveLength(1);
     });
 
@@ -888,7 +1091,7 @@ describe('The window of a zone', () => {
     ]);
     await house.press('[data-sch="undo"]');
     await house.press('[data-sch="undo"]');
-    expect(house.window().querySelector('.sch-bar')).toBeNull();
+    expect(toSend()).toBe(false);
   });
 
   test('goes away with the card', async () => {

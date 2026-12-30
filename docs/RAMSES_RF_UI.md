@@ -1282,6 +1282,8 @@ temperature, with a line marked **Now**:
 - drag the line to another time, which it shows. Each zone then says what its schedule has at that
   time. **Back to now**, next to the title, returns.
 
+With more controllers, each has its own day and line.
+
 A press on **Schedules** folds this part, and another one opens it again, in this browser only. The
 zones keep their own schedule.
 
@@ -1307,6 +1309,8 @@ It says _In the schedule_ instead while the zone does not follow its schedule.
   The **?** next to it has examples: a tap puts one in the box.
 - **Copy this to other rooms** gives all 7 days to another zone, also of another
   controller. The schedule of that zone has to be read first.
+- **Taking a copy back**: a day or room with the same program is ticked. Press it again and
+  it has what it had before. _(the same)_ means that the controller has it like that already.
 - **‹** and **›** go to the other zones.
 
 When you open a zone, the controller is asked whether somebody else changed its schedule. If so,
@@ -1316,7 +1320,8 @@ The dashed line is what the controller has now. Times go in steps of 10 minutes,
 temperatures in steps of 0.5°, with up to 6 changes a day.
 
 **Sending it.** Nothing goes to the controller until **Send to controller**. Until then the
-card says what is not sent yet, with **Undo** and **Discard**. Loading the page
+card says what is not sent yet, with **Undo** for the last step and **Discard** for everything
+that is not sent, in all rooms. Loading the page
 again drops it as well. When you send:
 
 - the schedule is read from the controller once more first. If somebody else changed it in the

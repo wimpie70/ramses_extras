@@ -40,8 +40,16 @@ const CC = "ramses_cc";
 /** The temperatures at the bottom and the top of the chart. */
 const [LOW, HIGH] = [8, 27];
 const FOLLOW = "follow_schedule";
-/** Whether the schedules at the top are shown, kept in this browser. */
-const SHOWN_KEY = "ramses_extras.show_schedules";
+/** The controllers with their schedules folded, kept in this browser. */
+const FOLDED_KEY = "ramses_extras.schedules_folded";
+
+const readFolded = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(FOLDED_KEY)) ?? []);
+  } catch {
+    return new Set();
+  }
+};
 
 const text = (value) =>
   typeof value === "boolean" ? (value ? "On" : "Off") : fmtTemp(value);
@@ -82,12 +90,25 @@ const band = (week, day, labels = false) =>
     })
     .join("");
 
-const button = (action, label, { arg, on, title, cls = "sch-chip", off } = {}) =>
+const button = (action, label, { arg, on, title, cls = "sch-chip", off, check } = {}) =>
   `<button type="button" class="${cls} ${on ? "on" : ""}" data-sch="${action}" ${
     arg === undefined ? "" : `data-arg="${esc(arg)}"`
   } ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ""} ${
+    check === undefined ? "" : `role="checkbox" aria-checked="${check}"`
+  } ${
     off ? "disabled" : ""
   }>${label}</button>`;
+
+/** Where a program can be copied to: ticked when it is there. */
+const target = (action, arg, label, { on, off, same }) =>
+  button(action, `<i>${on ? "✓" : ""}</i>${label}${same ? " (the same)" : ""}`, {
+    arg,
+    on,
+    check: on,
+    // It has this program in the controller too: nothing to take back.
+    off: off || same,
+    cls: "sch-chip sch-check",
+  });
 
 /** How long a setpoint can be held: the zone modes of ramses_cc. */
 const HOLDS = [
@@ -108,7 +129,7 @@ export const shared = {
   basis: {}, // What each draft was made from.
   past: [],
   got: {}, // Read or sent weeks the entity does not show yet.
-  shown: localStorage.getItem(SHOWN_KEY) !== "0",
+  folded: readFolded(),
   busy: "",
   message: null, // {text, bad}
 };
@@ -122,8 +143,7 @@ export class Schedules {
     this._redrawCard = redraw;
     this._hass = null;
     this._places = new Map();
-    this._day = null; // Another day than today.
-    this._minute = null; // Another time than now.
+    this._times = {}; // Another time than now, by controller: {day, minute}.
     this._setting = null; // {id, value}: the setpoint being picked.
     this._editor = null; // The open window: {id, days, pick, ...}.
     this._host = null;
@@ -180,28 +200,24 @@ export class Schedules {
     return houseNow(this._hass?.config?.time_zone);
   }
 
-  /** The time that is looked at: `{day, minute, live}`. */
-  _at() {
+  /** The time that is looked at of a controller: `{day, minute, live}`. */
+  _at(system) {
     const now = this._now();
+    const other = this._times[system];
     // Folded, there is no other time to look at.
-    if (!shared.shown) return { ...now, live: true };
-    const live = this._day === null && this._minute === null;
-    return {
-      day: this._day ?? now.day,
-      minute: this._minute ?? now.minute,
-      live,
-    };
+    if (!other || shared.folded.has(system)) return { ...now, live: true };
+    return { day: other.day, minute: other.minute ?? now.minute, live: false };
   }
 
   // ---- On the card -------------------------------------------------------
 
-  _headLeft() {
+  _headLeft(system) {
     // In steps, so the card is not drawn anew every minute.
-    return percent(Math.floor(this._at().minute / STEP) * STEP);
+    return percent(Math.floor(this._at(system).minute / STEP) * STEP);
   }
 
-  _clockText() {
-    const { day, minute, live } = this._at();
+  _clockText(system) {
+    const { day, minute, live } = this._at(system);
     return live ? "Now" : `${DAYS[day].slice(0, 3)} ${clock(minute)}`;
   }
 
@@ -209,7 +225,8 @@ export class Schedules {
   house(sys) {
     const places = [...this._places.values()].filter((p) => p.system === sys.id);
     if (!places.length) return "";
-    const { day, live } = this._at();
+    const { day, live } = this._at(sys.id);
+    const shown = !shared.folded.has(sys.id);
     const known = places.filter((p) => this._week(p.id));
     const read = button(
       "read",
@@ -220,18 +237,18 @@ export class Schedules {
         title: "Ask the controller for the schedules over the radio, which takes a while",
       },
     );
-    const title = `<button type="button" class="sch-chip sch-fold ${shared.shown ? "on" : ""}"
-        data-sch="show" aria-expanded="${shared.shown}">Schedules</button>`;
-    if (!shared.shown)
-      return `<div class="house folded"><div class="house-head">
+    const title = `<button type="button" class="sch-chip sch-fold ${shown ? "on" : ""}"
+        data-sch="show" aria-expanded="${shown}">Schedules</button>`;
+    if (!shown)
+      return `<div class="house folded" data-house="${esc(sys.id)}"><div class="house-head">
           ${title}<span class="spacer"></span>${read}
         </div></div>`;
     if (!known.length)
-      return `<div class="house"><div class="house-head">
+      return `<div class="house" data-house="${esc(sys.id)}"><div class="house-head">
           ${title}
           <span class="muted">Not read from the controller yet.</span>${read}
         </div></div>`;
-    return `<div class="house">
+    return `<div class="house" data-house="${esc(sys.id)}">
         <div class="house-head">
           ${title}
           ${button("now", live ? "Now" : "Back to now", { on: live })}
@@ -258,8 +275,8 @@ export class Schedules {
           <div class="house-row"><span></span><span class="hours">${[0, 6, 12, 18, 24]
             .map((h) => `<i>${h}</i>`)
             .join("")}</span></div>
-          <div class="house-head-line" style="--at:${this._headLeft()}%"><b></b><span
-            class="house-clock ${live ? "live" : ""}">${this._clockText()}</span></div>
+          <div class="house-head-line" style="--at:${this._headLeft(sys.id)}%"><b></b><span
+            class="house-clock ${live ? "live" : ""}">${this._clockText(sys.id)}</span></div>
         </div>
       </div>`;
   }
@@ -272,7 +289,7 @@ export class Schedules {
   }
 
   _nextText(place, week) {
-    const { day, minute, live } = this._at();
+    const { day, minute, live } = this._at(place.system);
     if (!live)
       return `${DAYS[day].slice(0, 3)} ${clock(minute)}: ${text(valueAt(week, day, minute))}`;
     const next = nextChange(week, day, minute);
@@ -323,20 +340,25 @@ export class Schedules {
     const place = this._places.get(state?.entity_id);
     const week = place && this._week(place.id);
     if (!week) return "";
-    const { day } = this._at();
+    const { day } = this._at(place.system);
     return `<button type="button" class="sch-zone" data-sch="open"
         data-arg="${esc(place.id)}" title="Change the schedule"
         aria-label="Schedule of ${esc(place.name)}"><span class="band">${band(week, day)}<b
-          class="sch-now" style="left:${this._headLeft()}%"></b></span>
+          class="sch-now" style="left:${this._headLeft(place.system)}%"></b></span>
         <span class="sch-next">${this._nextText(place, week)}</span></button>`;
   }
 
-  /** What is not sent yet, what goes on, and what went wrong. */
-  bar() {
+  /**
+   * What is not sent yet, what goes on, and what went wrong.
+   *
+   * @param {boolean} [stay] Keep the buttons when there is nothing to send:
+   *   in the window, that must not jump while it is used.
+   */
+  bar(stay = false) {
     const drafts = Object.keys(shared.drafts);
     const nameOf = (id) => shared.places.get(id)?.name ?? id;
     const names = drafts.filter((id) => !this._clash(id)).map(nameOf);
-    if (!shared.busy && !drafts.length && !shared.message) return "";
+    if (!stay && !shared.busy && !drafts.length && !shared.message) return "";
     // Which one is right is for the user to say.
     const questions = shared.busy
       ? ""
@@ -356,19 +378,23 @@ export class Schedules {
       shared.message && !shared.busy
         ? `<div class="${shared.message.bad ? "sch-bad" : ""}">${esc(shared.message.text)}</div>`
         : "";
+    const off = Boolean(shared.busy) || !names.length;
     const actions =
-      names.length && !shared.busy
+      !off || (stay && !questions)
         ? `<div class="sch-actions">${button("undo", "Undo", {
-            off: !shared.past.length,
-          })}${button("discard", "Discard")}${button("send", "Send to controller", {
+            off: shared.busy || !shared.past.length,
+          })}${button("discard", "Discard", { off })}${button("send", "Send to controller", {
             cls: "sch-chip sch-send",
+            off,
           })}</div>`
         : "";
     const line = shared.busy
       ? esc(shared.busy)
       : names.length
         ? `Not sent yet: ${esc(names.join(", "))}`
-        : "";
+        : stay && !message && !questions
+          ? "Nothing to send."
+          : "";
     return `<div class="sch-bar" role="status">${message}${questions}${
       line ? `<div>${line}</div>` : ""
     }${actions}</div>`;
@@ -391,10 +417,14 @@ export class Schedules {
   _press(el, root) {
     if (el.disabled) return;
     const { sch, arg } = el.dataset;
-    this._act(sch, arg);
+    const systemOf = (b) => b.closest("[data-house]")?.dataset.house;
+    const system = systemOf(el);
+    this._act(sch, arg, system);
     // The button was drawn anew: keep the keyboard on it.
     const again = [...root.querySelectorAll(`[data-sch="${sch}"]`)];
-    again.find((b) => b.dataset.arg === arg)?.focus?.({ preventScroll: true });
+    again
+      .find((b) => b.dataset.arg === arg && systemOf(b) === system)
+      ?.focus?.({ preventScroll: true });
   }
 
   /** Draw what changed, on the other cards too. */
@@ -410,37 +440,38 @@ export class Schedules {
   _scrub(rows, e) {
     if (e.button) return;
     const line = rows.querySelector(".house-head-line");
+    const { house: system } = rows.closest("[data-house]").dataset;
     this.dragging = true;
     this._follow(rows, e, (at) => {
       const box = line.getBoundingClientRect();
       const part = (at.clientX - box.left) / box.width;
       // Not from the names of the rows.
       if (!(part > -0.03)) return;
-      this._minute = clamp(Math.round((part * DAY) / STEP) * STEP, 0, DAY - STEP);
-      this._day = this._at().day;
-      this._showTime();
+      this._times[system] = {
+        day: this._at(system).day,
+        minute: clamp(Math.round((part * DAY) / STEP) * STEP, 0, DAY - STEP),
+      };
+      this._showTime(rows, system);
     }, () => {
       this.dragging = false;
       this._redrawCard();
     });
   }
 
-  _showTime() {
-    const left = `${this._headLeft()}%`;
-    const set = (selector, change) =>
-      this._root.querySelectorAll(selector).forEach(change);
-    set(".sch-now", (el) => (el.style.left = left));
-    set(".house-head-line", (el) => el.style.setProperty("--at", left));
-    set(".house-clock", (el) => {
-      el.textContent = this._clockText();
-      el.classList.remove("live");
-    });
-    set(".sch-zone", (el) => {
+  /** Show the time of a controller: on its line, and in its zones. */
+  _showTime(rows, system) {
+    const left = `${this._headLeft(system)}%`;
+    rows.querySelector(".house-head-line").style.setProperty("--at", left);
+    const label = rows.querySelector(".house-clock");
+    label.textContent = this._clockText(system);
+    label.classList.remove("live");
+    for (const el of this._root.querySelectorAll(".sch-zone")) {
       const place = this._places.get(el.dataset.arg);
-      const week = place && this._week(place.id);
-      if (week)
-        el.querySelector(".sch-next").textContent = this._nextText(place, week);
-    });
+      const week = place?.system === system && this._week(place.id);
+      if (!week) continue;
+      el.querySelector(".sch-now").style.left = left;
+      el.querySelector(".sch-next").textContent = this._nextText(place, week);
+    }
   }
 
   /** Follow the pointer from a press until it is let go. */
@@ -468,16 +499,18 @@ export class Schedules {
 
   // ---- What the user does ------------------------------------------------
 
-  _act(action, arg) {
+  _act(action, arg, system) {
     // While something is sent, only look around.
     if (shared.busy && !["day", "now", "show", "close", "look", "help", "example"].includes(action)) return;
     const act = {
       day: () => {
-        const today = Number(arg) === this._now().day && this._minute === null;
-        this._day = today ? null : Number(arg);
+        const { minute = null } = this._times[system] ?? {};
+        if (Number(arg) === this._now().day && minute === null)
+          delete this._times[system];
+        else this._times[system] = { day: Number(arg), minute };
       },
-      now: () => (this._day = this._minute = null),
-      show: () => this._show(!shared.shown),
+      now: () => delete this._times[system],
+      show: () => this._fold(system),
       read: () => this._readAll(arg),
       set: () => this._openSetting(arg),
       step: () => (this._setting.value += Number(arg)),
@@ -510,14 +543,17 @@ export class Schedules {
     this._refresh();
   }
 
-  _show(on) {
-    shared.shown = on;
+  /** Fold the schedules of a controller, or open them again. */
+  _fold(system) {
+    if (!shared.folded.delete(system)) {
+      shared.folded.add(system);
+      delete this._times[system];
+    }
     try {
-      localStorage.setItem(SHOWN_KEY, on ? "1" : "0");
+      localStorage.setItem(FOLDED_KEY, JSON.stringify([...shared.folded]));
     } catch {
       // Then only until the page is loaded again.
     }
-    if (!on) this._day = this._minute = null;
   }
 
   _openSetting(id) {
@@ -715,6 +751,8 @@ export class Schedules {
       ...Object.keys(last),
     ]))
       this._setDraft(id, last[id]);
+    if (this._editor) this._editor.before = {};
+    this._sameDays();
   }
 
   _discard() {
@@ -722,6 +760,20 @@ export class Schedules {
     shared.basis = {};
     shared.past = [];
     shared.message = null;
+    if (!this._editor) return;
+    // Nothing in the window is left of it either.
+    Object.assign(this._editor, { pick: 0, note: "", before: {} });
+    this._host.shadowRoot.querySelector("input").value = "";
+    this._sameDays();
+  }
+
+  /** Only days with the same program can be edited together. */
+  _sameDays() {
+    const editor = this._editor;
+    const week = editor && this._week(editor.id);
+    if (!week) return;
+    const [first] = editor.days;
+    editor.days = editor.days.filter((d) => sameWeek(week[d], week[first]));
   }
 
   // ---- The window to change a week ---------------------------------------
@@ -731,14 +783,14 @@ export class Schedules {
     if (!place) return;
     this._setting = null;
     const week = this._week(id);
-    const { day } = this._at();
+    const { day } = this._at(place.system);
     this._editor = {
       id,
       days: week ? alike(week, day) : [day],
       pick: 0,
       note: "",
       copying: null,
-      copied: [],
+      before: {}, // What a day or a room had before it got a copy.
     };
     this._showDialog();
     if (!week) this._readForEditor(id);
@@ -776,7 +828,7 @@ export class Schedules {
     try {
       await this._read(id, false);
       if (this._editor?.id === id)
-        this._editor.days = alike(this._week(id), this._at().day);
+        this._editor.days = alike(this._week(id), this._at(shared.places.get(id)?.system).day);
     } catch (err) {
       this._notRead(`Could not read ${name}. ${errorText(err)}`);
     }
@@ -846,7 +898,7 @@ export class Schedules {
   }
 
   _look(day) {
-    Object.assign(this._editor, { days: [day], pick: 0, note: "", copied: [] });
+    Object.assign(this._editor, { days: [day], pick: 0, note: "" });
     if (this._editor.copying === "zone") this._editor.copying = null;
   }
 
@@ -870,7 +922,10 @@ export class Schedules {
     if (pick === false) return;
     this._editor.pick = pick ?? this._editor.pick;
     this._editor.note = "";
-    for (const day of days) week[day] = copyOf(points);
+    for (const day of days) {
+      week[day] = copyOf(points);
+      delete this._editor.before[day];
+    }
     if (!sameWeek(week, this._week(id))) this._change({ [id]: week });
   }
 
@@ -952,20 +1007,38 @@ export class Schedules {
     const { copying } = this._editor;
     Object.assign(this._editor, {
       copying: copying === what ? null : what,
-      copied: [],
       note: "",
     });
   }
 
+  /** Copy the program to another day, or take that back. */
   _copyDay(day) {
-    const { copied } = this._editor;
-    this._edit(() => null, [day]);
-    this._editor.copied = [...copied, day];
+    const { id, before } = this._editor;
+    const week = copyOf(this._week(id));
+    const points = this._points();
+    this._editor.note = "";
+    if (sameWeek(week[day], points)) {
+      week[day] = before[day] ?? this._base(id)[day];
+      delete before[day];
+    } else {
+      before[day] ??= week[day];
+      week[day] = copyOf(points);
+    }
+    this._change({ [id]: week });
   }
 
+  /** Copy the week to another room, or take that back. */
   _copyWeek(id) {
     const place = this._places.get(id);
     const week = this._week(this._editor.id);
+    const { before } = this._editor;
+    const own = shared.drafts[id];
+    if (own && sameWeek(own, week)) {
+      this._editor.note = "";
+      this._change({ [id]: before[id] });
+      delete before[id];
+      return;
+    }
     const values = week.flat().map(([, value]) => value);
     if (values.some((v) => v < place.min || v > place.max)) {
       this._editor.note = `${place.name} only takes ${place.min} to ${place.max}°.`;
@@ -977,8 +1050,8 @@ export class Schedules {
       return;
     }
     this._editor.note = "";
+    if (!(id in before)) before[id] = own;
     this._change({ [id]: week });
-    this._editor.copied = [...this._editor.copied, id];
   }
 
   _examples() {
@@ -1127,7 +1200,7 @@ export class Schedules {
 
   _drawEditor() {
     const root = this._host?.shadowRoot;
-    const { id, days, pick, note, copying, copied, help, checking } = this._editor;
+    const { id, days, pick, note, copying, help, checking } = this._editor;
     const place = this._places.get(id);
     if (!root) return;
     if (!place) {
@@ -1154,7 +1227,7 @@ export class Schedules {
         ${round("zone", 1, "›", "Next zone")}
         ${button("close", "✕", { title: "Close", cls: "sch-round plain" })}</div>`,
     );
-    fill("bar", this.bar());
+    fill("bar", this.bar(Boolean(this._week(id))));
     root.querySelector(".ed").classList.toggle("unread", !week);
     if (!week) {
       const chart = root.querySelector("[data-chart]");
@@ -1189,9 +1262,9 @@ export class Schedules {
               (name, d) =>
                 days.includes(d)
                   ? ""
-                  : button("to-day", `${copied.includes(d) ? "✓ " : ""}${name}`, {
-                      arg: d,
-                      on: copied.includes(d),
+                  : target("to-day", d, name, {
+                      on: sameWeek(week[d], points),
+                      same: sameWeek(week[d], points) && sameWeek(base?.[d], points),
                       off,
                     }),
             ).join("")}</div>`
@@ -1242,12 +1315,17 @@ export class Schedules {
         copying === "zone" && !place.onOff
           ? `<div class="ed-copy"><small>Give the 7 days of ${esc(place.name)} to:</small>${others
               .map((p) =>
-                button(
+                target(
                   "to-zone",
-                  `${copied.includes(p.id) ? "✓ " : ""}${esc(p.name)}${
+                  p.id,
+                  `${esc(p.name)}${
                     p.system === place.system ? "" : ` (${esc(p.systemName)})`
                   }`,
-                  { arg: p.id, on: copied.includes(p.id), off },
+                  {
+                    on: sameWeek(this._week(p.id), week),
+                    same: sameWeek(this._week(p.id), week) && sameWeek(this._base(p.id), week),
+                    off,
+                  },
                 ),
               )
               .join("")}</div>`
@@ -1458,12 +1536,13 @@ const EDITOR_STYLE = `
     min-height: 36px; padding: 0; border: none; background: none; font: inherit;
     color: inherit; cursor: pointer;
   }
-  .ed-tick i {
+  .sch-check { display: inline-flex; align-items: center; gap: 8px; }
+  .ed-tick i, .sch-check i {
     width: 18px; height: 18px; flex: none; border-radius: 3px; font-style: normal;
     font-size: 13px; line-height: 16px; text-align: center;
     border: 1px solid var(--secondary-text-color);
   }
-  .on > .ed-tick i {
+  .on > .ed-tick i, .sch-check.on i {
     border-color: var(--primary-color); background: var(--primary-color);
     color: var(--text-primary-color, #fff);
   }
