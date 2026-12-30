@@ -13,10 +13,13 @@ It comes as:
   any dashboard;
 - a **dashboard**, _RAMSES RF UI_, built for you with a view per controller.
 
+It also holds the other features of Ramses Extras: the ventilation, the debugger and the
+Device Status Card. See [The other features](#the-other-features).
+
 > The screenshots on this page use made-up demo data: the device ids and
 > names are invented.
 
-<a href="ramses-rf-ui/home-overview.png"><img src="ramses-rf-ui/home-overview.png" width="900"/></a>
+<a href="ramses-rf-ui/extras-all.png"><img src="ramses-rf-ui/extras-all.png" width="900" alt="The overview of the panel: a box for Devices, Heating, Ventilation and Debugger, with the gateways above and the tabs under them"/></a>
 
 ## Contents
 
@@ -26,6 +29,7 @@ It comes as:
   - [The components](#the-components)
   - [The gateways](#the-gateways)
   - [On a phone or a tablet](#on-a-phone-or-a-tablet)
+- [The other features](#the-other-features)
 - [Heating](#heating)
   - [Choosing a controller](#choosing-a-controller)
   - [The controller card](#the-controller-card)
@@ -309,6 +313,31 @@ tabs.
 | <a href="ramses-rf-ui/extras-phone.png"><img src="ramses-rf-ui/extras-phone.png" width="240" alt="The boxes under each other on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-two.png"><img src="ramses-rf-ui/extras-phone-two.png" width="240" alt="The boxes in two columns on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-three.png"><img src="ramses-rf-ui/extras-phone-three.png" width="240" alt="The boxes in three columns on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-heating.png"><img src="ramses-rf-ui/extras-phone-heating.png" width="240" alt="The Heating component on a phone, with an arrow back"/></a> | <a href="ramses-rf-ui/extras-phone-gateways.png"><img src="ramses-rf-ui/extras-phone-gateways.png" width="240" alt="The page of the gateways on a phone, with all that can be done with them"/></a> | <a href="ramses-rf-ui/settings-phone-list.png"><img src="ramses-rf-ui/settings-phone-list.png" width="240" alt="The settings on a phone"/></a> |
 
 ---
+
+## The other features
+
+Besides the heating, the panel holds these features. Each one is off until you turn it on.
+Then its box or tab is there, and its settings are in [Settings](#settings). The README of
+Ramses Extras has the details of each.
+
+- **HVAC Fan Card**: the card of the ventilation: fan speed, timer and bypass controls, an
+  airflow diagram, and the temperature, humidity, efficiency and CO₂ of the system. The
+  **Ventilation** tab shows it for each fan.
+- **Humidity Control**: ventilates by the absolute humidity, indoors against outdoors, to
+  dry the air. It has thresholds and a dehumidification switch.
+- **CO₂ Control**: ventilates by the CO₂ of each zone. It has priority over Humidity Control,
+  for the air quality.
+- **Temp Control**: opens the bypass for free cooling when it is warmer indoors than
+  outdoors, and closes it to keep the warmth in when it is cold indoors. Pressing a button
+  of the fan card by hand turns it off.
+- **FAN Configuration**: the sensor that each of the features above reads, for the indoor and
+  outdoor temperature, humidity, CO₂ and absolute humidity.
+- **Ramses Debugger**: see [The components](#the-components).
+- **Ramses Device Status Card**: a fleet overview of all RAMSES devices, with their online
+  status and signal per gateway. It is a card for dashboards only: its box on the overview
+  says so, and there is nothing to set in the panel.
+
+The **Ventilation** tab and box are there when there is a fan.
 
 ## Heating
 
