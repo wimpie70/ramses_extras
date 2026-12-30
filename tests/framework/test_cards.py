@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,6 +23,36 @@ async def test_async_get_integration_version_uses_cache(hass) -> None:
 
     assert version == "1.2.3"
     get_int.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_async_get_integration_version_hashes_assets_off_loop(hass) -> None:
+    """The frontend asset scan must not run on the event-loop thread."""
+    hass.data[DOMAIN] = {}
+    integration = MagicMock()
+    integration.manifest = {"version": "2.0.0"}
+    loop_thread = threading.get_ident()
+    hash_threads: list[int] = []
+
+    def assets_hash() -> str:
+        hash_threads.append(threading.get_ident())
+        return "abc12345"
+
+    with (
+        patch(
+            "custom_components.ramses_extras.framework.setup.cards.async_get_integration",
+            return_value=integration,
+        ),
+        patch(
+            "custom_components.ramses_extras.framework.setup.cards._frontend_assets_hash",
+            side_effect=assets_hash,
+        ),
+    ):
+        version = await cards.async_get_integration_version(hass)
+
+    assert version == "2.0.0-abc12345"
+    assert hash_threads
+    assert hash_threads[0] != loop_thread
 
 
 @pytest.mark.asyncio

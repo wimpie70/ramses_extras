@@ -41,6 +41,22 @@ def _device_entry(ident, ha_id="dev-1", area_id=None):
     return d
 
 
+def test_ha_device_lookup_uses_nondeprecated_registry_api():
+    """The ramses-id lookup does not use deprecated async_get_device."""
+    dev_reg = MagicMock(spec=dr.DeviceRegistry)
+    first = _device_entry("32:000001", ha_id="a-device")
+    second = _device_entry("32:000001", ha_id="z-device")
+    dev_reg.async_get_devices.return_value = [second, first]
+
+    result = topology._ha_device_for_ramses_id(dev_reg, "32:000001")
+
+    assert result is first
+    dev_reg.async_get_devices.assert_called_once_with(
+        identifiers={("ramses_cc", "32:000001")}
+    )
+    dev_reg.async_get_device.assert_not_called()
+
+
 def _hass_with(monkeypatch, reg, dev_reg, stored_schema=None, runtime_schema=None):
     # monkeypatch (not patch().start) so the registry/coordinator
     # stand-ins unwind after the test — a leaked er.async_get mock
@@ -91,10 +107,9 @@ class TestSubdeviceMapping:
         dev_reg.async_get.side_effect = lambda did: next(
             (d for d in device_entries if d.id == did), None
         )
-        dev_reg.async_get_device.side_effect = lambda identifiers: next(
-            (d for d in device_entries if set(identifiers) <= set(d.identifiers)),
-            None,
-        )
+        dev_reg.async_get_devices.side_effect = lambda identifiers: [
+            d for d in device_entries if set(identifiers) <= set(d.identifiers)
+        ]
         return dev_reg
 
     @pytest.mark.asyncio
