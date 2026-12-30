@@ -51,7 +51,7 @@
         "title": "Ramses Extras Configuratie",
         "description": "{info}",
         "menu_options": {
-          "enable_features": "Functies In/Ausschakelen",
+          "features": "Functies In/Ausschakelen",
           "advanced_settings": "Geavanceerde Instellingen",
           "feature_humidity_control": "Feature: Humidity Control",
           "feature_hvac_fan_card": "Feature: Hvac Fan Card",
@@ -60,22 +60,22 @@
           "feature_sensor_control": "Feature: FAN Configuratie",
           "feature_temp_control": "Feature: Temperature Control",
           "feature_ramses_debugger": "Feature: Ramses Debugger",
+          "feature_device_simulator": "Feature: Device Simulator",
           "feature_floorplan_helper": "Functie: Floorplan Helper",
           "feature_heating_control": "Functie: Heating Configuration"
+        }
+      },
+      "device_simulator_warning": {
+        "title": "Waarschuwing: Geavanceerde Functie",
+        "description": "{info}",
+        "data": {
+          "acknowledge": "Ik begrijp de risico’s en wil doorgaan",
+          "action": "Actie"
         }
       },
       "enable_features": {
         "title": "Functies In/Ausschakelen",
         "description": "{info}"
-      },
-      "feature_heating_control": {
-        "title": "Heating Configuration",
-        "description": "{info}",
-        "data": {
-          "heating_control_page": "Pagina Heating in de RAMSES RF UI",
-          "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
-          "heating_control_dashboard": "Heating-dashboard in Home Assistant"
-        }
       },
       "advanced_settings": {
         "title": "Geavanceerde Instellingen",
@@ -100,6 +100,30 @@
           "action": "Wat te doen"
         }
       },
+      "feature_heating_control": {
+        "title": "Heating Configuration",
+        "description": "{info}",
+        "data": {
+          "heating_control_page": "Pagina Heating in de RAMSES RF UI",
+          "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
+          "heating_control_dashboard": "Heating-dashboard in Home Assistant"
+        }
+      },
+      "feature_ramses_debugger": {
+        "title": "Ramses Debugger Configuratie",
+        "description": "{info}",
+        "data": {
+          "ramses_debugger_log_path": "Pad naar het Home Assistant-log",
+          "ramses_debugger_packet_log_path": "Pad naar het pakketlog (optioneel)",
+          "ramses_debugger_cache_ttl_ms": "Cache-TTL (ms)",
+          "ramses_debugger_cache_max_entries": "Maximaal aantal cache-items",
+          "ramses_debugger_max_flows": "Maximaal aantal verkeersstromen",
+          "ramses_debugger_buffer_max_global": "Buffer max. berichten (globaal)",
+          "ramses_debugger_buffer_max_per_flow": "Buffer max. berichten (per stroom)",
+          "ramses_debugger_buffer_max_flows": "Buffer max. stromen",
+          "ramses_debugger_default_poll_ms": "Standaard pollinterval (ms)"
+        }
+      },
       "feature_config": {
         "title": "Functie Configuratie",
         "description": "{info}",
@@ -108,6 +132,7 @@
           "svg_mode": "SVG-modus",
           "custom_svg_path": "Eigen SVG-pad (bijv. /local/.../mijn-plattegrond.svg)",
           "icon_overrides": "Icoon-overschrijvingen (DOEL=icoon per regel)",
+          "editor": "Plattegrondeditor (de bron van waarheid voor de kaart)",
           "enabled": "Ingeschakeld",
           "overrun_minutes": "Naloopminuten (0 = uitgeschakeld)",
           "overrun_speed": "Ventilatorsnelheid tijdens nalopen",
@@ -145,31 +170,31 @@
       "matrix_confirm": {
         "title": "Entiteit Wijzigingen Bevestigen",
         "description": "{info}"
+      },
+      "feature_humidity_control": {
+        "title": "Vochtigheid Regeling Configuratie",
+        "description": "Configureer automatische vochtigheidsregeling en ontvochtigingsinstellingen"
+      },
+      "feature_hvac_fan_card": {
+        "title": "HVAC Ventilator Kaart Configuratie",
+        "description": "Configureer geavanceerde ventilatorkaart instellingen en bediening"
+      },
+      "feature_co2_control": {
+        "title": "CO2 Controle Configuratie",
+        "description": "Configureer CO2-gestuurde ventilatie automatisering en prioriteitslogica"
+      },
+      "feature_hello_world": {
+        "title": "Hello World Kaart Configuratie",
+        "description": "Configureer de template functie voor demonstratiedoeleinden"
+      },
+      "feature_sensor_control": {
+        "title": "FAN Configuratie",
+        "description": "Configureer sensorbronselectie (binnen/buiten/CO2 + absolute vochtigheid), zones en remote binding"
+      },
+      "feature_temp_control": {
+        "title": "Temperature Control",
+        "description": "Configureer comfort temperatuur bypass regeling (koelen + warmte vasthouden)"
       }
-    },
-    "feature_humidity_control": {
-      "title": "Vochtigheid Regeling Configuratie",
-      "description": "Configureer automatische vochtigheidsregeling en ontvochtigingsinstellingen"
-    },
-    "feature_hvac_fan_card": {
-      "title": "HVAC Ventilator Kaart Configuratie",
-      "description": "Configureer geavanceerde ventilatorkaart instellingen en bediening"
-    },
-    "feature_co2_control": {
-      "title": "CO2 Controle Configuratie",
-      "description": "Configureer CO2-gestuurde ventilatie automatisering en prioriteitslogica"
-    },
-    "feature_hello_world": {
-      "title": "Hello World Kaart Configuratie",
-      "description": "Configureer de template functie voor demonstratiedoeleinden"
-    },
-    "feature_sensor_control": {
-      "title": "FAN Configuratie",
-      "description": "Configureer alle FAN sensoren (binnen/buiten/CO2 + absolute vochtigheid)"
-    },
-    "feature_temp_control": {
-      "title": "Temperature Control",
-      "description": "Configureer comfort temperatuur bypass regeling (koelen + warmte vasthouden)"
     }
   },
   "exceptions": {
