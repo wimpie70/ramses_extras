@@ -37,6 +37,9 @@ const linesOf = (text) =>
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
+/** The id of a device setting, as the backend uses it in errors. */
+const deviceItemId = (feature, device, key) => `device:${feature}:${device}:${key}`;
+
 export class DescribedSettings {
   /**
    * @param {object} on What to do when something is `changed`, or `saved`,
@@ -100,16 +103,36 @@ export class DescribedSettings {
         value: on,
         steps: ["features"],
       });
-    for (const [step, { settings }] of Object.entries(sections)) {
-      const owner = this._items.get(`on:${step.replace(/^feature_/, "")}`);
-      for (const { key, ...setting } of settings)
+    const currentDeviceItems = new Set();
+    for (const [step, section] of Object.entries(sections)) {
+      const featureId = step.replace(/^feature_/, "");
+      const owner = this._items.get(`on:${featureId}`);
+      for (const { key, ...setting } of section.settings ?? [])
         keep({
           ...setting,
           id: key,
           owner,
           steps: owner?.parts.includes(key) ? [step, "features"] : [step],
         });
+      for (const device of section.devices ?? [])
+        for (const { key, ...setting } of section.device_settings ?? []) {
+          const id = deviceItemId(featureId, device.id, key);
+          currentDeviceItems.add(id);
+          keep({
+            ...setting,
+            id,
+            key,
+            owner,
+            steps: [step],
+            deviceFeature: featureId,
+            deviceId: device.id,
+            deviceName: device.name,
+            value: device.settings?.[key] ?? setting.default,
+          });
+        }
     }
+    for (const [id, item] of this._items)
+      if (item.deviceFeature && !currentDeviceItems.has(id)) this._items.delete(id);
     this.groups = groups;
   }
 
@@ -161,7 +184,7 @@ export class DescribedSettings {
       .map(
         ([section, items]) =>
           `Will not be saved, because ${section} is turned off: ${items
-            .map(({ name }) => name)
+            .map((item) => this._label(item))
             .join(", ")}.`,
       )
       .join(" ");
@@ -176,13 +199,18 @@ export class DescribedSettings {
     return new Set(this._changed.flatMap(({ steps }) => steps));
   }
 
+  /** The name of a setting, with its device when it has one. */
+  _label(item) {
+    return item.deviceName ? `${item.deviceName}: ${item.name}` : item.name;
+  }
+
   /** What is changed, a line for each. */
   changes() {
     const left = this._leftOutWords();
     return [
       ...this._changed.map(
         (item) =>
-          `${item.name}: ${this._words(item, item.value)} → ${this._words(
+          `${this._label(item)}: ${this._words(item, item.value)} → ${this._words(
             item,
             this._now(item),
           )}`,
@@ -207,15 +235,21 @@ export class DescribedSettings {
     if (item.warning && now && !this._understood.has(item.id))
       return "Read the warning first.";
     if (typeof item.value !== "number") return null;
-    const { minimum, maximum, factor } = item;
-    if (Number.isInteger(now) && now >= minimum && now <= maximum) return null;
-    return `${factor === 1 ? "A whole number between" : "Between"} ${this._number(
+    const { minimum, maximum, factor = 1, integer = true } = item;
+    const valid =
+      typeof now === "number" &&
+      Number.isFinite(now) &&
+      (!integer || Number.isInteger(now)) &&
+      now >= minimum &&
+      now <= maximum;
+    if (valid) return null;
+    return `${integer && factor === 1 ? "A whole number between" : "Between"} ${this._number(
       item,
       minimum,
     )} and ${this._words(item, maximum)}.`;
   }
 
-  _number({ factor }, value) {
+  _number({ factor = 1 }, value) {
     return (value / factor).toLocaleString(this.hass.locale?.language);
   }
 
@@ -261,10 +295,15 @@ export class DescribedSettings {
     if (this.busy) return false;
     const features = {};
     const options = {};
+    const deviceOptions = {};
     for (const [id, value] of values) {
-      const { feature } = this._items.get(id);
-      if (feature) features[feature] = value;
-      else options[id] = value;
+      const item = this._items.get(id);
+      if (item.feature) features[item.feature] = value;
+      else if (item.deviceFeature) {
+        deviceOptions[item.deviceFeature] ??= {};
+        deviceOptions[item.deviceFeature][item.deviceId] ??= {};
+        deviceOptions[item.deviceFeature][item.deviceId][item.key] = value;
+      } else options[id] = value;
     }
     this.busy = true;
     this._message = null;
@@ -274,6 +313,7 @@ export class DescribedSettings {
         type: `${WS}/save`,
         features,
         options,
+        device_options: deviceOptions,
         understood: Object.fromEntries(
           [...understood]
             .map((id) => this._items.get(id))
@@ -434,7 +474,12 @@ export class DescribedSettings {
 
   /** The settings of a section, those of its groups below the others. */
   _renderFields(step) {
-    const { settings, groups } = this._sections[step];
+    const {
+      settings = [],
+      groups = [],
+      device_settings: deviceSettings = [],
+      devices = [],
+    } = this._sections[step];
     const rows = new Map(
       settings.map(({ key }) => [key, this._renderField(this._items.get(key))]),
     );
@@ -448,7 +493,37 @@ export class DescribedSettings {
         }),
       ),
     );
-    return el("div", {}, ...rows.values(), ...folds);
+    const deviceFolds = devices.map((device) =>
+      this._renderDevice(step, device, deviceSettings),
+    );
+    return el("div", {}, ...rows.values(), ...folds, ...deviceFolds);
+  }
+
+  /** The settings of one compatible device, closed until it is opened. */
+  _renderDevice(step, device, deviceSettings) {
+    const featureId = step.replace(/^feature_/, "");
+    const items = deviceSettings.map(({ key }) =>
+      this._items.get(deviceItemId(featureId, device.id, key)),
+    );
+    const rows = items.map((item) => this._renderField(item));
+    const state = el("small", { className: "muted" });
+    const dot = el("span", { className: "nav-dot", title: "Not saved yet" });
+    const id = `device:${step}:${device.id}`;
+    const fold = el(
+      "details",
+      { className: "fold device-fold", open: this._opened.has(id) },
+      el("summary", {}, el("span", {}, device.name, state), dot),
+      el("div", {}, ...rows),
+    );
+    fold.addEventListener("toggle", () =>
+      this._opened[fold.open ? "add" : "delete"](id),
+    );
+    this._syncs.push(() => {
+      const enabled = items.find(({ key }) => key === "enabled");
+      state.textContent = enabled && this._now(enabled) ? "enabled" : "disabled";
+      dot.hidden = items.every((item) => this._now(item) === item.value);
+    });
+    return fold;
   }
 
   _renderGroup({ name, summary, keys }, rows) {
@@ -476,7 +551,7 @@ export class DescribedSettings {
 
   /** A setting, in the form element of Home Assistant. */
   _renderField(item) {
-    const { id, name, help, choices, factor, unit } = item;
+    const { id, name, help, choices, factor = 1, integer = true, unit } = item;
     const number = typeof item.value === "number";
     const field = { name: id };
     if (choices)
@@ -495,7 +570,7 @@ export class DescribedSettings {
         number: {
           min: item.minimum / factor,
           max: item.maximum / factor,
-          step: factor === 1 ? 1 : "any",
+          step: item.step ?? (factor === 1 && integer ? 1 : "any"),
           mode: "box",
           unit_of_measurement: unit,
         },
@@ -645,12 +720,12 @@ export class DescribedSettings {
       el(
         "span",
         {},
-        `${item.name}: `,
+        `${this._label(item)}: `,
         el("s", { textContent: this._words(item, item.value) }),
         ` ${this._words(item, this._now(item))}`,
         wrong ? el("small", { textContent: wrong }) : null,
       ),
-      this._renderBack(item.name, [item]),
+      this._renderBack(this._label(item), [item]),
     );
   }
 }

@@ -133,6 +133,9 @@ async def async_save_features(
     entry: ConfigEntry,
     enabled_features: dict[str, bool],
     options: Mapping[str, Any],
+    *,
+    base_data: Mapping[str, Any] | None = None,
+    base_options: Mapping[str, Any] | None = None,
 ) -> None:
     """Save which features are on, with options to change.
 
@@ -140,12 +143,15 @@ async def async_save_features(
     :param entry: The config entry of Ramses Extras.
     :param enabled_features: All features, and whether they are on.
     :param options: The options to change; the others stay as they are.
+    :param base_data: Data already prepared by the caller, or the entry data.
+    :param base_options: Options already prepared by the caller, or the entry
+        options.
     """
-    new_data = dict(entry.data)
+    new_data = dict(base_data or entry.data)
     new_data["enabled_features"] = enabled_features
 
     # Clean up device_feature_matrix to remove disabled features
-    device_feature_matrix = new_data.get("device_feature_matrix", {})
+    device_feature_matrix = deepcopy(new_data.get("device_feature_matrix", {}))
     for device_id in device_feature_matrix:
         device_features = device_feature_matrix[device_id]
         # Remove features that are now disabled
@@ -156,12 +162,12 @@ async def async_save_features(
         }
     new_data["device_feature_matrix"] = device_feature_matrix
 
-    new_options = {**entry.options, **options}
+    new_options = {**dict(base_options or entry.options), **options}
 
     # Sync enabled_features to options.ramses_extras.enabled_features
-    if "ramses_extras" not in new_options:
-        new_options["ramses_extras"] = {}
-    new_options["ramses_extras"]["enabled_features"] = enabled_features
+    root = dict(new_options.get("ramses_extras") or {})
+    root["enabled_features"] = enabled_features
+    new_options["ramses_extras"] = root
 
     options_matrix = new_options.get("device_feature_matrix")
     if isinstance(options_matrix, Mapping):

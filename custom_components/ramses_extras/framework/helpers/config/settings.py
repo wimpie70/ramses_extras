@@ -28,10 +28,15 @@ from homeassistant.helpers.importlib import async_import_module
 
 from ....const import ALWAYS_ON_FEATURES, AVAILABLE_FEATURES
 
-type Value = bool | int | str
+type Value = bool | int | float | str
 type Options = Mapping[str, Any]
 
 _FEATURES: Final = f"{__name__.partition('.framework.')[0]}.features"
+
+
+def device_setting_id(feature_id: str, device_id: str, key: str) -> str:
+    """Return the id of a device setting in the page and in errors."""
+    return f"device:{feature_id}:{device_id}:{key}"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -51,11 +56,13 @@ class Setting:
     # What a text that is empty stands for.
     empty: str = ""
     # Of a number, as it is stored.
-    minimum: int = 0
-    maximum: int = 0
+    minimum: float = 0
+    maximum: float = 0
     # Shown as so many of this unit: 1500 is 1.5 s with a factor of 1000.
+    # The step is in the unit that is shown, not necessarily as it is stored.
     unit: str = ""
     factor: int = 1
+    step: float | None = None
 
     def default_of(self, hass: HomeAssistant, options: Options) -> Value:
         """Return what it is while nothing is stored."""
@@ -74,6 +81,8 @@ class Setting:
         if isinstance(stored, str):
             stored = stored.strip()
         # Not isinstance: a switch is no number. An empty text is as none.
+        if self.kind is float and type(stored) is int:
+            stored = float(stored)
         if type(stored) is not self.kind or stored == "":
             return self.default_of(hass, options)
         if self.choices and stored not in self.choices:
@@ -103,6 +112,11 @@ class Setting:
             )
         if self.kind is int:
             return probatio.All(int, probatio.Range(min=self.minimum, max=self.maximum))
+        if self.kind is float:
+            return probatio.All(
+                probatio.Coerce(float),
+                probatio.Range(min=self.minimum, max=self.maximum),
+            )
         return self.kind
 
     def describe(self, hass: HomeAssistant, options: Options) -> dict[str, Any]:
@@ -118,14 +132,19 @@ class Setting:
             return {**about, "choices": list(self.choices.items())}
         if self.kind is bool:
             return about
-        if self.kind is int:
-            return {
+        if self.kind in (int, float):
+            number = {
                 **about,
                 "minimum": self.minimum,
                 "maximum": self.maximum,
                 "unit": self.unit,
                 "factor": self.factor,
             }
+            if self.kind is float:
+                number["integer"] = False
+            if self.step is not None:
+                number["step"] = self.step
+            return number
         return {**about, "empty": self.empty}
 
 
@@ -150,6 +169,10 @@ class Section:
     order: int
     # None: they are only in the options flow.
     settings: tuple[Setting, ...] = ()
+    # Settings that every compatible device has its own value of. The key
+    # "enabled" is the device/feature matrix; the others are config-entry
+    # options below the feature/device they belong to.
+    device_settings: tuple[Setting, ...] = ()
     # The page has these below the settings that are in none, and closed.
     groups: tuple[Group, ...] = ()
     # Other options that follow from what is changed.
