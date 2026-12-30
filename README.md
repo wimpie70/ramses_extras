@@ -431,7 +431,11 @@ the boxes of the overview are the way in, with ← to go back.
   then its devices.
   The filter **Problems** has the devices with a health problem. A weak-signal warning
   can be **suppressed** (no future warnings) or **dismissed** (warn again if the
-  signal degrades again), as in `ramses_cc` _Review device health_.
+  signal degrades again), as in `ramses_cc` _Review device health_. A device that is
+  silent (**lost** or **orphaned**) has its **Last seen** in orange, and can be
+  **kept**: it stays in the schema, and is reported again only when it is still
+  silent after 7 more days. This needs a `ramses_cc` that can keep a silent device;
+  without it there is no **Keep** button.
   The zone ids `ramses_cc` keeps review notes under (`<controller>_<zone>`)
   are not devices and are not listed. A zone whose schema `_name` differs from
   the controller's name shows that in its box in Heating; in edit mode a **Use

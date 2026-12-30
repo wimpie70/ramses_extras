@@ -32,6 +32,7 @@ ws_systems_tree = websocket_commands.ws_systems_tree
 
 # Past require_admin and async_response, to the coroutine itself.
 ws_weak_signal = inspect.unwrap(websocket_commands.ws_weak_signal)
+ws_keep_device = inspect.unwrap(websocket_commands.ws_keep_device)
 
 
 class _FakeConnection:
@@ -684,6 +685,74 @@ async def test_weak_signal_unknown_device() -> None:
     # Assert
     assert conn.errors[0][1] == ERR_NOT_FOUND
     assert not conn.results
+
+
+async def test_keep_device() -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.entry.options = {"schema": {"03:000001": {}}}
+    meta = SimpleNamespace(status="lost", orphaned="not seen", set_status=MagicMock())
+    coordinator.discovery_manager.metadata = {"03:000001": meta}
+    coordinator.discovery_manager.days_to_keep.return_value = 9
+    conn = _FakeConnection()
+
+    # Act
+    await ws_keep_device(_hass(coordinator), conn, {"id": 2, "device_id": "03:000001"})
+
+    # Assert
+    assert conn.results == [(2, None)]
+    assert coordinator.options == {"schema": {"03:000001": {"_suppress_not_seen": 9}}}
+
+
+@pytest.mark.parametrize("why", ["not loaded", "unknown", "too old"])
+async def test_keep_device_refused(why: str) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.entry.options = {"schema": {"03:000001": {}}}
+    if why == "too old":
+        del coordinator.discovery_manager.days_to_keep
+    conn = _FakeConnection()
+
+    # Act
+    await ws_keep_device(
+        _hass(None if why == "not loaded" else coordinator),
+        conn,
+        {"id": 3, "device_id": "04:999999" if why == "unknown" else "03:000001"},
+    )
+
+    # Assert
+    code = {
+        "not loaded": ERR_NOT_LOADED,
+        "unknown": ERR_NOT_FOUND,
+        "too old": websocket_commands.ERR_CC_TOO_OLD,
+    }[why]
+    assert [error[1] for error in conn.errors] == [code]
+    assert not conn.results
+
+
+def test_keep_device_only_for_administrators() -> None:
+    conn = _FakeConnection(admin=False)
+    with pytest.raises(Unauthorized):
+        websocket_commands.ws_keep_device(
+            _hass(_coordinator()), conn, {"id": 1, "device_id": "03:000001"}
+        )
+    assert not conn.results
+
+
+@pytest.mark.parametrize("able", [True, False])
+def test_discovery_devices_tells_whether_one_can_be_kept(able: bool) -> None:
+    # Arrange
+    coordinator = _coordinator()
+    coordinator.discovery_manager.get_devices.return_value = []
+    if not able:
+        del coordinator.discovery_manager.days_to_keep
+    conn = _FakeConnection()
+
+    # Act
+    ws_discovery_devices(_hass(coordinator), conn, {"id": 1})
+
+    # Assert
+    assert conn.results[0][1]["can_keep"] is able
 
 
 def test_discovery_devices_admin_only() -> None:

@@ -70,6 +70,7 @@ RAMSES_RF_UI_WEBSOCKET_COMMANDS: dict[str, str] = {
     "systems_tree": "ramses_extras/ramses_rf_ui/systems/tree",
     "discovery_devices": "ramses_extras/ramses_rf_ui/discovery/devices",
     "weak_signal": "ramses_extras/ramses_rf_ui/health/weak_signal",
+    "keep_device": "ramses_extras/ramses_rf_ui/health/keep",
     "zone_assign": "ramses_extras/ramses_rf_ui/zones/assign",
     "zone_add": "ramses_extras/ramses_rf_ui/zones/add",
     "zone_remove": "ramses_extras/ramses_rf_ui/zones/remove",

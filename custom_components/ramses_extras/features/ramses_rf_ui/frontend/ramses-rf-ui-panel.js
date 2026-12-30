@@ -9,7 +9,7 @@
  *
  * Data:    the Ramses Extras commands `ramses_extras/ramses_rf_ui/...`
  *          (systems/tree, discovery/devices, health/weak_signal,
- *          zones/assign, zones/remove, zones/delete,
+ *          health/keep, zones/assign, zones/remove, zones/delete,
  *          zones/device_order, zones/order, faked/add, faked/bind,
  *          faked/source)
  * Actions: the existing ramses_cc services (accept_discovered_device, ...)
@@ -357,6 +357,17 @@ const WEAK_ACTIONS = {
     confirm: null,
   },
 };
+
+/** A device of ours that was not heard for too long. */
+const isSilent = (d) =>
+  d.status === "lost" || (d.status === "accepted" && Boolean(d.orphaned));
+
+/**
+ * A silent device that can be kept: not a lost faked sensor, and
+ * ramses_cc has a record and a schema entry of it.
+ */
+const canBeKept = (d) =>
+  isSilent(d) && d.in_schema && d.recorded !== false && !d.was_faked;
 
 /**
  * A discarded device that never sent anything, such as what is left of a
@@ -3200,6 +3211,24 @@ export class RamsesRfUiPanel extends HTMLElement {
     }
   }
 
+  /** Stop reporting a silent device for some days. */
+  async _keep(deviceId) {
+    this._busy.add(deviceId);
+    this._render();
+    try {
+      await this._write({
+        type: "ramses_extras/ramses_rf_ui/health/keep",
+        device_id: deviceId,
+      });
+      this._error = null;
+    } catch (err) {
+      this._error = `Keep ${deviceId}: ${errorText(err)}`;
+    } finally {
+      this._busy.delete(deviceId);
+      await this._load();
+    }
+  }
+
   async _act(action, deviceId) {
     const def = ACTIONS[action];
     if (!def) return;
@@ -3885,6 +3914,14 @@ export class RamsesRfUiPanel extends HTMLElement {
       .join("");
   }
 
+  /** For a silent device: stop reporting it for some days. */
+  _keepButton(d) {
+    if (!this._data?.can_keep || !canBeKept(d)) return "";
+    return `<button class="act keep" data-keep="${esc(d.device_id)}" title="${
+      "Leave it in the schema, and do not report it as not seen for 7 days"
+    }">Keep</button>`;
+  }
+
   /** What can be done about a warning for a weak signal. */
   _weakButtons(d) {
     if (!weakSignal(d)) return "";
@@ -3970,7 +4007,9 @@ export class RamsesRfUiPanel extends HTMLElement {
         ${boundCell(d)}
         <td>${this._ownerCell(d, block)}</td>
         ${rssiCell(d)}
-        <td title="Packets: ${esc(d.source_count ?? 0)} sent, ${esc(
+        <td class="${isSilent(d) ? "silent" : ""}" title="Packets: ${esc(
+          d.source_count ?? 0,
+        )} sent, ${esc(
           d.destination_count ?? 0,
         )} received">${ago(d.last_seen)}</td>
         <td class="actions">${
@@ -3978,7 +4017,9 @@ export class RamsesRfUiPanel extends HTMLElement {
             ? waits
               ? ""
               : "…"
-            : this._weakButtons(d) + (waits ? "" : buttons)
+            : this._keepButton(d) +
+              this._weakButtons(d) +
+              (waits ? "" : buttons)
         }</td>
       </tr>${note ? `<tr><td class="row-note" colspan="8">${note}</td></tr>` : ""}`;
   }
@@ -4218,6 +4259,11 @@ export class RamsesRfUiPanel extends HTMLElement {
         b.addEventListener("click", () =>
           this._weakSignal(b.dataset.weak, b.dataset.id),
         ),
+      );
+    root
+      .querySelectorAll("[data-keep]")
+      .forEach((b) =>
+        b.addEventListener("click", () => this._keep(b.dataset.keep)),
       );
     root.querySelectorAll("[data-more-info], [data-device]").forEach((el) =>
       el.addEventListener("click", (e) => {
@@ -4637,6 +4683,7 @@ ${HOME_STYLE}
   .rssi.good { color: var(--success-color, #43a047); }
   .rssi.weak { color: var(--warning-color, #ffa600); }
   .rssi.bad { color: var(--error-color, #db4437); }
+  .silent { color: var(--warning-color, #ffa600); font-weight: 700; }
   .chip.accepted { background: var(--success-color, #43a047); color: #fff; }
   .chip.lost, .chip.warn {
     background: var(--warning-color, #ffa600); color: #000;

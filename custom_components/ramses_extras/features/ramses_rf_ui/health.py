@@ -1,8 +1,14 @@
-"""RAMSES RF UI - Handle a device's weak-signal warning.
+"""RAMSES RF UI - Handle the health warnings of a device.
 
-Does what Settings -> Review device health does for one weak-signal
-device in ramses_cc, so the panel's Health tab can offer the same
-choices:
+Does what Settings -> Review device health does for one device in
+ramses_cc, so the panel's Devices page can offer the same choices.
+
+For a device that is silent (lost or orphaned):
+
+- ``keep``: stop reporting it for the days ramses_cc gives
+  (``_suppress_not_seen`` in its schema entry).
+
+For a weak signal:
 
 - ``suppress``: no future weak-signal warnings for the device
   (``_suppress_weak_signal`` in its schema entry).
@@ -15,7 +21,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Final, Literal
 
-from .cc import CcCoordinator, require_cc_api
+from .accept_gate import ACCEPTED
+from .cc import CcCoordinator, require_cc_api, scan_manager
 
 # The ramses_cc config entry option that holds the schema.
 CONF_SCHEMA: Final = "schema"
@@ -25,6 +32,10 @@ ACTION_DISMISS: Final = "dismiss"
 WEAK_SIGNAL_ACTIONS: Final = (ACTION_SUPPRESS, ACTION_DISMISS)
 
 SZ_SUPPRESS_WEAK_SIGNAL: Final = "_suppress_weak_signal"
+SZ_SUPPRESS_NOT_SEEN: Final = "_suppress_not_seen"
+
+# What ramses_cc needs for a keep that holds.
+_DAYS_TO_KEEP: Final = "days_to_keep"
 
 
 def active_weak_signals(coordinator: CcCoordinator) -> dict[str, str]:
@@ -84,7 +95,8 @@ async def async_resolve_weak_signal(
     suppressed = False
 
     if action == ACTION_SUPPRESS:
-        options = deepcopy(dict(coordinator.options))
+        # Those of the entry: the copy of the coordinator can be behind.
+        options = deepcopy(dict(coordinator.entry.options))
         schema = options.get(CONF_SCHEMA)
         dev_entry = schema.get(device_id) if isinstance(schema, dict) else None
         if isinstance(dev_entry, dict):
@@ -101,3 +113,54 @@ async def async_resolve_weak_signal(
 
     await coordinator.async_save_client_state()
     return suppressed
+
+
+def can_keep(coordinator: CcCoordinator) -> bool:
+    """Return whether this ramses_cc can keep a silent device.
+
+    :param coordinator: The coordinator of the loaded ramses_cc entry.
+    :type coordinator: CcCoordinator
+    :returns: False too when the passive device scan is off.
+    :rtype: bool
+    """
+    return hasattr(scan_manager(coordinator), _DAYS_TO_KEEP)
+
+
+async def async_keep_device(coordinator: CcCoordinator, device_id: str) -> None:
+    """Keep a silent device: ramses_cc stops reporting it for some days.
+
+    The days are stored in the device's schema entry.  Without one it
+    would be reported again at the next check, so that is refused.
+
+    :param coordinator: The coordinator of the loaded ramses_cc entry.
+    :type coordinator: CcCoordinator
+    :param device_id: The device, e.g. ``04:123456``.
+    :type device_id: str
+    :rtype: None
+    :raises UnknownDeviceError: If the scan or the schema does not have
+        the device.
+    :raises CcApiError: If ramses_cc cannot keep it or save the options.
+    """
+    require_cc_api(coordinator, "persist_options_no_reload", "options")
+    manager = scan_manager(coordinator)
+    meta = manager.metadata.get(device_id) if manager else None
+    # Those of the entry: the copy of the coordinator can be behind.
+    options = deepcopy(dict(coordinator.entry.options))
+    dev_entry = (options.get(CONF_SCHEMA) or {}).get(device_id)
+    if manager is None or meta is None or not isinstance(dev_entry, dict):
+        raise UnknownDeviceError(device_id)
+    require_cc_api(manager, _DAYS_TO_KEEP)
+
+    meta.orphaned = None
+    # The type of the status is the one of ramses_cc.
+    accepted = type(meta.status)(ACCEPTED)
+    if hasattr(meta, "set_status"):  # it also keeps the time of the change
+        meta.set_status(accepted)
+    else:
+        meta.status = accepted
+
+    dev_entry[SZ_SUPPRESS_NOT_SEEN] = manager.days_to_keep(device_id)
+    # As the options flow: apply live, without a reload.
+    coordinator.options = deepcopy(options)
+    coordinator.persist_options_no_reload(options)
+    await coordinator.async_save_client_state()

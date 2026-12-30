@@ -1359,6 +1359,129 @@ async def test_a_forgotten_sensor_is_offered_when_it_is_heard_again() -> None:
     assert _state_of(house) == SEEN
 
 
+def _called(
+    house: _House, count: int | None, last: str = "2020-01-01T00:00:00"
+) -> None:
+    """Put it in the scan: how often it was addressed; it never sends."""
+    row = {"device_id": ROOM, "status": "removed", "last_seen": last}
+    _rows(house, row if count is None else {**row, "destination_count": count})
+
+
+async def test_a_controller_that_addresses_it_reports_it() -> None:
+    # Arrange: in the scan since before the schema was cleared; the scan
+    # does not count a packet that is sent to it as seen
+    house, feed = await _gone()
+    _called(house, 40)
+    await house.check(feed, 20 * DAYS)
+    assert _state_of(house) == WAITING
+
+    # Act: the controller sends something to it
+    _called(house, 41)
+    await house.check(feed)
+    called = house.now
+
+    # Assert: it is there to restore, for a month, also over a restart
+    assert _state_of(house) == SEEN
+    house.store.async_load.return_value = house.store.async_save.await_args.args[0]
+    feed = house.feed({})
+    with patch.object(faking, "async_track_time_interval"):
+        await feed.async_start()
+    await house.check(feed, 30 * DAYS - 1)
+    assert _state_of(house) == SEEN
+    [room, _] = _tree(house)["faked_restorable"]
+    assert room["since"] == called.isoformat()
+    await house.check(feed)
+    assert _state_of(house) == IS_LOST
+
+    # Another packet: from then on a month again
+    _called(house, 42)
+    await house.check(feed)
+    assert _state_of(house) == SEEN
+
+
+async def test_a_busy_controller_is_not_saved_each_time() -> None:
+    # Arrange
+    house, feed = await _gone()
+    _called(house, 0)
+    await house.check(feed)
+
+    # Act: a packet each minute for two hours
+    saves = house.store.async_save.await_count
+    for count in range(1, 121):
+        _called(house, count)
+        await house.check(feed)
+
+    # Assert: at once, and then once an hour
+    assert _state_of(house) == SEEN
+    assert house.store.async_save.await_count - saves == 2
+
+
+async def test_a_new_count_is_not_a_report() -> None:
+    # Arrange: saved by a version that did not count
+    house, feed = await _gone()
+    _called(house, 40)
+
+    # Act / Assert: the first count, and one that starts again, only count
+    await house.check(feed)
+    assert _state_of(house) == WAITING
+    _called(house, 3)
+    await house.check(feed)
+    assert _state_of(house) == WAITING
+    _called(house, 4)
+    await house.check(feed)
+    assert _state_of(house) == SEEN
+    # No longer in the scan: nothing to go by
+    _rows(house)
+    await house.check(feed)
+    assert _state_of(house) == WAITING
+    _called(house, 9)
+    await house.check(feed)
+    assert _state_of(house) == WAITING
+
+
+async def test_a_forgotten_sensor_is_offered_when_it_is_addressed_again() -> None:
+    # Arrange: addressed, and then forgotten
+    house, feed = await _gone()
+    for count in (1, 2):
+        _called(house, count)
+        await house.check(feed)
+    assert _state_of(house) == SEEN
+    with patch.object(faking.dt_util, "utcnow", return_value=house.now):
+        await ws_faked_forget(house.hass, _Connection(), {"id": 1, "device_id": ROOM})
+    await house.check(feed, 90)
+    assert _state_of(house) is None
+
+    # Act
+    _called(house, 3)
+    await house.check(feed)
+    await house.check(feed)
+
+    # Assert
+    assert _state_of(house) == SEEN
+
+
+async def test_a_sensor_in_the_schema_is_not_counted() -> None:
+    # Arrange: in the schema, but as a real one; its controller addresses
+    # it all the time
+    house = _House(_placed())
+    _with_layout(house)
+    feed = house.feed({ROOM: HALL})
+    await house.check(feed)
+    house.entry.options = {"schema": _cleared(ROOM, _class="THM")}
+    for count in (1, 2):
+        _called(house, count)
+        await house.check(feed)
+    assert not {"calls", "called"} & feed.sensors[ROOM].keys()
+
+    # Act: gone, without another packet
+    house.entry.options = {"schema": _cleared()}
+    await house.check(feed)
+    await house.check(feed)
+
+    # Assert: those from before do not count
+    assert _state_of(house) == WAITING
+
+
 async def test_ws_discovery_devices_with_what_was_faked() -> None:
     # Arrange: the room sensor is in the scan, the hot water sensor is not
     house, feed = await _gone()
