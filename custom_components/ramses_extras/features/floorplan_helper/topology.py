@@ -72,11 +72,11 @@ def _ha_device_for_ramses_id(
 ) -> dr.DeviceEntry | None:
     """Find the HA device entry whose identifiers contain a ramses id."""
     for platform in RAMSES_PLATFORMS:
-        entry = device_registry.async_get_device(
+        entries = device_registry.async_get_devices(
             identifiers={(platform, ramses_device_id)}
         )
-        if entry is not None:
-            return entry
+        if entries:
+            return sorted(entries, key=lambda entry: entry.id)[0]
     return None
 
 
