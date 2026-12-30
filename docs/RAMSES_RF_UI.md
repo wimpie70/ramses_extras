@@ -1306,8 +1306,8 @@ The dashed line is what the controller has now. Times go in steps of 10 minutes,
 temperatures in steps of 0.5°, with up to 6 changes a day.
 
 **Sending it.** Nothing goes to the controller until **Send to controller**. Until then the
-card says what is not sent yet, with **Undo** and **Discard**. Leaving the dashboard
-drops it as well. When you send:
+card says what is not sent yet, with **Undo** and **Discard**. Loading the page
+again drops it as well. When you send:
 
 - the schedule is read from the controller once more first. If it was changed there in the
   meantime, nothing is written: look at the dashed line, and send again to replace it;

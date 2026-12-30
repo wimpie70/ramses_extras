@@ -71,7 +71,9 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     this._retry = null;
     this._selected = "all";
     this._drawer = new Drawer(`${HOME_STYLE}${SCHEDULE_STYLE}${CARD_STYLE}`);
-    this._schedules = new Schedules(() => this._render());
+    this._schedules = new Schedules((quiet) =>
+      quiet ? this._refresh() : this._render(),
+    );
     this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
     // The browser tab is hidden, or shown again.
@@ -109,6 +111,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     adoptEarlyProps(this, ["hass", "layout"]);
     document.addEventListener("visibilitychange", this._onSeen);
     this._startTimer();
+    this._schedules.start();
     // Back on the page: what changed meanwhile.
     if (again) this._fetchAnew();
   }

@@ -93,8 +93,26 @@ const HOLDS = [
   ["permanent_override", "For good"],
 ];
 
+/**
+ * What all cards on the page have in common: a dashboard has a card for each
+ * of its tabs, and there is one controller to ask.
+ */
+export const shared = {
+  cards: new Set(),
+  places: new Map(), // The zones of all cards, by entity.
+  drafts: {}, // The weeks not sent yet, by entity.
+  basis: {}, // What each draft was made from.
+  past: [],
+  got: {}, // Read or sent weeks the entity does not show yet.
+  busy: "",
+  message: null, // {text, bad}
+};
+
 export class Schedules {
-  /** @param {() => void} redraw Draw the card again. */
+  /**
+   * @param {(quiet: boolean) => void} redraw Draw the card again; quiet when
+   *   it is not for something the user just did on it.
+   */
   constructor(redraw) {
     this._redrawCard = redraw;
     this._hass = null;
@@ -103,12 +121,6 @@ export class Schedules {
     this._minute = null; // Another time than now.
     this._setting = null; // {id, value}: the setpoint being picked.
     this._editor = null; // The open window: {id, days, pick, ...}.
-    this._drafts = {}; // The weeks not sent yet, by entity.
-    this._basis = {}; // What each draft was made from.
-    this._past = [];
-    this._got = {}; // Read or sent weeks the entity does not show yet.
-    this._busy = "";
-    this._message = null; // {text, bad}
     this._host = null;
     /** Whether something on the card is dragged: do not draw it anew. */
     this.dragging = false;
@@ -142,19 +154,21 @@ export class Schedules {
       for (const zone of sys.zones) add(zone, zone.name, false);
       if (sys.dhw) add(sys.dhw, "", true);
     }
+    for (const place of this._places.values())
+      shared.places.set(place.id, place);
     if (this._editor) this._drawEditor();
   }
 
   /** The week in the controller, as far as known. */
   _base(id) {
-    const { raw } = this._places.get(id) ?? {};
-    const got = this._got[id];
+    const { raw } = shared.places.get(id) ?? {};
+    const got = shared.got[id];
     if (got && got.was === JSON.stringify(raw ?? null)) return got.week;
     return readSchedule(raw);
   }
 
   _week(id) {
-    return this._drafts[id] ?? this._base(id);
+    return shared.drafts[id] ?? this._base(id);
   }
 
   _now() {
@@ -195,7 +209,7 @@ export class Schedules {
       known.length ? "Read again" : "Read the schedules",
       {
         arg: sys.id,
-        off: this._busy,
+        off: shared.busy,
         title: "Ask the controller for the schedules over the radio, which takes a while",
       },
     );
@@ -303,24 +317,24 @@ export class Schedules {
 
   /** What is not sent yet, what goes on, and what went wrong. */
   bar() {
-    const names = Object.keys(this._drafts).map(
-      (id) => this._places.get(id)?.name ?? id,
+    const names = Object.keys(shared.drafts).map(
+      (id) => shared.places.get(id)?.name ?? id,
     );
-    if (!this._busy && !names.length && !this._message) return "";
+    if (!shared.busy && !names.length && !shared.message) return "";
     const message =
-      this._message && !this._busy
-        ? `<div class="${this._message.bad ? "sch-bad" : ""}">${esc(this._message.text)}</div>`
+      shared.message && !shared.busy
+        ? `<div class="${shared.message.bad ? "sch-bad" : ""}">${esc(shared.message.text)}</div>`
         : "";
     const actions =
-      names.length && !this._busy
+      names.length && !shared.busy
         ? `<div class="sch-actions">${button("undo", "Undo", {
-            off: !this._past.length,
+            off: !shared.past.length,
           })}${button("discard", "Discard")}${button("send", "Send to controller", {
             cls: "sch-chip sch-send",
           })}</div>`
         : "";
-    const line = this._busy
-      ? esc(this._busy)
+    const line = shared.busy
+      ? esc(shared.busy)
       : names.length
         ? `Not sent yet: ${esc(names.join(", "))}`
         : "";
@@ -352,9 +366,13 @@ export class Schedules {
     again.find((b) => b.dataset.arg === arg)?.focus?.({ preventScroll: true });
   }
 
-  _refresh() {
-    this._redrawCard();
+  /** Draw what changed, on the other cards too. */
+  _refresh(quiet = false) {
+    // Not once its tab is gone: it has old values then.
+    if (shared.cards.has(this)) this._redrawCard(quiet);
     if (this._editor) this._drawEditor();
+    for (const card of shared.cards)
+      if (card !== this) card._redrawCard(true);
   }
 
   /** Drag the time over the day: only the line and the texts move along. */
@@ -417,7 +435,7 @@ export class Schedules {
 
   _act(action, arg) {
     // While something is sent, only look around.
-    if (this._busy && !["day", "now", "close", "look"].includes(action)) return;
+    if (shared.busy && !["day", "now", "close", "look"].includes(action)) return;
     const act = {
       day: () => {
         const today = Number(arg) === this._now().day && this._minute === null;
@@ -470,7 +488,7 @@ export class Schedules {
     const setting = this._setting;
     const place = this._places.get(setting.id);
     setting.busy = true;
-    this._message = null;
+    shared.message = null;
     const data = { entity_id: setting.id, mode };
     if (mode !== FOLLOW)
       data[place.onOff ? "active" : "setpoint"] = setting.value;
@@ -490,14 +508,14 @@ export class Schedules {
   }
 
   _fail(message) {
-    this._message = { text: message, bad: true };
+    shared.message = { text: message, bad: true };
   }
 
   // ---- The controller ----------------------------------------------------
 
   /** Read a schedule; every part of it from the controller when `anew`. */
   async _read(id, anew) {
-    const place = this._places.get(id);
+    const place = shared.places.get(id);
     const was = JSON.stringify(place.raw);
     const answer = await this._hass.callService(
       CC,
@@ -515,57 +533,58 @@ export class Schedules {
 
   /** Remember a week until the entity shows a newer one. */
   _keep(id, week, was) {
-    const now = JSON.stringify(this._places.get(id)?.raw ?? null);
-    this._got[id] = { week, was: now === was ? was : now };
+    const now = JSON.stringify(shared.places.get(id)?.raw ?? null);
+    shared.got[id] = { week, was: now === was ? was : now };
   }
 
   async _readAll(system) {
     const places = [...this._places.values()].filter((p) => p.system === system);
+    const house = places[0].systemName;
     const again = places.some((p) => this._base(p.id));
     const failed = [];
-    this._message = null;
+    shared.message = null;
     for (const [i, { id, name }] of places.entries()) {
-      this._busy = `Reading ${name} (${i + 1} of ${places.length})…`;
-      this._refresh();
+      shared.busy = `${house}: reading ${name} (${i + 1} of ${places.length})…`;
+      this._refresh(true);
       try {
         await this._read(id, again);
       } catch (err) {
         failed.push(`${name} (${errorText(err)})`);
       }
     }
-    this._busy = "";
+    shared.busy = "";
     if (failed.length) this._fail(`Could not read: ${failed.join(", ")}`);
-    this._refresh();
+    this._refresh(true);
   }
 
   /** Send the drafts. The controller takes a zone's whole week at a time. */
   async _send() {
-    const ids = Object.keys(this._drafts);
+    const ids = Object.keys(shared.drafts);
     const failed = [];
     let sent = 0;
-    this._message = null;
+    shared.message = null;
     for (const id of ids) {
-      const name = this._places.get(id)?.name ?? id;
-      const week = this._drafts[id];
+      const name = shared.places.get(id)?.name ?? id;
+      const week = shared.drafts[id];
       const say = (what) => {
-        this._busy = `${what} ${name}${ids.length > 1 ? ` (${ids.indexOf(id) + 1} of ${ids.length})` : ""}…`;
-        this._refresh();
+        shared.busy = `${what} ${name}${ids.length > 1 ? ` (${ids.indexOf(id) + 1} of ${ids.length})` : ""}…`;
+        this._refresh(true);
       };
       try {
         // Somebody can have changed it on the controller meanwhile.
         say("Checking");
         const there = await this._read(id, true);
         if (!sameWeek(there, week)) {
-          if (!sameWeek(there, this._basis[id])) {
-            this._basis[id] = there;
+          if (!sameWeek(there, shared.basis[id])) {
+            shared.basis[id] = there;
             failed.push(
               `${name}: its schedule was changed in the controller meanwhile. Look at it, and send again to replace it.`,
             );
             continue;
           }
           say("Sending");
-          const onOff = this._places.get(id)?.onOff;
-          const was = JSON.stringify(this._places.get(id)?.raw ?? null);
+          const onOff = shared.places.get(id)?.onOff;
+          const was = JSON.stringify(shared.places.get(id)?.raw ?? null);
           await this._hass.callService(
             CC,
             onOff ? "set_dhw_schedule" : "set_zone_schedule",
@@ -575,55 +594,55 @@ export class Schedules {
           );
           this._keep(id, week, was);
         }
-        delete this._drafts[id];
-        delete this._basis[id];
+        delete shared.drafts[id];
+        delete shared.basis[id];
         sent += 1;
       } catch (err) {
         failed.push(`${name}: not sent. ${errorText(err)}`);
       }
     }
-    this._busy = "";
+    shared.busy = "";
     // Undo is for what was not sent.
-    this._past = [];
+    shared.past = [];
     if (failed.length) this._fail(failed.join(" "));
-    else if (sent) this._message = { text: "Stored in the controller." };
-    this._refresh();
+    else if (sent) shared.message = { text: "Stored in the controller." };
+    this._refresh(true);
   }
 
   // ---- Drafts ------------------------------------------------------------
 
   /** Change weeks: `{entity: week}`. */
   _change(weeks) {
-    this._past = [...this._past, copyOf(this._drafts)].slice(-50);
-    this._message = null;
+    shared.past = [...shared.past, copyOf(shared.drafts)].slice(-50);
+    shared.message = null;
     for (const [id, week] of Object.entries(weeks)) this._setDraft(id, week);
   }
 
   _setDraft(id, week) {
     if (!week || sameWeek(week, this._base(id))) {
-      delete this._drafts[id];
-      delete this._basis[id];
+      delete shared.drafts[id];
+      delete shared.basis[id];
       return;
     }
-    this._basis[id] ??= this._base(id);
-    this._drafts[id] = copyOf(week);
+    shared.basis[id] ??= this._base(id);
+    shared.drafts[id] = copyOf(week);
   }
 
   _undo() {
-    const last = this._past.pop();
+    const last = shared.past.pop();
     if (!last) return;
     for (const id of new Set([
-      ...Object.keys(this._drafts),
+      ...Object.keys(shared.drafts),
       ...Object.keys(last),
     ]))
       this._setDraft(id, last[id]);
   }
 
   _discard() {
-    this._drafts = {};
-    this._basis = {};
-    this._past = [];
-    this._message = null;
+    shared.drafts = {};
+    shared.basis = {};
+    shared.past = [];
+    shared.message = null;
   }
 
   // ---- The window to change a week ---------------------------------------
@@ -649,8 +668,8 @@ export class Schedules {
   /** The first look at a zone reads its schedule. */
   async _readForEditor(id) {
     const { name } = this._places.get(id);
-    this._busy = `Reading ${name}…`;
-    this._message = null;
+    shared.busy = `Reading ${name}…`;
+    shared.message = null;
     try {
       await this._read(id, false);
       if (this._editor?.id === id)
@@ -658,8 +677,8 @@ export class Schedules {
     } catch (err) {
       this._fail(`Could not read ${name}. ${errorText(err)}`);
     }
-    this._busy = "";
-    this._refresh();
+    shared.busy = "";
+    this._refresh(true);
   }
 
   _showDialog() {
@@ -702,8 +721,14 @@ export class Schedules {
     this._host = null;
   }
 
+  /** The card is on the page. */
+  start() {
+    shared.cards.add(this);
+  }
+
   /** The card is gone: so is its window. */
   stop() {
+    shared.cards.delete(this);
     this._closeEditor();
   }
 
@@ -883,7 +908,7 @@ export class Schedules {
 
   /** Drag a part up and down, or the line of a change sideways. */
   _drag(chart, e) {
-    if (this._busy || !this._week(this._editor.id)) return;
+    if (shared.busy || !this._week(this._editor.id)) return;
     const grip = e.target.closest?.("[data-grip]")?.dataset.grip;
     const index = Number(grip ?? e.target.closest?.("[data-index]")?.dataset.index);
     if (e.button || Number.isNaN(index)) return;
@@ -896,7 +921,7 @@ export class Schedules {
     const { min, max } = this._places.get(id);
     const box = chart.getBoundingClientRect();
     const before = copyOf(this._points()[index]);
-    const past = [...this._past, copyOf(this._drafts)];
+    const past = [...shared.past, copyOf(shared.drafts)];
     this._editor.pick = index;
     this._editor.note = "";
     const move = (at) => {
@@ -918,20 +943,20 @@ export class Schedules {
           point[1] = clamp(before[1] + degrees, min, max);
         }
       }
-      const last = this._past;
+      const last = shared.past;
       this._edit((points) => {
         points[index] = point;
         return index;
       });
       // One drag is one step to undo.
-      if (this._past !== last) this._past = past;
+      if (shared.past !== last) shared.past = past;
       this._drawEditor();
     };
     this._follow(chart, e, move, () => this._refresh());
   }
 
   _addAt(chart, e) {
-    if (this._busy || !this._week(this._editor.id)) return;
+    if (shared.busy || !this._week(this._editor.id)) return;
     const box = chart.getBoundingClientRect();
     const minute =
       Math.round((((e.clientX - box.left) / box.width) * DAY) / STEP) * STEP;
@@ -1003,7 +1028,7 @@ export class Schedules {
       el.shown = html;
     };
     const week = this._week(id);
-    const off = Boolean(this._busy);
+    const off = Boolean(shared.busy);
     const round = (action, arg, sign, title) =>
       button(action, sign, { arg, title, cls: "sch-round", off });
     fill(

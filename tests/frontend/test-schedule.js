@@ -18,6 +18,7 @@ import {
   writeSchedule,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule-data.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+import { shared } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule.js';
 
 const CTL = '01:145038';
 const [HALL, ATTIC, WATER] = ['climate.hall', 'climate.attic', 'water_heater.stored'];
@@ -315,6 +316,7 @@ afterEach(() => {
   house?.card.disconnectedCallback();
   house = null;
   document.body.replaceChildren();
+  Object.assign(shared, { drafts: {}, basis: {}, past: [], got: {}, busy: '', message: null });
   jest.useRealTimers();
 });
 
@@ -610,5 +612,91 @@ describe('The window of a zone', () => {
     expect(document.body.children).toHaveLength(2);
     house.card.disconnectedCallback();
     expect(document.body.children).toHaveLength(1);
+  });
+});
+
+describe('The cards of two tabs of a dashboard', () => {
+  /** Another card, as Home Assistant makes one for each tab. */
+  const secondCard = async () => {
+    const card = new (customElements.get('ramses-rf-ui-home-card'))();
+    const root = document.createElement('div');
+    document.body.append(root);
+    card.shadowRoot = root;
+    card.setConfig({ controller: CTL });
+    card.connectedCallback();
+    card.hass = house.hass;
+    await jest.advanceTimersByTimeAsync(10);
+    return { card, root };
+  };
+  let other;
+  afterEach(() => other.card.disconnectedCallback());
+
+  test('both show that the schedules are being read, and do not read twice', async () => {
+    await open({ known: false });
+    let answer;
+    const { callService } = house.hass;
+    house.hass.callService = async (...call) => {
+      await new Promise((resolve) => (answer = resolve));
+      return callService(...call);
+    };
+    await house.click('[data-sch="read"]');
+    // Opened while it goes on.
+    other = await secondCard();
+    expect(text(other.root, '.sch-bar')).toBe('House: reading Hall (1 of 3)…');
+    const button = other.root.querySelector('[data-sch="read"]');
+    expect(button.disabled).toBe(true);
+    button.disabled = false;
+    button.click();
+    for (const reading of [
+      'House: reading Attic (2 of 3)…',
+      'House: reading Hot water (3 of 3)…',
+    ]) {
+      answer();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(text(other.root, '.sch-bar')).toBe(reading);
+    }
+    answer();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(house.calls).toHaveLength(3);
+    expect(other.root.querySelector('.sch-bar')).toBeNull();
+    expect(other.root.querySelector('[data-sch="read"]').disabled).toBe(false);
+  });
+
+  test('a read goes on when its tab is left, which is not drawn anymore', async () => {
+    await open({ known: false });
+    let answer;
+    const { callService } = house.hass;
+    house.hass.callService = async (...call) => {
+      await new Promise((resolve) => (answer = resolve));
+      return callService(...call);
+    };
+    await house.click('[data-sch="read"]');
+    other = await secondCard();
+    house.card.disconnectedCallback();
+    const left = house.root.innerHTML;
+    // From now on Home Assistant only gives the states to the other one.
+    house.card = other.card;
+    for (let i = 0; i < 3; i++) {
+      answer();
+      await jest.advanceTimersByTimeAsync(10);
+    }
+    expect(house.root.innerHTML).toBe(left);
+    expect(house.calls).toHaveLength(3);
+    expect(other.root.querySelector('.house-row em')).toBeNull();
+    expect(text(other.root, '.sch-next')).toBe('Next 22:30 → 16.5°');
+  });
+
+  test('both have what is not sent yet, and each can send it', async () => {
+    await editHall();
+    other = await secondCard();
+    await house.press('[data-sch="warm"][data-arg="0.5"]');
+    await house.press('[data-sch="close"]');
+    expect(text(other.root, '.sch-bar')).toContain('Not sent yet: Hall');
+    // The tab with the change is gone.
+    house.card.disconnectedCallback();
+    other.root.querySelector('[data-sch="send"]').click();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(house.week(HALL)[0][0]).toEqual([390, 21.5]);
+    expect(text(other.root, '.sch-bar')).toBe('Stored in the controller.');
   });
 });
