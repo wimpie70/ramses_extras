@@ -22,8 +22,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from ...const import DOMAIN, PLATFORM_REGISTRY, RELOAD_PENDING_KEY
+from ...const import DOMAIN, PLATFORM_REGISTRY
 from ...feature_utils import get_enabled_features_dict
+from ..helpers.config_entry_reload import async_request_config_entry_reload
 from .cards import expose_feature_config_to_frontend, setup_card_files_and_config
 from .devices import (
     async_setup_platforms,
@@ -419,14 +420,17 @@ async def async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None
         # added/removed) so automations that listen to those external
         # entities get reloaded with fresh listener patterns.
         old_sensor_control = data.get("_last_sensor_control_options")
-        new_sensor_control = entry.options.get("sensor_control")
+        new_sensor_control_raw = entry.options.get("sensor_control")
+        new_sensor_control = (
+            dict(new_sensor_control_raw)
+            if isinstance(new_sensor_control_raw, dict)
+            else {}
+        )
         sensor_control_changed = (
             old_sensor_control is not None and old_sensor_control != new_sensor_control
         )
         # Persist for next comparison
-        data["_last_sensor_control_options"] = (
-            dict(new_sensor_control) if isinstance(new_sensor_control, dict) else {}
-        )
+        data["_last_sensor_control_options"] = new_sensor_control
 
         _LOGGER.debug(
             "async_update_listener: enabled_features_changed=%s, "
@@ -437,25 +441,7 @@ async def async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None
         )
 
         if enabled_features_changed or matrix_changed or sensor_control_changed:
-            if hass.data.get(RELOAD_PENDING_KEY) is True:
-                return
-
-            hass.data[RELOAD_PENDING_KEY] = True
-
-            async def _do_reload() -> None:
-                try:
-                    entry_id = getattr(entry, "entry_id", None)
-                    if not isinstance(entry_id, str) or not entry_id:
-                        return
-
-                    if hass.config_entries.async_get_entry(entry_id) is None:
-                        return
-
-                    await hass.config_entries.async_reload(entry_id)
-                finally:
-                    hass.data.pop(RELOAD_PENDING_KEY, None)
-
-            hass.async_create_task(_do_reload())
+            async_request_config_entry_reload(hass, entry)
 
     except Exception as e:
         _LOGGER.warning("Failed to update frontend feature configuration: %s", e)

@@ -14,7 +14,9 @@ from custom_components.ramses_extras import config_flow
 from custom_components.ramses_extras.const import (
     ALWAYS_ON_FEATURES,
     AVAILABLE_FEATURES,
+    DOMAIN,
     FEATURE_PARTS,
+    RELOAD_PENDING_KEY,
 )
 from custom_components.ramses_extras.features.co2_control import const as co2_const
 from custom_components.ramses_extras.features.ramses_rf_ui import (
@@ -56,6 +58,15 @@ class _House:
         self.hass.config_entries.async_entries.return_value = [self.entry]
         self.updates: list[dict[str, Any]] = []
         self.hass.config_entries.async_update_entry.side_effect = self._update
+        self.hass.config_entries.async_reload = AsyncMock()
+        self.created_tasks = []
+        self.hass.async_create_task.side_effect = self._create_task
+
+    def _create_task(self, coro: Any) -> MagicMock:
+        """Record a scheduled coroutine without running it."""
+        self.created_tasks.append(coro)
+        coro.close()
+        return MagicMock()
 
     def _update(self, entry: MagicMock, **changed: Any) -> None:
         self.updates.append(changed)
@@ -85,6 +96,19 @@ class _House:
         """Return the features that are on, without those that always are."""
         enabled = self.entry.data["enabled_features"]
         return {f for f, on in enabled.items() if on} - set(ALWAYS_ON_FEATURES)
+
+
+class _Fan:
+    """A ventilation device as the broker has it."""
+
+    id = "32:123456"
+    label = "Living room fan"
+    _SLUG = "FAN"
+
+
+def _with_fan(house: _House) -> None:
+    """Give the house one ventilation device."""
+    house.hass.data[DOMAIN] = {"devices": [_Fan()]}
 
 
 def _values(described: dict[str, Any]) -> dict[str, Any]:
@@ -351,6 +375,236 @@ async def test_what_is_stored_and_of_no_use() -> None:
     ):
         # Act and assert
         assert setting.value(hass, {setting.key: stored}) == value
+
+
+async def test_device_settings_are_described_per_compatible_device() -> None:
+    # Arrange
+    house = _House(
+        "temp_control",
+        device_feature_matrix={"32:123456": {"temp_control": True}},
+    )
+    _with_fan(house)
+    house.entry.options["temp_control"] = {
+        "32_123456": {"comfort_delta_activate": 1.7, "untouched": "keep"}
+    }
+
+    # Act
+    described = await house.described()
+    section = described["sections"]["feature_temp_control"]
+
+    # Assert
+    assert section["settings"] == []
+    assert [setting["key"] for setting in section["device_settings"]] == [
+        "enabled",
+        "comfort_delta_activate",
+        "comfort_delta_deactivate",
+        "cooling_delta_activate",
+        "cooling_delta_deactivate",
+        "min_outdoor_temp",
+        "min_bypass_mode_interval_seconds",
+        "default_desired_speed",
+        "dewpoint_guard_enabled",
+        "dewpoint_margin_c",
+        "supply_cooler_delta_activate",
+        "supply_cooler_delta_deactivate",
+        "min_supply_temp",
+    ]
+    described_delta = next(
+        setting
+        for setting in section["device_settings"]
+        if setting["key"] == "comfort_delta_activate"
+    )
+    assert described_delta["integer"] is False
+    assert described_delta["step"] == 0.1
+    assert section["devices"] == [
+        {
+            "id": "32:123456",
+            "name": "Living room fan",
+            "enabled": True,
+            "settings": {
+                "enabled": True,
+                "comfort_delta_activate": 1.7,
+                "comfort_delta_deactivate": 0.5,
+                "cooling_delta_activate": 1.0,
+                "cooling_delta_deactivate": 0.5,
+                "min_outdoor_temp": 10.0,
+                "min_bypass_mode_interval_seconds": 180,
+                "default_desired_speed": "high",
+                "dewpoint_guard_enabled": False,
+                "dewpoint_margin_c": 1.0,
+                "supply_cooler_delta_activate": 1.0,
+                "supply_cooler_delta_deactivate": 0.5,
+                "min_supply_temp": 10.0,
+            },
+        }
+    ]
+
+
+async def test_device_settings_save_preserves_unrelated_nested_options() -> None:
+    # Arrange
+    house = _House("temp_control")
+    _with_fan(house)
+    house.entry.options = {
+        "other": {"nested": "kept"},
+        "temp_control": {
+            "32_123456": {"comfort_delta_activate": 1.7, "untouched": "keep"}
+        },
+        "ramses_extras": {
+            "schema_version": 1,
+            "features": {
+                "temp_control": {
+                    "32_123456": {
+                        "comfort_delta_activate": 1.7,
+                        "untouched": "keep",
+                    }
+                },
+                "sensor_control": {
+                    "devices": {"32:123456": {"area_sensors": ["sensor.keep"]}}
+                },
+            },
+        },
+    }
+
+    # Act
+    answer = await house.save(
+        device_options={
+            "temp_control": {
+                "32:123456": {
+                    "comfort_delta_activate": 1.2,
+                    "min_bypass_mode_interval_seconds": 240,
+                }
+            }
+        }
+    )
+
+    # Assert: only the options are written, in one go
+    assert len(house.updates) == 1
+    assert set(house.updates[0]) == {"options"}
+    house.hass.config_entries.async_reload.assert_not_called()
+    assert len(house.created_tasks) == 1
+    assert house.hass.data[RELOAD_PENDING_KEY] is True
+    options = house.entry.options
+    assert options["other"] == {"nested": "kept"}
+    assert options["temp_control"]["32_123456"] == {
+        "comfort_delta_activate": 1.2,
+        "min_bypass_mode_interval_seconds": 240,
+        "untouched": "keep",
+    }
+    root = options["ramses_extras"]
+    assert root["schema_version"] == 1
+    assert root["features"]["temp_control"]["32_123456"] == {
+        "comfort_delta_activate": 1.2,
+        "min_bypass_mode_interval_seconds": 240,
+        "untouched": "keep",
+    }
+    assert root["features"]["sensor_control"]["devices"]["32:123456"] == {
+        "area_sensors": ["sensor.keep"]
+    }
+    device = answer["sections"]["feature_temp_control"]["devices"][0]
+    assert device["settings"]["comfort_delta_activate"] == 1.2
+    assert device["settings"]["min_bypass_mode_interval_seconds"] == 240
+
+
+async def test_device_enablement_is_saved_in_the_matrix() -> None:
+    # Arrange
+    house = _House("temp_control")
+    _with_fan(house)
+    house.entry.data["device_feature_matrix"] = {"32:123456": {"temp_control": True}}
+
+    # Act
+    with patch(
+        "custom_components.ramses_extras.framework.helpers.entity."
+        "simple_entity_manager.SimpleEntityManager"
+    ) as manager_class:
+        manager = manager_class.return_value
+        manager.remove_entities_for_feature = AsyncMock()
+        answer = await house.save(
+            device_options={"temp_control": {"32:123456": {"enabled": False}}}
+        )
+
+    # Assert: data and options have the same cleaned-up matrix
+    assert len(house.updates) == 1
+    assert set(house.updates[0]) == {"data", "options"}
+    assert house.entry.data["device_feature_matrix"] == {}
+    assert house.entry.options["device_feature_matrix"] == {}
+    house.hass.config_entries.async_reload.assert_not_called()
+    manager_class.assert_called_once_with(house.hass)
+    manager.remove_entities_for_feature.assert_awaited_once_with(
+        "temp_control", ["32:123456"]
+    )
+    device = answer["sections"]["feature_temp_control"]["devices"][0]
+    assert device["settings"]["enabled"] is False
+
+
+async def test_device_settings_are_all_or_nothing() -> None:
+    # Arrange
+    house = _House("temp_control", "humidity_control")
+    _with_fan(house)
+
+    # Act
+    answer = await house.save(
+        device_options={
+            "temp_control": {"32:123456": {"comfort_delta_activate": 1.2}},
+            "humidity_control": {
+                "32:123456": {"overrun_minutes": 121, "unknown": 1},
+                "32:000000": {"enabled": True},
+            },
+        }
+    )
+
+    # Assert: even the valid temperature change is not written
+    assert set(answer["errors"]) == {
+        "device:humidity_control:32:123456:overrun_minutes",
+        "device:humidity_control:32:123456:unknown",
+        "device:humidity_control:32:000000:enabled",
+    }
+    assert house.updates == []
+
+
+async def test_feature_and_device_settings_save_in_one_entry_update(
+    _nothing_on_disk: AsyncMock,
+) -> None:
+    # Arrange
+    house = _House()
+    _with_fan(house)
+    house.entry.options = {
+        "temp_control": {"32_123456": {"untouched": "keep"}},
+        "ramses_extras": {
+            "features": {
+                "temp_control": {"32_123456": {"untouched": "keep"}},
+                "sensor_control": {"devices": {"32:123456": {"keep": 1}}},
+            }
+        },
+    }
+
+    # Act
+    await house.save(
+        features={"temp_control": True},
+        device_options={
+            "temp_control": {
+                "32:123456": {"enabled": True, "comfort_delta_activate": 1.2}
+            }
+        },
+    )
+
+    # Assert: the feature save cannot replace the nested device settings
+    assert len(house.updates) == 1
+    assert house.on == {"temp_control"}
+    matrix = {"32:123456": {"temp_control": True}}
+    assert house.entry.data["device_feature_matrix"] == matrix
+    assert house.entry.options["device_feature_matrix"] == matrix
+    assert house.entry.options["temp_control"]["32_123456"] == {
+        "comfort_delta_activate": 1.2,
+        "untouched": "keep",
+    }
+    root = house.entry.options["ramses_extras"]
+    assert root["features"]["temp_control"]["32_123456"] == {
+        "comfort_delta_activate": 1.2,
+        "untouched": "keep",
+    }
+    assert root["features"]["sensor_control"]["devices"]["32:123456"] == {"keep": 1}
+    house.hass.config_entries.async_reload.assert_not_called()
+    _nothing_on_disk.assert_awaited_once()
 
 
 async def test_a_feature_registers_its_settings() -> None:

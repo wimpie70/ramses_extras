@@ -13,6 +13,10 @@ DOMAIN = "ramses_extras"
 # before the unload callbacks run, so nothing there survives a reload.
 RELOAD_PENDING_KEY = "ramses_extras_reload_pending"
 
+# Top-level hass.data key marking that another reload was requested while one
+# was in progress. Like RELOAD_PENDING_KEY, it survives unloading hass.data[DOMAIN].
+RELOAD_QUEUED_KEY = "ramses_extras_reload_queued"
+
 # Get the integration directory
 INTEGRATION_DIR = Path(__file__).parent
 
