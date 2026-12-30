@@ -78,11 +78,13 @@ describe('the shared Device Simulator store', () => {
         ([payload]) => payload.type === 'ramses_extras/device_simulator/get_rf_config'
       )
     ).toHaveLength(1);
-    expect([...typesOf(hass)].sort()).toEqual([
-      'ramses_extras/device_simulator/subscribe_devices',
-      'ramses_extras/device_simulator/subscribe_scenarios',
-      'state_changed',
-    ].sort());
+    expect([...typesOf(hass)].sort()).toEqual(
+      [
+        'ramses_extras/device_simulator/subscribe_devices',
+        'ramses_extras/device_simulator/subscribe_scenarios',
+        'state_changed',
+      ].sort()
+    );
 
     store.detach(first);
     expect(ended(hass)).toEqual([]);
@@ -163,9 +165,7 @@ describe('the shared Device Simulator store', () => {
 
     current.isConnected = false;
     store.detach(current);
-    await new Promise((resolve) =>
-      setTimeout(resolve, SIMULATOR_STOP_GRACE_MS + 50)
-    );
+    await new Promise((resolve) => setTimeout(resolve, SIMULATOR_STOP_GRACE_MS + 50));
   });
 
   test('does not keep a device subscription that finishes after detach', async () => {
@@ -174,9 +174,10 @@ describe('the shared Device Simulator store', () => {
     const unsubscribe = jest.fn();
     let answer;
     hass.connection.subscribeMessage.mockImplementationOnce(
-      () => new Promise((resolve) => {
-        answer = resolve;
-      })
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
     );
     store._hass = hass;
     store._active = true;
@@ -218,11 +219,13 @@ describe('the shared Device Simulator store', () => {
     readinessResolvers.forEach((resolve) => resolve(true));
     await flush();
 
-    expect([...typesOf(hass)].sort()).toEqual([
-      'ramses_extras/device_simulator/subscribe_devices',
-      'ramses_extras/device_simulator/subscribe_scenarios',
-      'state_changed',
-    ].sort());
+    expect([...typesOf(hass)].sort()).toEqual(
+      [
+        'ramses_extras/device_simulator/subscribe_devices',
+        'ramses_extras/device_simulator/subscribe_scenarios',
+        'state_changed',
+      ].sort()
+    );
 
     second.isConnected = false;
     store._consumers?.delete(second);
