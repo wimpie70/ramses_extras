@@ -1687,7 +1687,11 @@ Feature-owned panel metadata uses the same boundary:
 - `settings_contribution` declares the feature's sections on the settings
   page and the group they are in, and optionally its own settings as rows
   (see `framework/helpers/config/settings.py`). A section without rows stays
-  a form of the options flow.
+  a form of the options flow. A feature may also declare `device_settings`:
+  the framework then lists compatible devices, treats the `enabled` key as
+  device/feature-matrix state, validates the other keys as feature-owned
+  per-device config-entry options, and saves feature, matrix and option
+  changes in one backend-authoritative write.
 - `ventilation_control` declares how a ventilation control feature appears
   in the shared fan summary: its label, boost label, switch/active entity
   templates, trigger templates, knob templates, knob kind and knob title.

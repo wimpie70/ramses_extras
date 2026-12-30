@@ -79,7 +79,12 @@ const OTHER_OPTIONS = ['config', 'packet_log'];
 /** What the backend says is in each group, as far as it is on. */
 const GROUPS = {
   'Extras Configuration': ['features', 'advanced_settings'],
-  Ventilation: ['feature_hvac_fan_card', 'feature_co2_control'],
+  Ventilation: [
+    'feature_hvac_fan_card',
+    'feature_humidity_control',
+    'feature_temp_control',
+    'feature_co2_control',
+  ],
   Heating: ['feature_heating_control'],
   Debugger: ['feature_ramses_debugger'],
 };
@@ -99,6 +104,10 @@ let flows;
 let started;
 /** What was sent to save the settings that are described. */
 let sent;
+/** Device sections a test adds to what the backend describes. */
+let deviceSections;
+/** What is saved of them, by feature, device and key. */
+let savedDeviceOptions;
 /** The integrations that do not answer now. */
 let down;
 /** A section that gives the menu instead of a form. */
@@ -210,14 +219,35 @@ const settings = () => {
   const now = JSON.parse(DESCRIBED);
   now.groups = groupsNow();
   for (const feature of now.features) feature.on = on.has(feature.id);
-  for (const { settings: all } of Object.values(now.sections))
-    for (const setting of all) setting.value = saved[setting.key] ?? setting.default;
+  for (const step of Object.keys(deviceSections))
+    now.sections[step] ??= { settings: [], groups: [] };
+  for (const [step, section] of Object.entries(now.sections)) {
+    for (const setting of section.settings) setting.value = saved[setting.key] ?? setting.default;
+    const extra = deviceSections[step];
+    if (!extra) continue;
+    section.device_settings = extra.device_settings;
+    section.devices = extra.devices.map((device) => {
+      const values = { ...device.settings };
+      for (const { key, default: fallback } of extra.device_settings) {
+        values[key] =
+          savedDeviceOptions[step.replace(/^feature_/, '')]?.[device.id]?.[key] ??
+          values[key] ??
+          fallback;
+      }
+      return { ...device, settings: values };
+    });
+  }
   return now;
 };
 
 /** Saving them: all of it, or nothing and why. */
-const saveSettings = ({ features, options, understood }) => {
-  sent.push({ features, options, understood });
+const saveSettings = ({ features, options, device_options: deviceOptions = {}, understood }) => {
+  sent.push({
+    features,
+    options,
+    understood,
+    ...(Object.keys(deviceOptions).length ? { device_options: deviceOptions } : {}),
+  });
   if (down.includes('save')) throw new Error('Connection lost');
   const errors = {};
   const known = Object.values(settings().sections).flatMap((section) => section.settings);
@@ -229,6 +259,14 @@ const saveSettings = ({ features, options, understood }) => {
   if (Object.keys(errors).length) return { errors };
   for (const [id, now] of Object.entries(features)) on[now ? 'add' : 'delete'](id);
   saved = { ...saved, ...options };
+  for (const [feature, devices] of Object.entries(deviceOptions))
+    for (const [device, values] of Object.entries(devices)) {
+      savedDeviceOptions[feature] ??= {};
+      savedDeviceOptions[feature][device] = {
+        ...savedDeviceOptions[feature][device],
+        ...values,
+      };
+    }
   modified += 1;
   return settings();
 };
@@ -398,6 +436,8 @@ beforeEach(() => {
   };
   saved = {};
   sent = [];
+  deviceSections = {};
+  savedDeviceOptions = {};
   useDebuggerContribution();
   on = new Set(['hvac_fan_card', 'ramses_debugger', 'heating_control']);
   modified = 100;
@@ -1427,6 +1467,43 @@ describe('Settings as rows', () => {
   const LOG = 'ramses_debugger_log_path';
   const PACKETS = 'ramses_debugger_packet_log_path';
   const FLOWS = 'ramses_debugger_max_flows';
+  const TEMP_ID = 'device:temp_control:32:123456:comfort_delta_activate';
+  const TEMP_ON = 'device:temp_control:32:123456:enabled';
+  const useTemperatureDevices = () => {
+    on.add('temp_control');
+    deviceSections.feature_temp_control = {
+      device_settings: [
+        {
+          key: 'enabled',
+          name: 'Enabled',
+          help: 'Use temperature control for this fan.',
+          default: false,
+          value: false,
+        },
+        {
+          key: 'comfort_delta_activate',
+          name: 'Comfort delta on',
+          help: 'Start cooling above this difference.',
+          default: 1,
+          value: 1,
+          minimum: 0.1,
+          maximum: 5,
+          unit: '°C',
+          factor: 1,
+          integer: false,
+          step: 0.1,
+        },
+      ],
+      devices: [
+        {
+          id: '32:123456',
+          name: 'Living room fan',
+          enabled: false,
+          settings: { enabled: false, comfort_delta_activate: 1.7 },
+        },
+      ],
+    };
+  };
 
   test('have the name, what it is for and the field of Home Assistant', async () => {
     saved = { log_level: 'error', [PACKETS]: '/config/rf' };
@@ -1516,6 +1593,67 @@ describe('Settings as rows', () => {
     await click(item(HEATING));
     await click(item(DEBUGGER));
     expect($$('.fold').map((el) => el.open)).toEqual([false, false]);
+  });
+
+  test('of each device are in a closed group of its own', async () => {
+    useTemperatureDevices();
+    await openPage('Temperature Control');
+    expect(folds()).toEqual(['Living room fandisabled']);
+    expect(fold('Living room fan').open).toBe(false);
+    await click(fold('Living room fan').querySelector('summary'));
+    expect(fold('Living room fan').open).toBe(true);
+    expect(row(TEMP_ON)).not.toBeNull();
+    expect(form(TEMP_ID).schema[0].selector.number).toEqual({
+      min: 0.1,
+      max: 5,
+      step: 0.1,
+      mode: 'box',
+      unit_of_measurement: '°C',
+    });
+    expect(valueOf(TEMP_ID)).toBe(1.7);
+
+    fill(TEMP_ID, 0.05);
+    expect(wrongAt(TEMP_ID)).toBe('Between 0.1 and 5 °C.');
+    expect(button('Save').disabled).toBe(true);
+    fill(TEMP_ID, 1.25);
+    expect(wrongAt(TEMP_ID)).toBe('');
+    expect(listed()).toEqual(['Living room fan: Comfort delta on: 1.7 °C 1.25 °C']);
+    expect(fold('Living room fan').querySelector('.nav-dot').hidden).toBe(false);
+
+    await pressBar('Save');
+    expect(sent[0].device_options).toEqual({
+      temp_control: { '32:123456': { comfort_delta_activate: 1.25 } },
+    });
+    expect(valueOf(TEMP_ID)).toBe(1.25);
+    expect(fold('Living room fan').querySelector('.nav-dot').hidden).toBe(true);
+
+    await pressBar('Undo');
+    expect(sent[1].device_options).toEqual({
+      temp_control: { '32:123456': { comfort_delta_activate: 1.7 } },
+    });
+    expect(valueOf(TEMP_ID)).toBe(1.7);
+  });
+
+  test('of a device include its enablement in the same nested save', async () => {
+    useTemperatureDevices();
+    await openPage('Temperature Control');
+    await click(fold('Living room fan').querySelector('summary'));
+    fill(TEMP_ON, true);
+    fill(TEMP_ID, 1.2);
+    expect(words(fold('Living room fan').querySelector('summary'))).toBe('Living room fanenabled');
+
+    await pressBar('Save');
+    expect(sent[0]).toEqual({
+      features: {},
+      options: {},
+      understood: {},
+      device_options: {
+        temp_control: {
+          '32:123456': { enabled: true, comfort_delta_activate: 1.2 },
+        },
+      },
+    });
+    expect(folds()).toEqual(['Living room fanenabled']);
   });
 
   test('write numbers as Home Assistant does', async () => {

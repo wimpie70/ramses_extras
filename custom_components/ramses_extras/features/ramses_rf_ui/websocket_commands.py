@@ -1835,6 +1835,7 @@ async def ws_settings(
         probatio.Required("type"): WS_SETTINGS_SAVE,
         probatio.Optional("features", default=dict): {str: bool},
         probatio.Optional("options", default=dict): {str: object},
+        probatio.Optional("device_options", default=dict): {str: {str: {str: object}}},
         probatio.Optional("understood", default=dict): {str: bool},
     }
 )
@@ -1861,7 +1862,12 @@ async def ws_settings_save(
         return
     try:
         await async_save(
-            hass, entry, msg["features"], msg["options"], msg["understood"]
+            hass,
+            entry,
+            msg["features"],
+            msg["options"],
+            msg["understood"],
+            msg.get("device_options", {}),
         )
     except SettingsRefusedError as err:
         connection.send_result(msg["id"], {"errors": err.errors})

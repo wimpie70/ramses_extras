@@ -4,7 +4,7 @@ from typing import Any
 
 from homeassistant.helpers.entity import EntityCategory
 
-from ...framework.helpers.config.settings import Contribution, Section
+from .settings import CONTRIBUTION
 
 # Feature identification
 FEATURE_ID = "co2_control"
@@ -180,11 +180,7 @@ FEATURE_DEFINITION = {
     "number_configs": CO2_NUMBER_CONFIGS,
     "boolean_configs": CO2_BINARY_SENSOR_CONFIGS,
     "device_entity_mapping": CO2_DEVICE_ENTITY_MAPPING,
-    "settings_contribution": Contribution(
-        sections=(
-            Section(step_id="feature_co2_control", group="ventilation", order=50),
-        ),
-    ),
+    "settings_contribution": CONTRIBUTION,
     "ventilation_control": {
         "label": "CO2 control",
         "boost_label": "CO2 boost",
