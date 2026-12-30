@@ -75,6 +75,12 @@ export const createPanelContribution = ({ t }) => ({
           element: "ramses-packet-log-explorer",
           module: "ramses-packet-log-explorer.js",
         },
+        {
+          id: "downloads",
+          name: t("panel.pages.downloads"),
+          element: "ramses-debug-downloads",
+          module: "ramses-debug-downloads.js",
+        },
       ],
     },
   ],

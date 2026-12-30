@@ -1530,7 +1530,12 @@ describe('What is a small screen', () => {
 
 describe('The debugger', () => {
   // Stand-ins for the cards of the ramses_debugger feature.
-  const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
+  const CARDS = [
+    'ramses-log-explorer',
+    'ramses-traffic-analyser',
+    'ramses-packet-log-explorer',
+    'ramses-debug-downloads',
+  ];
   const card = () => $('#feature-slot').firstElementChild;
   const tab = (name) => $(`nav:not(.parts) [data-tab="${name}"]`);
   let made;
@@ -1647,8 +1652,8 @@ describe('The debugger', () => {
   test('has a page for each card, and only the open one is there', async () => {
     await open();
     await click(box('Debugger'));
-    expect(inner()).toEqual(['log', 'traffic', 'packet-log']);
-    expect(innerNames()).toEqual(['Log', 'Traffic', 'Packet log']);
+    expect(inner()).toEqual(['log', 'traffic', 'packet-log', 'downloads']);
+    expect(innerNames()).toEqual(['Log', 'Traffic', 'Packet log', 'Downloads']);
     expect(card().id).toBe('ramses-log-explorer');
     expect(card().setConfig).toHaveBeenCalledWith({ name: 'ramses-log-explorer' });
     expect(card().hass).toBe(hass);
@@ -1658,12 +1663,14 @@ describe('The debugger', () => {
     expect(root.querySelector('#ramses-log-explorer')).toBeNull();
     await click(tab('packet-log'));
     expect(card().id).toBe('ramses-packet-log-explorer');
-    expect(made.length).toBe(3);
+    await click(tab('downloads'));
+    expect(card().id).toBe('ramses-debug-downloads');
+    expect(made.length).toBe(4);
 
     // The same card again: it still has what the user picked.
     await click(tab('log'));
     expect(card()).toBe(made[0]);
-    expect(made.length).toBe(3);
+    expect(made.length).toBe(4);
   });
 
   test('only the open card gets the new states', async () => {
@@ -1726,7 +1733,7 @@ describe('The debugger', () => {
     await click(box('Debugger'));
     expect(title()).toBe('Debugger');
     expect($('.parts')).toBeNull();
-    expect(inner()).toEqual(['log', 'traffic', 'packet-log']);
+    expect(inner()).toEqual(['log', 'traffic', 'packet-log', 'downloads']);
     await click(arrow());
     expect(boxes()).toContain('Debugger');
   });

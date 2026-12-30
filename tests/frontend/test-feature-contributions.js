@@ -95,6 +95,7 @@ describe('feature translations', () => {
           'panel.pages.log': 'Log-NL',
           'panel.pages.traffic': 'Verkeer',
           'panel.pages.packet_log': 'Pakketlog',
+          'panel.pages.downloads': 'Downloads',
         })[key] ?? key,
     });
 
@@ -106,6 +107,7 @@ describe('feature translations', () => {
       'Log-NL',
       'Verkeer',
       'Pakketlog',
+      'Downloads',
     ]);
   });
 

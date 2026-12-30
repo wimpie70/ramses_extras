@@ -53,6 +53,7 @@ class TestRamsesDebuggerConst:
             "log_get_tail",
             "log_get_lines",
             "log_search",
+            "log_prepare_download",
             "packet_log_list_files",
             "packet_log_get_messages",
             "messages_get_messages",

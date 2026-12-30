@@ -62,6 +62,41 @@
       "verdict_inconclusive": "Inconclusive",
       "warn_low_delta": "Outdoor and supply temperatures are nearly equal — the bypass can barely perturb the supply air, so the run will probably be inconclusive. Run anyway?",
       "hint_bypass_closed": "The bypass stayed closed most of the window — check that it actually opened (the valve takes up to ~1 min). Some units refuse to hold the bypass open when outdoor air is warmer than indoor air; retry when outdoor < indoor."
+    },
+    "downloads": {
+      "title": "Diagnostics and downloads",
+      "privacy": "Review these files before uploading them publicly. Packet logs contain device IDs; Home Assistant logs can contain entity names, paths and local network details. When enabled, obvious key/value secrets are redacted from log extracts, but the files are not anonymised.",
+      "logs_title": "Raw log extracts",
+      "window": "Time window",
+      "windows": {
+        "5m": "last 5 minutes",
+        "15m": "last 15 minutes",
+        "30m": "last 30 minutes",
+        "1h": "last hour",
+        "2h": "last 2 hours",
+        "6h": "last 6 hours",
+        "12h": "last 12 hours",
+        "24h": "last 24 hours"
+      },
+      "ha_title": "Home Assistant log",
+      "ha_description": "Best for ramses_cc, ramses_extras and integration-level errors.",
+      "packet_title": "Ramses packet log",
+      "packet_description": "Best for upstream ramses_rf protocol, decoding and message-flow reports.",
+      "download": "Download",
+      "preparing": "Preparing the extract…",
+      "prepared": "Downloaded {filename} ({size}).",
+      "truncated": "The extract was capped; only the newest complete entries are included.",
+      "empty": "No timestamped lines were found in this window.",
+      "failed": "Download failed: {message}",
+      "loading": "Checking availability…",
+      "no_file": "No log file found.",
+      "files_found": "{count} log files found.",
+      "diagnostics_title": "Integration diagnostics",
+      "cc_title": "ramses_cc diagnostics",
+      "cc_description": "The standard redacted Home Assistant diagnostics for the ramses_cc config entry.",
+      "diagnostics_unavailable": "No ramses_cc diagnostics are available.",
+      "scrub_secrets": "Redact obvious secrets",
+      "admin_only": "Downloads require a Home Assistant administrator account."
     }
   },
   "panel": {
@@ -71,7 +106,8 @@
     "pages": {
       "log": "Log",
       "traffic": "Traffic",
-      "packet_log": "Packet log"
+      "packet_log": "Packet log",
+      "downloads": "Downloads"
     },
     "rows": {
       "errors": "Errors",

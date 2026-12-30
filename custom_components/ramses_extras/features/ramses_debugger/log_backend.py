@@ -13,7 +13,9 @@ All public helpers are designed for use by WebSocket handlers.
 from __future__ import annotations
 
 import gzip
+import mmap
 import os
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -73,6 +75,26 @@ def get_configured_log_path(hass: HomeAssistant) -> Path:
         return Path(raw.strip())
 
     return Path(hass.config.path("home-assistant.log"))
+
+
+def _newest_existing_file(candidates: Iterable[Path]) -> Path | None:
+    """Return the existing candidate with the newest modification time.
+
+    A stale log left behind by a previous configuration must not shadow the
+    file that is actively being written (issue 438 follow-up: a legacy
+    ``/config/packet_log.log`` hid the live ``ramses_rf_logs`` default).
+    """
+    best: tuple[float, Path] | None = None
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            mtime = candidate.stat().st_mtime
+        except OSError:
+            continue
+        if best is None or mtime > best[0]:
+            best = (mtime, candidate)
+    return best[1] if best is not None else None
 
 
 def _resolve_packet_log_base_path(
@@ -150,13 +172,15 @@ def get_configured_packet_log_path(hass: HomeAssistant) -> Path | None:
                     return path
 
                 if not packet_log_path:
-                    for candidate in _default_packet_log_candidates(packet_log_prefix):
-                        if candidate.exists():
-                            return candidate
+                    path = _newest_existing_file(
+                        _default_packet_log_candidates(packet_log_prefix)
+                    )
+                    if path:
+                        return path
 
-            for candidate in _default_packet_log_candidates():
-                if candidate.exists():
-                    return candidate
+            path = _newest_existing_file(_default_packet_log_candidates())
+            if path:
+                return path
     except Exception:
         return None
 
@@ -218,7 +242,26 @@ def discover_log_files(base_path: Path) -> list[LogFileInfo]:
             )
         )
 
-    files.sort(key=lambda f: (f.modified_at, f.file_id), reverse=True)
+    def rotation_key(info: LogFileInfo) -> tuple[int, float, str]:
+        """Sort the base file first, then numbered rotations newest-first."""
+        if info.file_id == stem:
+            return (0, 0.0, info.file_id)
+
+        rotated = info.file_id[len(stem) + 1 :]
+        if rotated.endswith(".gz"):
+            rotated = rotated[:-3]
+        try:
+            return (1, float(int(rotated)), info.file_id)
+        except ValueError:
+            pass
+
+        try:
+            modified = info.path.stat().st_mtime
+        except OSError:
+            modified = 0.0
+        return (2, -modified, info.file_id)
+
+    files.sort(key=rotation_key)
     return files
 
 
@@ -244,6 +287,200 @@ def resolve_log_file_id(base_path: Path, file_id: str) -> Path | None:
         return None
 
     return p
+
+
+_TIMESTAMP_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)"
+)
+_SECRET_ASSIGNMENT_RE = re.compile(
+    r"\b(password|passwd|token|api[_-]?key|secret|authorization|"
+    r"access[_-]?token|refresh[_-]?token|client[_-]?secret)\b"
+    r"(['\"]?)"
+    r"(\s*[=:]\s*)"
+    r"(['\"]?)"
+    r"([^\s,'\"\]}]+)",
+    re.IGNORECASE,
+)
+_AUTHORIZATION_RE = re.compile(
+    r"\b(authorization\b)(['\"]?)(\s*[=:]\s*)(['\"]?)"
+    r"(?:bearer\s+|basic\s+)?[^\s,'\"\]}]+",
+    re.IGNORECASE,
+)
+_BEARER_RE = re.compile(r"\b(bearer\s+)([A-Za-z0-9._~+/-]+=*)", re.IGNORECASE)
+
+
+def _local_naive(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone().replace(tzinfo=None)
+
+
+def _parse_log_timestamp(line: str) -> datetime | None:
+    """Parse the ISO-like timestamp at the start of a log line."""
+    match = _TIMESTAMP_RE.match(line)
+    if not match:
+        return None
+
+    raw = match.group(1)
+    if len(raw) > 10 and raw[10] == " ":
+        raw = f"{raw[:10]}T{raw[11:]}"
+    if raw.endswith("Z"):
+        raw = f"{raw[:-1]}+00:00"
+    if re.search(r"[+-]\d{4}$", raw):
+        raw = f"{raw[:-2]}:{raw[-2:]}"
+
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return _local_naive(parsed)
+
+
+def _scrub_secret_line(line: str) -> str:
+    """Redact obvious key/value secrets from one log line."""
+
+    def assignment(match: re.Match[str]) -> str:
+        key, key_quote, separator, value_quote, _value = match.groups()
+        return f"{key}{key_quote}{separator}{value_quote}<redacted>"
+
+    line = _AUTHORIZATION_RE.sub(
+        lambda match: (
+            f"{match.group(1)}{match.group(2)}{match.group(3)}"
+            f"{match.group(4)}<redacted>"
+        ),
+        line,
+    )
+    line = _BEARER_RE.sub(lambda match: f"{match.group(1)}<redacted>", line)
+    return _SECRET_ASSIGNMENT_RE.sub(assignment, line)
+
+
+def _iter_lines_reverse(path: Path) -> Iterable[str]:
+    """Yield the lines of a plain log file backwards without reading it all."""
+    if path.suffix == ".gz":
+        try:
+            lines = list(_open_text(path))
+        except OSError:
+            return
+        yield from reversed(lines)
+        return
+
+    try:
+        with path.open("rb") as raw_file:
+            try:
+                mapped = mmap.mmap(raw_file.fileno(), 0, access=mmap.ACCESS_READ)
+            except OSError, ValueError:
+                return
+            with mapped:
+                end = len(mapped)
+                ends_with_newline = end > 0 and mapped[end - 1 : end] == b"\n"
+                first = True
+                while end > 0:
+                    newline = mapped.rfind(b"\n", 0, end)
+                    if newline == -1:
+                        raw = mapped[:end]
+                        end = 0
+                    else:
+                        raw = mapped[newline + 1 : end]
+                        end = newline
+
+                    if first:
+                        first = False
+                        if ends_with_newline and raw == b"":
+                            continue
+                    if raw.endswith(b"\r"):
+                        raw = raw[:-1]
+                    yield raw.decode("utf-8", errors="replace") + "\n"
+    except OSError:
+        return
+
+
+def extract_windowed_log(
+    paths: Iterable[Path],
+    *,
+    since: datetime,
+    max_chars: int = 4_000_000,
+    scrub_secrets: bool = True,
+) -> dict[str, Any]:
+    """Extract the newest log entries inside a time window.
+
+    ``paths`` must be ordered newest first, as returned by
+    :func:`discover_log_files`. Lines without a timestamp are treated as
+    continuations of the preceding timestamped log entry, so tracebacks stay
+    attached to their first line. When the result is too large, the oldest
+    complete entries are omitted and ``truncated`` is true.
+
+    :param paths: Log files to scan, newest first.
+    :type paths: Iterable[Path]
+    :param since: Start of the window; naive values are local time.
+    :type since: datetime
+    :param max_chars: Maximum characters in the returned raw log body.
+    :type max_chars: int
+    :param scrub_secrets: Redact obvious key/value secrets when true.
+    :type scrub_secrets: bool
+    :return: Extraction result with text, metadata and truncation state.
+    :rtype: dict[str, Any]
+    """
+    since_local = _local_naive(since)
+    max_chars = max(1, min(int(max_chars), 8_000_000))
+
+    # Tuples are (entry text, line count, timestamp, file name). The scan is
+    # backwards, so this list is ordered newest-to-oldest until reversed below.
+    entries_reverse: list[tuple[str, int, datetime, str]] = []
+    chars = 0
+    truncated = False
+    stop_scanning = False
+
+    for path in paths:
+        if stop_scanning:
+            break
+        pending_continuation: list[str] = []
+        for raw_line in _iter_lines_reverse(path):
+            line = raw_line if raw_line.endswith("\n") else f"{raw_line}\n"
+            stamp = _parse_log_timestamp(line)
+            if stamp is None:
+                pending_continuation.append(line)
+                continue
+            if stamp < since_local:
+                stop_scanning = True
+                pending_continuation = []
+                break
+
+            entry_lines = [line, *reversed(pending_continuation)]
+            pending_continuation = []
+            if scrub_secrets:
+                entry_lines = [_scrub_secret_line(item) for item in entry_lines]
+            entry = "".join(entry_lines)
+            entries_reverse.append((entry, len(entry_lines), stamp, path.name))
+            chars += len(entry)
+
+            if chars > max_chars:
+                truncated = True
+                stop_scanning = True
+                break
+
+    while entries_reverse and chars > max_chars:
+        removed, _line_count, _stamp, _file_name = entries_reverse.pop()
+        chars -= len(removed)
+
+    entries = list(reversed(entries_reverse))
+    text = "".join(entry for entry, _count, _stamp, _name in entries)
+    files: list[str] = []
+    for _entry, _count, _stamp, file_name in entries:
+        if file_name not in files:
+            files.append(file_name)
+
+    first_stamp = entries[0][2] if entries else None
+    last_stamp = entries[-1][2] if entries else None
+    return {
+        "text": text,
+        "line_count": sum(count for _entry, count, _stamp, _name in entries),
+        "char_count": len(text),
+        "truncated": truncated,
+        "files": files,
+        "first_timestamp": first_stamp.isoformat() if first_stamp else None,
+        "last_timestamp": last_stamp.isoformat() if last_stamp else None,
+    }
 
 
 def _open_text(path: Path | LogSnapshot) -> Iterable[str]:
