@@ -857,8 +857,15 @@ export class SettingsView {
    * Opened from a page of this integration: start with its settings, and
    * with this section of them when there is one.
    */
-  startWith(domain, id = null) {
-    this._wanted = domain ? { domain, id } : null;
+  startWith(domain, id = null, deviceId = null) {
+    this._wanted = domain ? { domain, id, deviceId } : null;
+  }
+
+  /** Open the device fold a caller asked for, when this is a described page. */
+  _openWantedDevice(wanted) {
+    if (!wanted?.id || !wanted.deviceId || !this._page?.has(wanted.id))
+      return false;
+    return this._page.openDevice(wanted.id, wanted.deviceId);
   }
 
   /** The section to go to for that, or null to stay where we are. */
@@ -890,13 +897,16 @@ export class SettingsView {
       return;
     }
     if (this._started || this.dirty) {
+      const openedDevice = this._openWantedDevice(wanted);
       const section = this._busy ? null : this._elsewhere(wanted);
       if (section) this._selectSection(section);
       else this._render();
+      // The fold opens in the section that is already drawn.
+      if (!section && openedDevice) this._render();
       return;
     }
     this._started = true;
-    await this._init(wanted?.domain ?? this._sources[0].domain);
+    await this._init(wanted?.domain ?? this._sources[0].domain, wanted);
     // Failed to load: try again the next time the tab is shown.
     if (!this._sections.length || this._incomplete) this._started = false;
   }
@@ -923,6 +933,7 @@ export class SettingsView {
     this._closed = false;
     const typed = this._step?.type === "form";
     this._message = null;
+    this._openWantedDevice(wanted);
     await this._run(async () => {
       await this._openSection(this._elsewhere(wanted) ?? this._section);
       if (typed) {
@@ -970,8 +981,8 @@ export class SettingsView {
     }
   }
 
-  /** Load the sections, and open the first one of an integration. */
-  async _init(domain) {
+  /** Load the sections, and open the asked or first one of an integration. */
+  async _init(domain, wanted = null) {
     await this._run(async () => {
       this._sections = [];
       this._section = null;
@@ -989,7 +1000,11 @@ export class SettingsView {
         }
       }
       const root = await this._loadSections(last);
-      const section = this._sections.find((s) => s.source === last);
+      const section =
+        this._sections.find(
+          (s) => s.source === last && wanted?.id && s.id === wanted.id,
+        ) ?? this._sections.find((s) => s.source === last);
+      this._openWantedDevice(wanted);
       if (!root || root.type === "menu") await this._openSection(section, root);
       else {
         this._section = section;
@@ -1875,13 +1890,13 @@ export class RamsesRfUiPanel extends HTMLElement {
    * returns to the tab before instead of leaving the panel. The settings
    * can be opened on one of their sections.
    */
-  _setTab(tab, section = null) {
+  _setTab(tab, section = null, deviceId = null, settingsDomain = null) {
     if (tab === this._tab) {
       // The gear again: close the settings.
       if (this._inSettings) this._setTab(this._beforeSettings);
       return;
     }
-    this._showTab(tab, section);
+    this._showTab(tab, section, deviceId, settingsDomain);
     history.pushState(
       { ...history.state, [TAB_STATE]: tab, [SECTION_STATE]: false },
       "",
@@ -1891,7 +1906,7 @@ export class RamsesRfUiPanel extends HTMLElement {
   }
 
   /** Another tab: without the dialog and the errors of the one before. */
-  _showTab(tab, section = null) {
+  _showTab(tab, section = null, deviceId = null, settingsDomain = null) {
     const before = this._tab;
     this._tab = tab;
     this._noDialog();
@@ -1901,7 +1916,11 @@ export class RamsesRfUiPanel extends HTMLElement {
     const fromSettings = this._settingsTabs.includes(before);
     if (this._inSettings && !fromSettings) this._beforeSettings = before;
     if (tab === "settings") {
-      this._settings.startWith(this._settingsOf(before), section);
+      this._settings.startWith(
+        settingsDomain ?? this._settingsOf(before),
+        section,
+        deviceId,
+      );
       // Start with the list, or with the section, or what is not saved yet.
       this._settings.showSection(Boolean(section) || this._settings.dirty);
     }

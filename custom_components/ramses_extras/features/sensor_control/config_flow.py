@@ -1490,7 +1490,7 @@ async def async_step_sensor_control_config(
         # Set defaults for form fields
         zone_id_default = existing_zone.get("zone_id") if existing_zone else ""
         zone_type_default = (
-            existing_zone.get("type") if existing_zone else "custom_valve"
+            existing_zone.get("type") if existing_zone else "paired_valves"
         )
         enabled_default = existing_zone.get("enabled", True) if existing_zone else True
 
@@ -1506,7 +1506,7 @@ async def async_step_sensor_control_config(
 
         if user_input is not None:
             zone_id = str(user_input.get("zone_id") or "").strip()
-            zone_type = str(user_input.get("type") or "custom_valve")
+            zone_type = str(user_input.get("type") or "paired_valves")
             enabled = bool(user_input.get("enabled", True))
 
             if zone_type == "paired_valves":
@@ -1621,12 +1621,19 @@ async def async_step_sensor_control_config(
         min_default = existing_zone.get("min_position", 0) if existing_zone else 0
         max_default = existing_zone.get("max_position", 100) if existing_zone else 100
 
-        schema_fields[
-            probatio.Optional("inlet_valve_entity", default=inlet_default)
-        ] = cover_selector
-        schema_fields[
-            probatio.Optional("outlet_valve_entity", default=outlet_default)
-        ] = cover_selector
+        cover_selector_or_none = probatio.Any(None, cover_selector)
+        inlet_key = (
+            probatio.Optional("inlet_valve_entity")
+            if not inlet_default
+            else probatio.Optional("inlet_valve_entity", default=inlet_default)
+        )
+        outlet_key = (
+            probatio.Optional("outlet_valve_entity")
+            if not outlet_default
+            else probatio.Optional("outlet_valve_entity", default=outlet_default)
+        )
+        schema_fields[inlet_key] = cover_selector_or_none
+        schema_fields[outlet_key] = cover_selector_or_none
         schema_fields[probatio.Optional("min_position", default=min_default)] = (
             selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0, max=100, step=1)
