@@ -89,6 +89,12 @@ const CORE_BEHIND = {
 
 const DOMAIN = new URL(import.meta.url).searchParams.get("cc") || "ramses_cc";
 
+/**
+ * Generic navigation request a feature workspace can send to the shell.
+ * The detail names a settings section and optionally a device fold in it.
+ */
+const OPEN_SETTINGS_EVENT = "ramses-extras-open-settings";
+
 // Kept in this browser: each device opens the way its user likes.
 // What the page opens on: a tab, or LAST_USED for the one used last.
 const OPEN_ON_KEY = `${DOMAIN}.open_on`;
@@ -420,6 +426,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._panelExampleRetryAt = 0;
     this._featureSettings = new Map();
     this._contributionCardFeatures = {};
+    this._handleOpenSettings = (event) => this._openRequestedSettings(event);
     applyPanelSettings(this._tree);
   }
 
@@ -433,9 +440,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     const before = this._hass;
     for (const settings of this._featureSettings.values()) settings.hass = hass;
     super.hass = hass;
-    // The others get it when they are opened.
+    // The others get it when they are opened. A kept card that is between
+    // panel pages must not start yet: connecting it later resumes its state.
     const card = this._contributionCards[this._contributionCardKeys[this._tab]];
-    if (card) card.hass = this._hass;
+    if (card?.isConnected) card.hass = this._hass;
     // Not every page is drawn again for a new state, the bar is.
     const isNew = (id) => this._hass.states[id] !== before?.states[id];
     if (this._tree?.gateways?.some((gw) => gw.entities.some(isNew)))
@@ -505,15 +513,39 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   connectedCallback() {
     super.connectedCallback();
     this._remember();
+    this.shadowRoot?.addEventListener?.(
+      OPEN_SETTINGS_EVENT,
+      this._handleOpenSettings,
+    );
     this._screen?.addEventListener("change", this._onScreen);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.shadowRoot?.removeEventListener?.(
+      OPEN_SETTINGS_EVENT,
+      this._handleOpenSettings,
+    );
     // Nobody can answer it any more.
     if (this._choosing) this._noDialog();
     for (const settings of this._featureSettings.values()) settings.close();
     this._screen?.removeEventListener("change", this._onScreen);
+  }
+
+  /** Open the settings section a feature workspace asks for. */
+  _openRequestedSettings(event) {
+    const { domain, section, deviceId } = event.detail ?? {};
+    if (typeof section !== "string" || !/^[a-z0-9_]+$/.test(section)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this._leave(() =>
+      this._setTab(
+        "settings",
+        section,
+        typeof deviceId === "string" ? deviceId : null,
+        typeof domain === "string" ? domain : null,
+      ),
+    );
   }
 
   /** Load the small contribution modules declared in the tree. */
@@ -688,16 +720,24 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
    * Back to the overview that a part was opened from is a step back, not
    * one more: the Back button of a phone then leaves the panel.
    */
-  _setTab(tab, section) {
+  _setTab(tab, section = null, deviceId = null, settingsDomain = null) {
     const from = this._tab;
-    // In a feature part the gear is for that feature when it says so.
+    // In a feature part the gear is for that feature when it says so. A
+    // workspace deep link names its own section instead, and is not the gear.
     const featureSettings = this._part()?.settingsTab;
-    if (tab === "settings" && featureSettings) tab = featureSettings;
+    if (
+      tab === "settings" &&
+      !section &&
+      !deviceId &&
+      !settingsDomain &&
+      featureSettings
+    )
+      tab = featureSettings;
     if (tab === "overview" && history.state?.[FROM_OVERVIEW]) {
       history.back();
       return;
     }
-    super._setTab(tab, section);
+    super._setTab(tab, section, deviceId, settingsDomain);
     if (tab !== from)
       history.replaceState(
         { ...history.state, [FROM_OVERVIEW]: from === "overview" },
@@ -705,8 +745,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       );
   }
 
-  _showTab(tab, section) {
-    super._showTab(tab, section);
+  _showTab(tab, section = null, deviceId = null, settingsDomain = null) {
+    super._showTab(tab, section, deviceId, settingsDomain);
     this._remember();
   }
 
@@ -1111,8 +1151,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       this._contributionCardConfigs[key] = configKey;
     }
     this._contributionCardKeys[tab] = key;
-    card.hass = this._hass;
+    // Connect before hass: a card kept from before can then resume its own
+    // local UI state instead of being restarted while still disconnected.
     slot.replaceChildren(card);
+    card.hass = this._hass;
   }
 
   /** Import the module of a feature card once; whether the card is there. */

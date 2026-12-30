@@ -1,0 +1,10 @@
+{
+  "panel": {
+    "part": {
+      "name": "FAN Configuration"
+    },
+    "pages": {
+      "configuration": "FAN Configuration"
+    }
+  }
+}
