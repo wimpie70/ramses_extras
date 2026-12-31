@@ -1688,6 +1688,27 @@ Contract rules:
   hook errors so one broken feature contribution cannot prevent the rest of
   the panel from loading.
 
+#### Heating: what the shell owns and what features fill
+
+The heating is split differently from a part that a feature contributes as a
+whole. The shell owns the topology; `heating_control` fills it.
+
+| Owned by the `ramses_rf_ui` shell | Owned by `heating_control` |
+| --- | --- |
+| The Heating tab and its navigation | The switches: page, card, dashboard, schedules |
+| The controller and zone tree, and editing it | What the overview says: rows, zone lines, tab badge (`www/heating_control/overview.js`) |
+| Devices and faked sensors | Schedules and setpoints on the card and dashboard (`schedules.js`) |
+| The shared drawing code (`ramses-rf-ui-home.js`) and data fetching | The overview example, and which assets the card and dashboard are |
+
+The systems tree names the modules to load: `heating_overview` while the page
+is on, and `schedules` while schedules are on. Both come from the feature's
+`systems_tree_provider`. The shell passes its drawing helpers to them, so they
+do not import the shell.
+
+The card and dashboard are the exception: they are views of the shared tree,
+and import the shell's drawing code by a relative path. Feature code that only
+fills a part of the heating takes the helpers it is given instead.
+
 `ramses_debugger` is the pilot implementation of this contract. Its panel
 module declares the debugger part and tabs; its explorer/analyser modules stay
 feature-owned and are imported lazily only when opened.
@@ -1743,11 +1764,16 @@ Feature-owned panel metadata uses the same boundary:
   remain behind feature websocket commands or lazy panel pages.
 - `panel_assets` declares versioned JavaScript assets that the always-on RF
   UI shell must add to Home Assistant while the feature and the named option
-  are enabled. The shell owns registration lifecycle and cache busting; the
-  feature owns which assets exist and which options control them. Heating's
-  dashboard card and dashboard strategy use this boundary. The shared
-  heating topology renderer remains shell infrastructure until the heating
-  feature grows its real control/UI implementation.
+  are enabled. The shell owns serving, registration lifecycle and cache
+  busting; the feature owns which assets exist and which options control them.
+  Each entry has a `module`, an `option` and optionally a `folder`: the folder
+  in `features/` whose `frontend/` holds the module, by default the feature's
+  own. Such a folder is served as
+  `/api/ramses_extras/features/<folder>/frontend/`, so the addresses mirror the
+  folders and a module can import one of another folder by a relative path.
+  Heating's dashboard card (`features/heating_card`) and dashboard strategy
+  (`features/heating_dashboard`) use this. Those two folders are not features:
+  they have no definition and no switch of their own.
 - `panel_example` declares the feature-owned overview example shown while
   the feature is disabled:
 
