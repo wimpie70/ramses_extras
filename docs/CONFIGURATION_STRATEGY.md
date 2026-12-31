@@ -377,7 +377,7 @@ an explicit mirror.
 | Humidity Control | Per-device config-entry options plus device/feature matrix; overrun also has number/select entity mirrors | Exposed per compatible fan; scalar saves reload the entry so mirrors and automations use the saved values | Longer term, make the entity mirror ownership explicit or remove duplication |
 | Temperature Control | Per-device config-entry options plus device/feature matrix; desired speed also has a select entity mirror | Exposed per compatible fan; scalar saves reload the entry | Longer term, make the entity mirror ownership explicit or remove duplication |
 | CO2 Control | Per-device config-entry options plus device/feature matrix; thresholds and hysteresis also have number entity mirrors | Exposed per compatible fan; scalar saves reload the entry | Longer term, make the entity mirror ownership explicit or remove duplication |
-| FAN Configuration (`sensor_control`) | Nested canonical config-entry options for sources, derived-sensor inputs, area sensors, aggregation, zones and remote bindings | Still exposed through its embedded feature-owned options-flow editor | Do not flatten into scalar rows. Migrate only when the broader device/collection editor can represent repeated mappings without duplicating truth |
+| FAN Configuration (`sensor_control`) | Nested canonical config-entry options for sources, derived-sensor inputs, area sensors, aggregation, zones and remote bindings | Exposed under the settings gear through its embedded fan-centric workspace; fan-scoped Temperature/Humidity/CO2 settings are absorbed into its Controls tab and 2411 device parameters are available as direct device writes | Do not flatten the structured collections into scalar rows. Keep backend schemas, validation and writes authoritative while the workspace evolves |
 | HVAC Fan Card | No integration-level configuration; runtime/appliance controls are entities or RAMSES RF/device state | Informational options-flow surface remains | No migration needed |
 | Ramses Debugger | Flat config-entry options | Exposed directly as rows | Keep as-is |
 | Heating Control | Flat visibility options | Exposed directly as rows | Real heating-control ownership remains in https://github.com/wimpie70/ramses_extras/issues/450 |
@@ -386,12 +386,18 @@ an explicit mirror.
 | Device Status Card | No meaningful configuration beyond feature enablement | No feature settings section is needed | No migration needed |
 | Device Simulator | Runtime simulation/scenario state and feature-owned websocket editors, not static config-entry options | Feature enablement/warning is exposed; simulator operation stays in its own panel | Do not write runtime simulation state as settings |
 
-The concrete FAN Configuration migration path is therefore deliberate: keep
-the existing embedded editor as the transitional exposure, then replace it
-with a feature-owned collection/device editor under the broader settings UX
-work in https://github.com/wimpie70/ramses_extras/issues/437. It should not
-be forced through the scalar per-device settings mechanism, because its
-sources, areas, zones and remote bindings are repeated structured objects.
+The concrete FAN Configuration migration path is therefore deliberate: the
+fan-centric workspace is the single configuration entry point. Its structured
+collections still use backend-owned options-flow schemas and writes, while
+fan-scoped Temperature/Humidity/CO2 settings reuse the backend-described
+per-device settings and nested save API in the workspace's Controls tab. The
+separate control entries are hidden from the gear navigation through the
+panel-contribution `absorbsSections` contract rather than duplicated. Device
+parameters (2411) are runtime appliance writes, not config-entry settings;
+they are exposed as direct-update rows and must not be folded into the
+settings dirty/save model. The remaining structured collections should not
+be forced through the scalar per-device settings mechanism, because sources,
+areas, zones and remote bindings are repeated structured objects.
 
 ## Near-term UI direction
 
