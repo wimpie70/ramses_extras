@@ -166,7 +166,8 @@ def build_dynamic_response(
     """Return a minimal synthetic payload when the DB lacks a template.
 
     Currently synthesizes RP payloads for:
-    - CTL: 000C, 30C9, 2349 (zone/heating discovery), 10E0/1F41/2E04 (polled)
+    - CTL: 000C, 0006, 30C9, 2349 (zone/heating discovery), 10E0/1F41/2E04
+      (polled)
     - UFC: 10E0, 1F09 (polled)
     - FAN: 22F1, 31D9, 22E0, 22E5, 22E9, 22F8 (HVAC discovery fallbacks)
     """
@@ -192,6 +193,13 @@ def build_dynamic_response(
             token = (_coerce_hex_byte(zone_hex) << 8) | _coerce_hex_byte(role_hex)
             suffix = f"{token:04X}FACE"
             return f"{zone_hex}{role_hex}{suffix}"
+
+        if code_norm == "0006":
+            # Schedule version responses carry the requested zone index
+            # in their first byte.  The remaining bytes are a non-zero
+            # synthetic change counter so cache synchronization is usable.
+            zone_hex = (payload[:2] or "00").zfill(2)
+            return f"{zone_hex}050135"
 
         if code_norm == "2349":
             zone_hex = (payload[:2] or "00").zfill(2)

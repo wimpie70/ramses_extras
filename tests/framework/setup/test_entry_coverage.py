@@ -441,6 +441,47 @@ class TestAsyncUnloadEntry:
             mock_automation.stop.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_unload_entry_disconnects_simulator_endpoints(self, hass):
+        """Test unload disconnects simulator endpoints and stops emitters."""
+        entry = MagicMock()
+        entry.entry_id = "test_entry"
+        endpoint = MagicMock()
+        endpoint.async_disconnect = AsyncMock()
+        endpoint2 = MagicMock()
+        endpoint2.async_disconnect = AsyncMock()
+        engine = MagicMock()
+        engine.async_stop_all = AsyncMock()
+        periodic_emitter = MagicMock()
+        periodic_emitter.stop = AsyncMock()
+        stream_unsub = MagicMock()
+        entity_unsub = MagicMock()
+        hass.data = {
+            DOMAIN: {
+                "device_simulator_endpoint": endpoint,
+                "device_simulator_endpoint_2": endpoint2,
+                "device_simulator_engine": engine,
+                "device_simulator_periodic_emitter": periodic_emitter,
+                "device_simulator_message_stream_unsub": stream_unsub,
+                "device_simulator_entity_listener_unsub": entity_unsub,
+            }
+        }
+
+        with patch(
+            "custom_components.ramses_extras.services_integration.async_unload_feature_services"
+        ):
+            result = await async_unload_entry(hass, entry)
+
+        assert result is True
+        engine.async_stop_all.assert_awaited_once()
+        periodic_emitter.stop.assert_awaited_once()
+        endpoint.clear_inbound_handlers.assert_called_once()
+        endpoint2.clear_inbound_handlers.assert_called_once()
+        endpoint.async_disconnect.assert_awaited_once()
+        endpoint2.async_disconnect.assert_awaited_once()
+        stream_unsub.assert_called_once()
+        entity_unsub.assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_unload_entry_removes_entities(self, hass):
         """Test unload entry removes entities."""
         entry = MagicMock()

@@ -250,6 +250,10 @@ class ResponseEngine:
                     )
                     return
 
+            if not payload and code == "0006" and verb == "RQ":
+                payload = build_dynamic_response(device_type, code, parsed["payload"])
+                delay_ms = response.delay_ms if response else 0
+
             if not payload and response and response.payloads:
                 payload = response.payloads[0]
                 delay_ms = response.delay_ms
