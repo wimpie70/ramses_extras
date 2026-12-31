@@ -426,7 +426,7 @@ describe('fan workspace element', () => {
     expect(style).toContain('.control-links {');
     expect(style).toContain('position: sticky');
     expect(style).toContain('scroll-margin-top');
-    expect(style).toContain('@media (min-width: 870px)');
+    expect(style).toContain('top: var(--gateway-bar, 0px)');
   });
 
   test('changing the fan navigates immediately and preserves the open task', async () => {
