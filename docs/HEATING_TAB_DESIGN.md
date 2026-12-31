@@ -2,6 +2,12 @@
 
 Status: design, draft. This change is documentation only. Nothing in the panel, the registry or the tree changes.
 
+## Constraint
+
+The heating tab keeps its functionality, its design and its pictures. Everything a user sees and does in heating stays as it is: the same tabs, the same rows, the same schedules, the same settings, and the same pictures in the guide. The Ventilation tab is only an example of how a tab can be composed. It is not a model to copy for the screen.
+
+The work is therefore about where the code lives, not about what the screen shows. A step is only acceptable when the heating output stays identical.
+
 ## Today
 
 - The panel (`ramses-extras-panel.js`) has a fixed `heating` part (`PARTS`, around line 215). `_parts()` adds it for the tab `home` (around line 868). Its overview rows come from `heatingRows()` (around line 370), and `_rows()` special-cases `heating` (around line 1203).
@@ -33,7 +39,7 @@ The registry validates it like `panel_contribution` (a plain `.js` file name, no
 
 ## Steps
 
-Each step keeps what is on screen the same. Each has tests that compare the output with the current one.
+Each step keeps the heating screens, design and pictures the same. Each has tests that compare the output with the current one, and no picture in the guide changes.
 
 1. Registry and tree: accept `heating_contribution`, and give the list to the panel. Nothing is drawn from it yet. Tests: registry validation, the systems tree.
 2. Shell: load the declared modules into the Heating tab, below the zones. With no declaration the tab is as before. The schedules move to this declaration. Tests: the card and dashboard with and without the schedules tick.
