@@ -104,6 +104,9 @@ const PER_ROW_KEY = `${DOMAIN}.cards_per_row`;
 const PER_ROW = ["Auto", "1", "2", "3"];
 const LAST_TAB_KEY = `${DOMAIN}.last_tab`;
 const LAST_USED = "last";
+const PANEL_UI_STEP = "panel_ui";
+const PANEL_UI_CHANGE = "ramses-panel-ui-change";
+const PANEL_UI_READY = "ramses-panel-ui-ready";
 
 const keep = (key, value) => {
   try {
@@ -122,6 +125,86 @@ const FROM_OVERVIEW = "ramsesExtrasFromOverview";
 // screen has its touchpad or mouse there, so it is no small screen; asking
 // for "any-pointer" would make it one.
 const SMALL_SCREEN = "(max-width: 870px), (pointer: coarse)";
+
+const createPanelSettings = () => {
+  const element = document.createElement("div");
+  element.className = "panel-ui-settings";
+  let openOn = localStorage.getItem(OPEN_ON_KEY) || "overview";
+  let examples = localStorage.getItem(EXAMPLES_KEY) !== "0";
+  let options = [
+    ["overview", "Overview"],
+    [LAST_USED, "The page I used last"],
+  ];
+
+  const selected = () =>
+    options.some(([value]) => value === openOn) ? openOn : "overview";
+  const optionsHtml = () =>
+    options
+      .map(
+        ([value, name]) =>
+          `<option value="${esc(value)}" ${value === selected() ? "selected" : ""}>${esc(name)}</option>`,
+      )
+      .join("");
+  const changed = (key, value) =>
+    element.dispatchEvent(
+      new CustomEvent(PANEL_UI_CHANGE, {
+        detail: { key, value },
+        bubbles: true,
+      }),
+    );
+  const render = () => {
+    element.innerHTML = `<label><span>Open on
+      <small class="muted">What you see first. Kept in this browser, so
+      each of your devices can have its own.</small></span>
+      <select id="panel-open-on">${optionsHtml()}</select></label>
+    <label><span>Show examples
+      <small class="muted">On the overview, of the features that are off.
+      Kept in this browser too.</small></span>
+      <input type="checkbox" id="panel-examples" ${examples ? "checked" : ""}></label>`;
+    element.querySelector("#panel-open-on").addEventListener("change", (event) => {
+      openOn = event.target.value;
+      changed("open_on", openOn);
+    });
+    element.querySelector("#panel-examples").addEventListener("change", (event) => {
+      examples = event.target.checked;
+      changed("examples", examples);
+    });
+  };
+
+  Object.defineProperties(element, {
+    openOn: {
+      get: () => openOn,
+      set: (value) => {
+        openOn = value;
+        const select = element.querySelector("#panel-open-on");
+        if (select && [...select.options].some((option) => option.value === value))
+          select.value = value;
+      },
+    },
+    showExamples: {
+      get: () => examples,
+      set: (value) => {
+        examples = value;
+        const input = element.querySelector("#panel-examples");
+        if (input) input.checked = value;
+      },
+    },
+    openOnOptions: {
+      set: (next) => {
+        if (JSON.stringify(next) === JSON.stringify(options)) return;
+        options = next;
+        const select = element.querySelector("#panel-open-on");
+        if (select) select.innerHTML = optionsHtml();
+      },
+    },
+  });
+  element.editorConnected = () =>
+    Promise.resolve().then(() =>
+      element.dispatchEvent(new CustomEvent(PANEL_UI_READY, { bubbles: true })),
+    );
+  render();
+  return element;
+};
 
 const PARTS = {
   overview: {
@@ -248,12 +331,27 @@ const EXTRAS_SETTINGS = {
 };
 
 
+/** Panel-local settings sections declared as feature metadata, by step id. */
+const panelSettingsSections = (tree) => {
+  const sections = {};
+  for (const meta of tree?.panel_settings ?? []) {
+    if (!meta?.feature_id) continue;
+    for (const section of meta.settings_sections ?? []) {
+      if (!section?.step_id || sections[section.step_id]) continue;
+      sections[section.step_id] = { ...section, feature_id: meta.feature_id };
+    }
+  }
+  return sections;
+};
+
 /** Add the feature-owned settings metadata of the systems tree. */
 const applyPanelSettings = (tree) => {
   const icons = EXTRAS_SETTINGS.groups[0][1];
   for (const meta of tree?.panel_settings ?? []) {
-    if (!meta?.feature_id || !meta.icon) continue;
-    icons[`feature_${meta.feature_id}`] = meta.icon;
+    if (!meta?.feature_id) continue;
+    if (meta.icon) icons[`feature_${meta.feature_id}`] = meta.icon;
+    for (const section of meta.settings_sections ?? [])
+      if (section?.step_id && section.icon) icons[section.step_id] = section.icon;
   }
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
@@ -420,6 +518,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._panelContributionKey = null;
     this._panelContributionLoading = false;
     this._panelContributionRetryAt = 0;
+    this._panelSettingsKey = null;
     this._panelExamples = new Map();
     this._panelExampleErrors = new Map();
     this._panelExampleKey = null;
@@ -428,6 +527,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._featureSettings = new Map();
     this._contributionCardFeatures = {};
     this._handleOpenSettings = (event) => this._openRequestedSettings(event);
+    this._handlePanelUiChange = (event) => this._panelUiChanged(event);
+    this._handlePanelUiReady = (event) => this._syncPanelSettingsEditor(event.target);
     applyPanelSettings(this._tree);
   }
 
@@ -518,6 +619,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       OPEN_SETTINGS_EVENT,
       this._handleOpenSettings,
     );
+    this.shadowRoot?.addEventListener?.(PANEL_UI_CHANGE, this._handlePanelUiChange);
+    this.shadowRoot?.addEventListener?.(PANEL_UI_READY, this._handlePanelUiReady);
     this._screen?.addEventListener("change", this._onScreen);
   }
 
@@ -527,6 +630,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       OPEN_SETTINGS_EVENT,
       this._handleOpenSettings,
     );
+    this.shadowRoot?.removeEventListener?.(PANEL_UI_CHANGE, this._handlePanelUiChange);
+    this.shadowRoot?.removeEventListener?.(PANEL_UI_READY, this._handlePanelUiReady);
     // Nobody can answer it any more.
     if (this._choosing) this._noDialog();
     for (const settings of this._featureSettings.values()) settings.close();
@@ -559,6 +664,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** Load the small contribution modules declared in the tree. */
   _syncPanelContributions() {
+    const settingsKey = JSON.stringify(this._tree?.panel_settings ?? []);
+    if (settingsKey !== this._panelSettingsKey) {
+      this._panelSettingsKey = settingsKey;
+      this._syncSettingsEditors();
+    }
     const manifests = Array.isArray(this._tree?.panel_contributions)
       ? this._tree.panel_contributions.filter((m) => m?.feature_id)
       : [];
@@ -606,6 +716,18 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   /** The feature-owned editors of settings sections, by their step id. */
   _syncSettingsEditors() {
     this._settingsEditorRegistry.clear();
+    const panelUi = panelSettingsSections(this._tree)[PANEL_UI_STEP];
+    if (panelUi) {
+      this._settingsEditorRegistry.set(PANEL_UI_STEP, {
+        create: createPanelSettings,
+        navigation: {
+          group: panelUi.group,
+          label: panelUi.label,
+          after: panelUi.after,
+        },
+        featureId: panelUi.feature_id,
+      });
+    }
     for (const part of contributionParts(this._panelContributions)) {
       if (!part.settingsSection || !part.settingsPage) continue;
       this._settingsEditorRegistry.set(part.settingsSection, {
@@ -614,6 +736,25 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       });
     }
     this._settings?.refreshPageSections?.();
+    this._syncPanelSettingsEditor();
+  }
+
+  _panelUiChanged(event) {
+    const { key, value } = event.detail ?? {};
+    if (key === "open_on") {
+      this._openOn = value;
+      keep(OPEN_ON_KEY, this._openOn);
+    } else if (key === "examples") this._showExamples(value);
+  }
+
+  _syncPanelSettingsEditor(element = null) {
+    const editor = element?.classList?.contains("panel-ui-settings")
+      ? element
+      : this.shadowRoot?.querySelector(".panel-ui-settings");
+    if (!editor) return;
+    editor.openOnOptions = this._openOnChoices();
+    editor.openOn = this._openOn;
+    editor.showExamples = this._examples;
   }
 
   /** Load the small example modules of these features. */
@@ -794,18 +935,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
    * last. A part that is not there, as one of a feature that was turned off,
    * leaves the first: the overview.
    */
-  _openOnOptions() {
+  _openOnChoices() {
     return [
       ...this._parts().map(({ name, tabs }) => [tabs[0], name]),
       [LAST_USED, "The page I used last"],
-    ]
-      .map(
-        ([value, name]) =>
-          `<option value="${value}" ${
-            value === this._openOn ? "selected" : ""
-          }>${name}</option>`,
-      )
-      .join("");
+    ];
   }
 
   /** The gateways are not on Devices: all is done where they are. */
@@ -994,11 +1128,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     }
     super._refreshTabs();
     this._measureBar();
-    const select = this.shadowRoot.getElementById("open-on");
-    const options = this._openOnOptions();
-    if (!select || options === this._openOnDrawn) return;
-    this._openOnDrawn = options;
-    select.innerHTML = options;
+    this._syncPanelSettingsEditor();
   }
 
   /** The page, for when the user wants it again the next time. */
@@ -1465,33 +1595,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._render();
   }
 
-  _settingsPage() {
-    if (this._openSettings !== this._settings) return super._settingsPage();
-    this._openOnDrawn = this._openOnOptions();
-    return `<section class="card extras-settings">
-        <label><span>Open on
-          <small class="muted">What you see first. Kept in this browser, so
-          each of your devices can have its own.</small></span>
-          <select id="open-on">${this._openOnDrawn}</select></label>
-        <label><span>Show examples
-          <small class="muted">On the overview, of the features that are off.
-          Kept in this browser too.</small></span>
-          <input type="checkbox" id="examples" ${
-            this._examples ? "checked" : ""
-          }></label>
-      </section>
-      ${super._settingsPage()}`;
-  }
-
   _bind() {
     super._bind();
-    this.shadowRoot
-      .getElementById("open-on")
-      ?.addEventListener("change", (e) => {
-        this._openOn = e.target.value;
-        this._openOnDrawn = this._openOnOptions();
-        keep(OPEN_ON_KEY, this._openOn);
-      });
     this.shadowRoot
       .getElementById("examples")
       ?.addEventListener("change", (e) => this._showExamples(e.target.checked));
@@ -1692,18 +1797,15 @@ const STYLE = `${EXAMPLE_STYLE}${DESCRIBED_STYLE}
     flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .zone-line b { font-weight: 600; }
-  .extras-settings {
-    display: flex; flex-direction: column; max-width: 1140px;
-    box-sizing: border-box; margin: 0 auto 16px; padding: 4px 16px;
-  }
-  .extras-settings > * {
+  .panel-ui-settings label {
     display: flex; align-items: center; gap: 12px; min-height: 56px;
-    color: inherit; cursor: pointer;
+    color: inherit; cursor: pointer; border-top: 1px solid var(--divider-color);
   }
-  .extras-settings span { flex: 1; padding: 8px 0; }
-  .extras-settings small { display: block; font-size: 13px; }
-  .extras-settings input { flex: none; width: 20px; height: 20px; }
-  .extras-settings select {
+  .panel-ui-settings label:first-of-type { border-top: 0; }
+  .panel-ui-settings span { flex: 1; padding: 8px 0; }
+  .panel-ui-settings small { display: block; font-size: 13px; color: var(--secondary-text-color); }
+  .panel-ui-settings input { flex: none; width: 20px; height: 20px; }
+  .panel-ui-settings select {
     flex: none; max-width: 50%; padding: 8px; font: inherit; font-size: 15px;
     cursor: pointer; border-radius: 6px; border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: inherit;
@@ -1747,12 +1849,6 @@ const STYLE = `${EXAMPLE_STYLE}${DESCRIBED_STYLE}
     .per-3 .example > p { font-size: 11px; }
     .per-3 .example-page { zoom: 0.28; }
     .per-3 .behind { --size: 0.33; }
-  }
-  /* On a phone a section of the settings has the screen to itself. */
-  @media (max-width: 760px) {
-    main:has(.settings.in-section .nav-item) .extras-settings {
-      display: none;
-    }
   }
 `;
 

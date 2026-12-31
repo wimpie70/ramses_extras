@@ -1096,7 +1096,7 @@ Press it again to close them: you are back on the tab you came from.
 
 | Group                    | Sections                                                                             |
 | ------------------------ | ------------------------------------------------------------------------------------ |
-| **Extras Configuration** | Enable/Disable Features, Advanced Settings                                           |
+| **Extras Configuration** | Enable/Disable Features, Advanced Settings, User Interface                           |
 | **Ventilation**          | FAN Configuration, Hvac Fan Card, Humidity Control, Temperature Control, CO2 Control |
 | **Heating**              | Heating Configuration                                                                |
 | **Debugger**             | Ramses Debugger                                                                      |
@@ -1108,12 +1108,12 @@ Press it again to close them: you are back on the tab you came from.
 The first five are of Ramses Extras. A feature is there while it is on, and a group while
 something is in it.
 
-- **Open on**, above the list: what you see first when you open the panel. Pick the
-  overview, one of the components you have, or **The page I used last** (the settings do
-  not count). It is the overview until you pick something else, and while the component
-  you picked is not there, such as a debugger that is turned off. This is kept in the
-  browser, so your phone and your computer can differ.
-- **Show examples**, below it: whether the overview has the examples of the
+- **User Interface** is the section with the preferences of the panel itself. **Open on**
+  is what you see first when you open the panel. Pick the overview, one of the components
+  you have, or **The page I used last** (the settings do not count). It is the overview
+  until you pick something else, and while the component you picked is not there, such as
+  a debugger that is turned off. This is kept in the browser, so your phone and your
+  computer can differ. **Show examples** is whether the overview has the examples of the
   [features that are off](#features-that-are-off). Kept in this browser too.
 - Opened from the overview, the groups of Ramses Extras come first; from a component,
   those of RAMSES RF. In the debugger ⚙ opens only the settings of the debugger.

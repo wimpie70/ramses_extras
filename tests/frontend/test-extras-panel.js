@@ -108,6 +108,18 @@ const PANEL_SETTINGS = [
     feature_id: 'hvac_fan_card',
     icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
   },
+  {
+    feature_id: 'ramses_rf_ui',
+    settings_sections: [
+      {
+        step_id: 'panel_ui',
+        label: 'User Interface',
+        group: 'extras',
+        after: 'advanced_settings',
+        icon: 'M4 5h16v11H4zM10 20h4M12 16v4',
+      },
+    ],
+  },
 ];
 
 /** Give the panel the contribution module the backend manifest points to. */
@@ -259,6 +271,16 @@ const innerNames = () =>
 const title = () => words($('h1'));
 const arrow = () => $('#to-overview');
 const gear = () => $('#open-settings');
+const panelUiItem = () =>
+  $$('.nav-item').find((el) => el.querySelector('.nav-label')?.textContent === 'User Interface');
+const panelUi = () => $('.panel-ui-settings');
+const openOn = () => panelUi()?.querySelector('#panel-open-on');
+const panelExamplesTick = () => panelUi()?.querySelector('#panel-examples');
+const openPanelUi = async () => {
+  if (!$('.settings')) await click(gear());
+  await click(panelUiItem());
+  await wait(50);
+};
 /** Which commands Home Assistant was sent. */
 const asked = () => hass.callWS.mock.calls.map(([m]) => m.type);
 
@@ -791,15 +813,28 @@ describe('On a small screen', () => {
     await click(gear());
     await wait(500);
     expect(title()).toBe('Settings');
-    expect($('#open-on')).not.toBeNull();
+    expect(panelUiItem()).not.toBeUndefined();
+    expect(openOn()).toBeUndefined();
     // New data is not drawn over them.
     await later();
     expect($('.settings')).not.toBeNull();
 
-    await click($('.nav-item'));
+    await click(panelUiItem());
+    await wait(50);
+    expect(openOn()).not.toBeNull();
     expect($('.settings').classList.contains('in-section')).toBe(true);
     await click(arrow());
     expect(boxes().length).toBe(4);
+  });
+
+  test('the User Interface section comes from the declared metadata', async () => {
+    tree.panel_settings = tree.panel_settings.filter(
+      ({ feature_id }) => feature_id !== 'ramses_rf_ui'
+    );
+    await open();
+    await click(gear());
+    await wait(500);
+    expect(panelUiItem()).toBeUndefined();
   });
 
   test('turned on its side, or made wider, it changes with the screen', async () => {
@@ -1032,16 +1067,16 @@ describe('With the heating off', () => {
     // Picked while it was on.
     tree.heating_enabled = true;
     await open();
-    await click(gear());
-    $('#open-on').value = 'home';
-    $('#open-on').dispatchEvent(new Event('change'));
+    await openPanelUi();
+    openOn().value = 'home';
+    openOn().dispatchEvent(new Event('change'));
     await open();
     expect($('.parts .on').dataset.tab).toBe('home');
     tree.heating_enabled = false;
     await open();
     expect($('.parts .on').dataset.tab).toBe('overview');
-    await click(gear());
-    expect($('#open-on').selectedOptions[0].textContent).toBe('Overview');
+    await openPanelUi();
+    expect(openOn().selectedOptions[0].textContent).toBe('Overview');
   });
 
   test('turning it on or off shows without opening the page anew', async () => {
@@ -1300,9 +1335,11 @@ describe('The features that are off', () => {
     await setTick(false);
     await open();
     onlyTheTick();
-    await click(gear());
-    expect(tick().checked).toBe(false);
-    await setTick(true);
+    await openPanelUi();
+    expect(panelExamplesTick().checked).toBe(false);
+    panelExamplesTick().checked = true;
+    panelExamplesTick().dispatchEvent(new Event('change'));
+    await wait();
     await click(gear());
     expect(examples().length).toBe(9);
     await open();
@@ -2543,12 +2580,12 @@ test('it is the one page: the class it is made from is none by itself', async ()
 });
 
 describe('The page it opens on', () => {
-  const choices = () => [...$('#open-on').options].map((o) => o.text);
-  const chosen = () => $('#open-on').selectedOptions[0].text;
+  const choices = () => [...openOn().options].map((o) => o.text);
+  const chosen = () => openOn().selectedOptions[0].text;
   const pick = async (name) => {
-    await click(gear());
-    $('#open-on').value = [...$('#open-on').options].find((o) => o.text === name).value;
-    $('#open-on').dispatchEvent(new window.Event('change'));
+    await openPanelUi();
+    openOn().value = [...openOn().options].find((o) => o.text === name).value;
+    openOn().dispatchEvent(new window.Event('change'));
   };
   const LAST = 'The page I used last';
 
@@ -2563,7 +2600,7 @@ describe('The page it opens on', () => {
   test('one of the parts that are there', async () => {
     tree.debugger = { errors: 0, warnings: 0, messages: 1 };
     await open();
-    await click(gear());
+    await openPanelUi();
     expect(choices()).toEqual(['Overview', 'Devices', 'Heating', 'Ventilation', 'Debugger', LAST]);
     expect(chosen()).toBe('Overview');
     await click(gear());
@@ -2582,7 +2619,7 @@ describe('The page it opens on', () => {
       expect(window.history.state.ramsesRfUiTab).toBe(tab);
       // The gear of the debugger is only for the debugger.
       await click($('.parts [data-tab="overview"]'));
-      await click(gear());
+      await openPanelUi();
       expect(chosen()).toBe(name);
       await click(gear());
     }
@@ -2600,12 +2637,12 @@ describe('The page it opens on', () => {
     delete tree.debugger;
     await open();
     expect(boxes()).toEqual(['Devices', 'Heating', 'Ventilation']);
-    await click(gear());
+    await openPanelUi();
     expect(choices()).not.toContain('Debugger');
     expect(chosen()).toBe('Overview');
 
     // Turned on in the settings that are open: it can be picked there.
-    const select = $('#open-on');
+    const select = openOn();
     const [first] = select.options;
     panel._refresh();
     // The same: an open list stays open.
@@ -2613,7 +2650,7 @@ describe('The page it opens on', () => {
     tree.debugger = { errors: 0, warnings: 0, messages: 1 };
     panel._settingsSaved();
     await wait(1100);
-    expect($('#open-on') === select).toBe(true);
+    expect(openOn() === select).toBe(true);
     expect(choices()).toContain('Debugger');
     // It was the choice, and is not forgotten.
     expect(chosen()).toBe('Debugger');
@@ -2637,7 +2674,7 @@ describe('The page it opens on', () => {
     await click($('.parts [data-tab="devices"]'));
     await open();
     expect($('.parts .on').dataset.tab).toBe('devices');
-    await click(gear());
+    await openPanelUi();
     expect(chosen()).toBe(LAST);
 
     // Not the settings: the page before them.
@@ -2690,7 +2727,7 @@ describe('The page it opens on', () => {
     small = false;
     await open();
     expect(boxes().length).toBe(3);
-    await click(gear());
+    await openPanelUi();
     expect(chosen()).toBe('Overview');
     await open({ hash: '#gateways' });
     expect(boxes().length).toBe(3);

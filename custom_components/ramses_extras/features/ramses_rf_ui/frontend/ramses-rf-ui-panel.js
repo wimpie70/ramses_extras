@@ -727,7 +727,11 @@ export class SettingsView {
   get _pageMenu() {
     const groups = this._page.visibleGroups?.() ?? this._page.groups;
     const menu_options = groups.flatMap(({ steps }) => steps);
-    return { step_id: "main_menu", menu_options };
+    return {
+      step_id: "main_menu",
+      menu_options,
+      menu_option_labels: this._page.menuOptionLabels?.() ?? {},
+    };
   }
 
   /** Whether a section, or a step, has a page of its own. */
@@ -1120,6 +1124,7 @@ export class SettingsView {
       id,
       label:
         this._t(`step.${step.step_id}.menu_options.${id}`, {}, domain) ||
+        step.menu_option_labels?.[id] ||
         (Array.isArray(opts) ? id : opts[id]) ||
         id,
     }));

@@ -49,6 +49,18 @@ const PANEL_SETTINGS = [
     feature_id: 'sensor_control',
     icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
   },
+  {
+    feature_id: 'ramses_rf_ui',
+    settings_sections: [
+      {
+        step_id: 'panel_ui',
+        label: 'User Interface',
+        group: 'extras',
+        after: 'advanced_settings',
+        icon: 'M4 5h16v11H4zM10 20h4M12 16v4',
+      },
+    ],
+  },
 ];
 const PANEL_EXAMPLES = [
   { feature_id: 'hvac_fan_card', module: 'panel-example.js', order: 20 },
@@ -93,6 +105,7 @@ const POLL = 'ramses_debugger_default_poll_ms';
 const DASHBOARD = 'heating_control_dashboard';
 const DEBUGGER = 'Ramses Debugger';
 const ADVANCED = 'Advanced Settings';
+const UI = 'User Interface';
 /** One that is still a form of the options flow, and a field in it. */
 const FAN = 'Hvac Fan Card';
 const FAN_CONFIG = 'FAN Configuration';
@@ -112,6 +125,12 @@ const GROUPS = {
   ],
   Heating: ['feature_heating_control'],
   Debugger: ['feature_ramses_debugger'],
+};
+const GROUP_IDS = {
+  'Extras Configuration': 'extras',
+  Ventilation: 'ventilation',
+  Heating: 'heating',
+  Debugger: 'debugger',
 };
 const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
 
@@ -211,6 +230,7 @@ const sensorInternalForm = () => [
 const groupsNow = () =>
   Object.entries(GROUPS)
     .map(([name, steps]) => ({
+      id: GROUP_IDS[name],
       name,
       steps: steps.filter((s) => !s.startsWith('feature_') || on.has(s.replace('feature_', ''))),
     }))
@@ -417,6 +437,13 @@ const gear = () => $('#open-settings');
 const tab = (id) => $(`[data-tab="${id}"]`);
 const labels = () => $$('.nav-item').map((el) => words(el.querySelector('.nav-label')));
 const item = (label) => $$('.nav-item').find((el) => words(el).includes(label));
+const panelUi = () => $('.panel-ui-settings');
+const openOn = () => panelUi()?.querySelector('#panel-open-on');
+const openPanelUi = async () => {
+  if (!$('.settings')) await click(gear());
+  await click(item('User Interface'));
+  await settle();
+};
 const heading = () => words($('.settings-head h2'));
 const form = (name) => $$('ha-form').find((f) => f.schema[0].name === name);
 const valueOf = (name) => form(name).data[name];
@@ -565,6 +592,7 @@ describe('The list of the settings', () => {
     expect(labels()).toEqual([
       FEATURES,
       ADVANCED,
+      UI,
       FAN,
       HEATING,
       DEBUGGER,
@@ -580,7 +608,7 @@ describe('The list of the settings', () => {
       'Connection',
       'Tools',
     ]);
-    expect($$('.nav-item .nav-icon svg').length).toBe(7);
+    expect($$('.nav-item .nav-icon svg').length).toBe(8);
     // No way out of the panel is needed any more.
     expect($$('main a')).toEqual([]);
   });
@@ -1400,7 +1428,7 @@ describe('The features', () => {
 
   test('are saved from the bar, and can be undone there', async () => {
     await openPage();
-    const all = [FEATURES, ADVANCED, FAN, HEATING, DEBUGGER, 'cc config', 'cc packet_log'];
+    const all = [FEATURES, ADVANCED, UI, FAN, HEATING, DEBUGGER, 'cc config', 'cc packet_log'];
     press(DEBUGGER);
     press('CO2 Control');
     expect(listed()).toEqual(['CO2 Control: off on', `${DEBUGGER}: on off`]);
@@ -2250,7 +2278,7 @@ describe('The gear in the debugger', () => {
     expect(heading()).toBe(DEBUGGER);
     expect(valueOf(POLL)).toBe(1);
     expect($$('.nav-item')).toEqual([]);
-    expect($('#open-on')).toBeNull();
+    expect($('.panel-ui-settings')).toBeNull();
     expect($('.settings-back')).toBeNull();
     // Still in the debugger, with its pages next to it.
     expect(words($('.parts .on'))).toBe('Debugger');
@@ -2370,9 +2398,9 @@ describe('The gear in the debugger', () => {
 
   test('is not the page used last', async () => {
     await open();
-    await click(gear());
-    $('#open-on').value = 'last';
-    $('#open-on').dispatchEvent(new window.Event('change'));
+    await openPanelUi();
+    openOn().value = 'last';
+    openOn().dispatchEvent(new window.Event('change'));
     await click(tab('traffic') ?? tab('log'));
     await click(gear());
     panel.disconnectedCallback();
@@ -2396,6 +2424,9 @@ describe('The gear in the debugger', () => {
     await click(gear());
     expect($('.settings').classList.contains('in-section')).toBe(false);
     expect(labels()[0]).toBe(FEATURES);
-    expect($('#open-on')).not.toBeNull();
+    expect(openOn()).toBeUndefined();
+    await click(item('User Interface'));
+    await settle();
+    expect(openOn()).not.toBeNull();
   });
 });

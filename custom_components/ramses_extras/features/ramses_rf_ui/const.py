@@ -95,6 +95,18 @@ RAMSES_RF_UI_WEBSOCKET_COMMANDS: dict[str, str] = {
 RAMSES_RF_UI_DEVICE_ENTITY_MAPPING: dict[str, dict[str, list[str]]] = {}
 RAMSES_RF_UI_CARD_CONFIGS: list[dict[str, Any]] = []
 
+# Browser-local preferences of the panel itself. The shell owns their editor;
+# this declares where that editor is in the settings, as panel metadata.
+PANEL_UI_SETTINGS_SECTIONS: Final = [
+    {
+        "step_id": "panel_ui",
+        "label": "User Interface",
+        "group": "extras",
+        "after": "advanced_settings",
+        "icon": "M4 5h16v11H4zM10 20h4M12 16v4",
+    }
+]
+
 # Entity structure for SimpleEntityManager
 FEATURE_DEFINITION = {
     "feature_id": FEATURE_ID,
@@ -106,6 +118,7 @@ FEATURE_DEFINITION = {
     "device_entity_mapping": RAMSES_RF_UI_DEVICE_ENTITY_MAPPING,
     "websocket_commands": RAMSES_RF_UI_WEBSOCKET_COMMANDS,
     "card_configs": RAMSES_RF_UI_CARD_CONFIGS,
+    "panel_settings": {"settings_sections": PANEL_UI_SETTINGS_SECTIONS},
     "required_entities": {},
     "entity_mappings": {},
 }
