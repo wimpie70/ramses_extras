@@ -249,7 +249,6 @@ const CORE_PANEL_IDS = [
   "settings",
 ];
 const FEATURES_ICON = "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01";
-const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
 
 /** The icon of a feature: that of its settings. */
 const featureIcon = (id) =>

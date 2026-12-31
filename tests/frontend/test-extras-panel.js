@@ -347,8 +347,7 @@ beforeEach(() => {
   };
   useDebuggerContribution();
   useExampleModules();
-  window.ramsesExtras.featureModules['heating_control/overview.js'] =
-    heatingOverviewModule;
+  window.ramsesExtras.featureModules['heating_control/overview.js'] = heatingOverviewModule;
   scan = {
     scan_enabled: true,
     accepted: { hgi: true, controller: true },
