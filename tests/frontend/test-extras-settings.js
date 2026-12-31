@@ -167,11 +167,17 @@ const FEATURE_OPTIONS = [
 const field = (name, value, more = {}) => ({ name, optional: true, default: value, ...more });
 const select = (options, more = {}) => ({ selector: { select: { options, ...more } } });
 /** What to show of the heating: the page, the card and the dashboard. */
-const PARTS = ['heating_control_page', 'ramses_rf_ui_card', 'heating_control_dashboard'];
+const PARTS = [
+  'heating_control_page',
+  'ramses_rf_ui_card',
+  'heating_control_dashboard',
+  'heating_control_schedules',
+];
 const PART_NAMES = [
   'Heating page in the RAMSES RF UI',
   'Heating card for Home Assistant dashboards',
   'Heating dashboard in Home Assistant',
+  'Schedules and setpoints on the card and dashboard',
 ];
 const partsForm = () => PARTS.map((name) => field(name, saved[name] ?? true, { type: 'boolean' }));
 const extrasForm = (id) => {
@@ -769,7 +775,7 @@ describe('The list of the settings', () => {
       press(HEATING);
       // What to show of it, all of it on.
       expect(partsRow().hidden).toBe(false);
-      expect(PART_NAMES.map((name) => tick(name).checked)).toEqual([true, true, true]);
+      expect(PART_NAMES.map((name) => tick(name).checked)).toEqual([true, true, true, true]);
       press(PART_NAMES[2]);
       expect(on.has('heating_control')).toBe(false);
       await pressBar('Save');
@@ -800,7 +806,7 @@ describe('The list of the settings', () => {
         await click(turn(HEAT));
         expect(words($('.dialog h2'))).toBe('Turn on Heating Configuration');
         expect(ticks().map((el) => words(el.parentElement))).toEqual(PART_NAMES);
-        expect(ticks().map((el) => el.checked)).toEqual([true, true, true]);
+        expect(ticks().map((el) => el.checked)).toEqual([true, true, true, true]);
         expect(on.has(HEAT)).toBe(false);
 
         // Another state comes in: what was picked stays.
@@ -809,12 +815,12 @@ describe('The list of the settings', () => {
         panel.hass = { ...hass, states: { 'sensor.other': { state: '1' } } };
         panel._render();
         await wait(1100);
-        expect(ticks().map((el) => el.checked)).toEqual([true, false, true]);
+        expect(ticks().map((el) => el.checked)).toEqual([true, false, true, true]);
 
         await answerWith('Turn on');
         expect(asked()).toBeNull();
         expect(on.has(HEAT)).toBe(true);
-        expect(PARTS.map((part) => saved[part])).toEqual([true, false, true]);
+        expect(PARTS.map((part) => saved[part])).toEqual([true, false, true, true]);
         expect(words(turn(HEAT))).toBe('Turning on…');
         expect(flows.size).toBe(0);
       });
@@ -1469,7 +1475,7 @@ describe('The features', () => {
     expect(row.previousElementSibling.contains(tick(HEATING))).toBe(true);
     expect(row.getAttribute('aria-label')).toBe('What to show of Heating Configuration');
     expect(row.hidden).toBe(false);
-    expect(PART_NAMES.map((name) => tick(name).checked)).toEqual([true, false, true]);
+    expect(PART_NAMES.map((name) => tick(name).checked)).toEqual([true, false, true, true]);
     expect(row.scrollIntoView).not.toHaveBeenCalled();
 
     press(HEATING);
@@ -1493,7 +1499,7 @@ describe('The features', () => {
     // Marked in the list at both.
     expect($$('.nav-item:has(.nav-dot) .nav-label').map(words)).toEqual([FEATURES, HEATING]);
     await click(item(HEATING));
-    expect(PARTS.map(valueOf)).toEqual([true, false, true]);
+    expect(PARTS.map(valueOf)).toEqual([true, false, true, true]);
     await pressBar('Save');
     expect(sent).toEqual([{ features: {}, options: { ramses_rf_ui_card: false }, understood: {} }]);
     expect($('.nav-dot')).toBeNull();

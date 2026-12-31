@@ -13,10 +13,13 @@ It comes as:
   any dashboard;
 - a **dashboard**, _RAMSES RF UI_, built for you with a view per controller.
 
+It also holds the other features of Ramses Extras: the ventilation, the debugger and the
+Device Status Card. See [The other features](#the-other-features).
+
 > The screenshots on this page use made-up demo data: the device ids and
 > names are invented.
 
-<a href="ramses-rf-ui/home-overview.png"><img src="ramses-rf-ui/home-overview.png" width="900"/></a>
+<a href="ramses-rf-ui/extras-all.png"><img src="ramses-rf-ui/extras-all.png" width="900" alt="The overview of the panel: a box for Devices, Heating, Ventilation and Debugger, with the gateways above and the tabs under them"/></a>
 
 ## Contents
 
@@ -26,6 +29,7 @@ It comes as:
   - [The components](#the-components)
   - [The gateways](#the-gateways)
   - [On a phone or a tablet](#on-a-phone-or-a-tablet)
+- [The other features](#the-other-features)
 - [Heating](#heating)
   - [Choosing a controller](#choosing-a-controller)
   - [The controller card](#the-controller-card)
@@ -60,6 +64,8 @@ It comes as:
 - [The dashboard card](#the-dashboard-card)
   - [Adding the card](#adding-the-card)
   - [What it does not do](#what-it-does-not-do)
+  - [Schedules](#schedules)
+  - [Setpoints](#setpoints)
   - [Who can do what on the card](#who-can-do-what-on-the-card)
   - [Examples](#examples)
 - [The dashboard](#the-dashboard)
@@ -93,24 +99,26 @@ The heating is the feature **Heating Configuration**. While it is off:
 When you turn it on, you choose what you want to see. There is a tick for each, all on
 at first:
 
-| Tick                                           | What it is                                                                                            |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Heating page in the RAMSES RF UI**           | The tab **Heating** of the panel, and its box on the overview.                                        |
-| **Heating card for Home Assistant dashboards** | The [dashboard card](#the-dashboard-card), to put on a dashboard of your own.                         |
-| **Heating dashboard in Home Assistant**        | The ready-made [dashboard](#the-dashboard), in the list of **Settings → Dashboards → Add dashboard**. |
+| Tick                                                  | What it is                                                                                            |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Heating page in the RAMSES RF UI**                  | The tab **Heating** of the panel, and its box on the overview.                                        |
+| **Heating card for Home Assistant dashboards**        | The [dashboard card](#the-dashboard-card), to put on a dashboard of your own.                         |
+| **Heating dashboard in Home Assistant**               | The ready-made [dashboard](#the-dashboard), in the list of **Settings → Dashboards → Add dashboard**. |
+| **Schedules and setpoints on the card and dashboard** | See and change the [schedules](#schedules) and the [setpoints](#setpoints) on those two.              |
 
-Each works without the others: with only the card on, the panel has no Heating tab.
+Each works without the others: with only the card on, the panel has no Heating tab. The schedules
+need the card or the dashboard to be on.
 
 In **Enable/Disable Features** the ticks are right below **Heating Configuration**, as long as
 that one is ticked. So you choose them when you turn it on, and can change them there at
-any time. The settings of **Heating Configuration** have the same three. After a change, load the pages of Home Assistant that are open in a browser
-again.
+any time. The settings of **Heating Configuration** have the same four. After a change, load the pages of Home Assistant that are open in a browser
+again. The tick of the schedules works without that, within a minute.
 
-<a href="ramses-rf-ui/settings-heating-ticks.png"><img src="ramses-rf-ui/settings-heating-ticks.png" width="900" alt="The list of features in the settings, with Heating Configuration ticked and its three ticks below it"/></a>
+<a href="ramses-rf-ui/settings-heating-ticks.png"><img src="ramses-rf-ui/settings-heating-ticks.png" width="900" alt="The list of features in the settings, with Heating Configuration ticked and its four ticks below it"/></a>
 
 With **Turn on** on the overview you are asked for them first:
 
-<a href="ramses-rf-ui/heating-turn-on.png"><img src="ramses-rf-ui/heating-turn-on.png" width="900" alt="The question what to show of Heating Configuration, with three ticks and the buttons Cancel and Turn on"/></a>
+<a href="ramses-rf-ui/heating-turn-on.png"><img src="ramses-rf-ui/heating-turn-on.png" width="900" alt="The question what to show of Heating Configuration, with four ticks and the buttons Cancel and Turn on"/></a>
 
 The Configure dialog of Home Assistant has them in a block below the list, also while
 Heating Configuration is off. They do nothing then.
@@ -307,6 +315,31 @@ tabs.
 | <a href="ramses-rf-ui/extras-phone.png"><img src="ramses-rf-ui/extras-phone.png" width="240" alt="The boxes under each other on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-two.png"><img src="ramses-rf-ui/extras-phone-two.png" width="240" alt="The boxes in two columns on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-three.png"><img src="ramses-rf-ui/extras-phone-three.png" width="240" alt="The boxes in three columns on a phone"/></a> | <a href="ramses-rf-ui/extras-phone-heating.png"><img src="ramses-rf-ui/extras-phone-heating.png" width="240" alt="The Heating component on a phone, with an arrow back"/></a> | <a href="ramses-rf-ui/extras-phone-gateways.png"><img src="ramses-rf-ui/extras-phone-gateways.png" width="240" alt="The page of the gateways on a phone, with all that can be done with them"/></a> | <a href="ramses-rf-ui/settings-phone-list.png"><img src="ramses-rf-ui/settings-phone-list.png" width="240" alt="The settings on a phone"/></a> |
 
 ---
+
+## The other features
+
+Besides the heating, the panel holds these features. Each one is off until you turn it on.
+Then its box or tab is there, and its settings are in [Settings](#settings). The README of
+Ramses Extras has the details of each.
+
+- **HVAC Fan Card**: the card of the ventilation: fan speed, timer and bypass controls, an
+  airflow diagram, and the temperature, humidity, efficiency and CO₂ of the system. The
+  **Ventilation** tab shows it for each fan.
+- **Humidity Control**: ventilates by the absolute humidity, indoors against outdoors, to
+  dry the air. It has thresholds and a dehumidification switch.
+- **CO₂ Control**: ventilates by the CO₂ of each zone. It has priority over Humidity Control,
+  for the air quality.
+- **Temp Control**: opens the bypass for free cooling when it is warmer indoors than
+  outdoors, and closes it to keep the warmth in when it is cold indoors. Pressing a button
+  of the fan card by hand turns it off.
+- **FAN Configuration**: the sensor that each of the features above reads, for the indoor and
+  outdoor temperature, humidity, CO₂ and absolute humidity.
+- **Ramses Debugger**: see [The components](#the-components).
+- **Ramses Device Status Card**: a fleet overview of all RAMSES devices, with their online
+  status and signal per gateway. It is a card for dashboards only: its box on the overview
+  says so, and there is nothing to set in the panel.
+
+The **Ventilation** tab and box are there when there is a fan.
 
 ## Heating
 
@@ -1233,6 +1266,7 @@ controller: '01:145038' # optional, only this controller
 show_other_devices: true # optional, default true
 phone_columns: 2 # optional, zones per row on a phone: 1 or 2
 controller_buttons: true # optional, default true
+show_schedules: true # optional, default true
 ```
 
 | Option               | Default | What it does                                                                                     |
@@ -1242,6 +1276,7 @@ controller_buttons: true # optional, default true
 | `show_other_devices` | `true`  | `false` hides _Gateways_ and _Other devices_.                                                    |
 | `phone_columns`      | `2`     | Zones per row when the card is phone-width: `1` or `2`.                                          |
 | `controller_buttons` | `true`  | `false` hides the controller picker, for a dashboard with a tab per controller.                  |
+| `show_schedules`     | `true`  | `false` leaves out the [schedules](#schedules) and the buttons for the [setpoints](#setpoints).  |
 
 <a href="ramses-rf-ui/card.png"><img src="ramses-rf-ui/card.png" width="800"/></a>
 
@@ -1259,6 +1294,106 @@ the settings. Those change the system schema, and stay in the panel. The zone or
 you set with **Arrange zones**, and the device order you set with **⇅** in
 the panel, are used by the card too.
 
+### Schedules
+
+A controller keeps a schedule of 7 days for each zone and for the hot water. The card
+and the dashboard show them, and change them in the controller, while **Schedules and setpoints on the
+card and dashboard** is ticked in the settings of **Heating Configuration**.
+
+**Reading them.** The card and the dashboard read the schedules when you open them, and again every
+hour as long as they are on the screen, not in a hidden browser tab. They come over the radio, one zone
+after the other, which takes a while the first time. After that, only the schedules that were changed are
+read. While you have the window of a zone open, this waits. If you change a schedule on the controller
+itself and do not want to wait, press **Read again**.
+
+A zone needs a radiator valve (`04:`): without one its schedule is not read, and its row says
+_not read: no TRV_. A schedule that could not be read is tried again an hour later. Some controllers have no version for the one of the hot water, which is always
+read then.
+
+**When reading keeps failing.** After 30 failed reads in a row the card says so, once for each controller.
+**Dismiss** takes that away, until a schedule could be read again. If it keeps failing, turn off **Schedules
+and setpoints on the card and dashboard**. **Read again** still works until then.
+
+**Which version you need.** It works with the `ramses_cc` versions you can install now. Some controllers do
+not answer the gateway when it asks for the version of the schedules, and reading fails there. The fix for
+that is in `ramses_rf`, but not yet in 0.62.0: these controllers need a later `ramses_cc` release that
+has it.
+
+**Schedules** has a row for each zone and the hot water, coloured by
+temperature, with a line marked **Now**:
+
+- pick another day at the top;
+- drag the line to another time, which it shows. Each zone then says what its schedule has at that
+  time. **Back to now**, next to the title, returns.
+
+With more controllers, each has its own day and line.
+
+A press on **Schedules** folds this part, and another one opens it again, in this browser only. The
+zones keep their own schedule.
+
+Once its schedule was read, each zone also has a bar under its name with its own day, and what comes next: _Next 22:30 → 16.5°_.
+It says _In the schedule_ instead while the zone does not follow its schedule.
+
+**Changing one.** Tap the bar of a zone:
+
+<a href="ramses-rf-ui/schedule-window.png"><img src="ramses-rf-ui/schedule-window.png" width="900"/></a>
+
+- **The chart**: drag a part up or down for its temperature, or a line sideways for its time.
+  A double click splits a part. The buttons under it do the same: − and + for the time and
+  the temperature, **Remove** and **Add a change**.
+- **The days**: the ticked days are edited together. The window starts with all days that have
+  the same program as today. A tap on the bar of a day edits only that one. A tick on
+  another day gives it the program you are editing.
+- **Copy this day to…** gives the program to other days of the same room. They are not
+  edited together after that.
+- **In words**: _weekdays 21 from 6:30 to 8, 22 from 17 to 22:30, else 17_, then **Draw
+  it**. Without days it is for the ticked ones. Without _else_, the lowest temperature of
+  the day is used. For the hot water: _weekend on from 7 to 10_.
+  One value for the whole day: _20 all day_, or _on all day_ for the hot water.
+  The **?** next to it has examples: a tap puts one in the box.
+- **Copy this to other rooms** gives all 7 days to another zone, also of another
+  controller. The schedule of that zone has to be read first.
+- **Taking a copy back**: a day or room with the same program is ticked. Press it again and
+  it has what it had before. _(the same)_ means that the controller has it like that already.
+- **‹** and **›** go to the other zones.
+
+When you open a zone, the controller is asked whether somebody else changed its schedule. If so,
+you see the new one.
+
+The dashed line is what the controller has now. Times go in steps of 10 minutes,
+temperatures in steps of 0.5°, with up to 6 changes a day.
+
+**Sending it.** Nothing goes to the controller until **Send to controller**. Until then the
+card says what is not sent yet, with **Undo** for the last step and **Discard** for everything
+that is not sent, in all rooms. Loading the page
+again drops it as well. When you send:
+
+- the schedule is read from the controller once more first. If somebody else changed it in the
+  meantime, nothing is written and you are asked which one you want: **Send mine**, or
+  **Keep the other one**. The dashed line is the other one;
+- the whole week of the zone is written. If that fails, you see why, and your change is
+  still there to send again;
+- after that the schedule is read back, so you see what the controller has.
+
+<a href="ramses-rf-ui/schedule-phone.png"><img src="ramses-rf-ui/schedule-phone.png" width="300"/></a>
+
+_On a phone the window takes the whole screen._
+
+### Setpoints
+
+Tap the setpoint of a zone (_→ 21.0°_) to change it. Pick the temperature with − and +, then
+how long it holds:
+
+| Button                  | What it does                                                      |
+| ----------------------- | ----------------------------------------------------------------- |
+| **Until next change**   | Until the next change in the schedule.                            |
+| **1 hour**, **3 hours** | For that time, then the schedule again.                           |
+| **For good**            | Until you change it.                                              |
+| **Follow the schedule** | Back to the schedule. Only there while a zone does not follow it. |
+
+Only this last tap sends it. For the hot water you pick **On** or **Off** instead of a
+temperature.
+
 ### Who can do what on the card
 
 Any user who can see the dashboard:
@@ -1267,6 +1402,8 @@ Any user who can see the dashboard:
 - can change a controller's **Mode** (`heat`, `off`, `auto`, as the controller
   offers) and **Preset** (`none`, `eco`, `away`, …). They call the Home
   Assistant climate services, as a thermostat card does. The panel only shows them;
+- can change the [setpoints](#setpoints) and the [schedules](#schedules), if they are
+  allowed to control these entities in Home Assistant;
 - clicking a zone opens its climate entity; clicking a device opens its Home
   Assistant device page for users allowed to change Home Assistant settings,
   and the device's entity details for everyone else.

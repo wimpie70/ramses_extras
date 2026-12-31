@@ -871,6 +871,19 @@ const nameAndId = (hass, dev) => {
 };
 
 /**
+ * The schedules, for an entity that can be controlled. Not known is fine: the
+ * mode of a zone can come in long after its temperature.
+ */
+const planFor = (state, schedules) =>
+  state?.state === "unavailable" ? null : (schedules ?? null);
+
+/** The setpoint: a button where it can be changed (the dashboard card). */
+const targetOf = (state, r, schedules) =>
+  state && schedules
+    ? schedules.target(state, r.setpoint)
+    : `<span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>`;
+
+/**
  * @param {object} hass The Home Assistant object.
  * @param {object} zone The zone node.
  * @param {object} [opts] {edit: devices can be moved, controller: its
@@ -881,6 +894,7 @@ const zoneBox = (hass, zone, opts = {}) => {
   const r = readings(statesOf(hass, zone.entities));
   const c = r.climate;
   const unavailable = isNone(c?.state) && c !== null;
+  const plan = planFor(c, opts.schedules);
   const action = c?.attributes?.hvac_action;
   const heating = isHeating(r);
   // Shown only when the zone is overridden, not when it follows its
@@ -948,9 +962,10 @@ const zoneBox = (hass, zone, opts = {}) => {
         zone.name_mismatch,
         opts.edit && !zone.learned ? `${opts.controller}|${zone.index}` : null,
       )}
+      ${plan?.zone(c) ?? ""}
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
-        <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
+        ${targetOf(c, r, plan)}
         ${r.windowOpen ? '<span class="chip warn">window open</span>' : ""}
       </div>
       ${demandBar(r.heatDemand)}
@@ -961,6 +976,7 @@ const zoneBox = (hass, zone, opts = {}) => {
             }</div>`
           : ""
       }
+      ${plan?.setting(c) ?? ""}
       <ul class="devs">${
         zone.devices.length
           ? zone.devices
@@ -978,9 +994,10 @@ const zoneBox = (hass, zone, opts = {}) => {
     </div>`;
 };
 
-const dhwBox = (hass, dhw, edit = false, missing = false) => {
+const dhwBox = (hass, dhw, edit = false, missing = false, schedules = null) => {
   const r = readings(statesOf(hass, dhw.entities));
   const w = r.waterHeater;
+  const plan = planFor(w, schedules);
   return `<div class="zone dhw ${missing ? "missing-sensor" : ""}">
       <div class="zone-head ${w ? "click" : ""}" ${moreInfo(w)}>
         <div>
@@ -989,10 +1006,12 @@ const dhwBox = (hass, dhw, edit = false, missing = false) => {
         </div>
         <span class="badge">${esc(shown(w?.state))}</span>
       </div>
+      ${plan?.zone(w) ?? ""}
       <div class="zone-temps">
         <span class="big">${fmtTemp(r.temperature)}</span>
-        <span class="target" title="Setpoint">→ ${fmtTemp(r.setpoint)}</span>
+        ${targetOf(w, r, plan)}
       </div>
+      ${plan?.setting(w) ?? ""}
       <ul class="devs">${dhw.devices
         .map((d) => deviceRow(hass, d, edit ? "fixed" : null))
         .join("")}</ul>
@@ -1224,6 +1243,7 @@ const systemCard = (hass, sys, opts = {}) => {
               .join("")}</ul>`
           : ""
       }
+      ${opts.schedules?.house(sys) ?? ""}
       ${
         sys.zones.length || sys.dhw
           ? `<div class="zones ${opts.phoneColumns === 1 ? "phone-one" : ""}">
@@ -1232,6 +1252,7 @@ const systemCard = (hass, sys, opts = {}) => {
             zoneBox(hass, z, {
               edit,
               controller: sys.id,
+              schedules: opts.schedules,
               arrange: arranging,
               missing: opts.missingIn?.includes(z.id),
               first: n === 0,
@@ -1241,7 +1262,13 @@ const systemCard = (hass, sys, opts = {}) => {
           .join("")}
         ${
           sys.dhw
-            ? dhwBox(hass, sys.dhw, edit, opts.missingIn?.includes(`${sys.id}_HW`))
+            ? dhwBox(
+                hass,
+                sys.dhw,
+                edit,
+                opts.missingIn?.includes(`${sys.id}_HW`),
+                opts.schedules,
+              )
             : ""
         }
       </div>`

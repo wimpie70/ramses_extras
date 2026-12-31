@@ -58,8 +58,9 @@ note: the following are tested with an Orcon WTW
 - **Temp Control** – temperature-based bypass management (free cooling & heating retention)
 - **FAN Configuration (Sensor Control)** – central sensor mapping for Humidity Control + CO2 Control + Temp Control + HVAC Fan Card
 - **Ramses Debugger** – advanced debugging tools for Ramses RF protocol analysis
-- **RAMSES RF UI** – sidebar panel with all components (heating, ventilation, gateways, devices, debugger) and all settings in one place; always on
+- **RAMSES RF UI** – sidebar panel with all components (heating, ventilation, gateways, devices, debugger) and all settings in one place; always on, the features are switched on in it
 - **Heating Configuration** – the heating in that panel (controllers, zones, hot water), with a dashboard card and a dashboard
+- **Device Status Card** – fleet overview card of all RAMSES devices with online status and signal, for dashboards
 - **Default feature** - Common/reusable websockets, entities, etc to be used by other features
 
 ### **✅ HVAC Fan Card**
@@ -258,6 +259,20 @@ the settings behind a gear. A component is only there when you have it: heating 
 ventilation with devices, the debugger with its feature on. The devices and the
 gateways are always there. On a big screen each one is a tab. On a phone or a tablet
 the boxes of the overview are the way in, with ← to go back.
+
+Every feature of Ramses Extras has its part in it. All of them are off until you turn
+them on, and the overview has a faint example of each one that is off:
+
+- **Heating Configuration**: the heating, described below.
+- **Ventilation**: the HVAC Fan Card, Humidity Control, CO₂ Control, Temp Control and
+  FAN Configuration. Their boxes show the fan; their settings are under the gear, in a
+  section for each feature.
+- **Debugger**: the Ramses Debugger, described under its own heading.
+- **Device Status Card**: a card for dashboards, with nothing to set in the panel.
+
+Devices, gateways and the settings of the panel itself are always there. Turn a feature on
+with its button on the overview, or with its tick under _Enable/Disable Features_ in the
+settings.
 
 - **Overview**: a box for each component. A box with a problem has a red edge. Tap
   it to open the component.
@@ -516,10 +531,38 @@ Each tab has its own browser history entry (`#overview`, `#home` for the heating
 the tab before instead of leaving the panel.
 
 **Dashboard**: the view of the heating is also a card, `custom:ramses-rf-ui-home-card`
-(options `controller`, `show_other_devices`, `title`, `phone_columns`), and
+(options `controller`, `show_other_devices`, `title`, `phone_columns`,
+`show_schedules`), and
 a dashboard,
 _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 `custom:ramses-rf-ui`), with a view per controller when there are several.
+
+**Schedules and setpoints**, on the card and the dashboard:
+
+- **Schedules**: the schedules of all zones and the hot water under each other,
+  coloured by temperature. Pick a day, or drag the line to see another time. A press on
+  the title folds them, in this browser. Each controller
+  has its own line and day.
+- Each zone shows its own day and what comes next, under its name. A tap on it opens its 7 days: drag a part
+  up or down for the temperature, a line sideways for the time, or say it in words
+  ("weekdays 21 from 6:30 to 8, else 17", or "20 all day"; the **?** has examples). Copy a day to other days of the room, or the
+  week to other rooms; press a ticked one again to take the copy back.
+- Nothing changes until **Send to controller**. The controller keeps the schedules; if
+  somebody else changed one there, you see that when you open it, and are asked which one to
+  keep before anything is sent.
+- A tap on the setpoint of a zone changes it until the next change, for 1 or 3 hours, or for
+  good, or goes back to the schedule. For the hot water it turns it on or off that way.
+- The schedules are read when the card or dashboard is opened, again every hour while it is
+  shown, and after a change is sent. That goes over the radio: the first time takes a while,
+  after that only what was changed is read. **Read again** does it at once. A zone without a
+  radiator valve (`04:`) is not read.
+- After 30 failed reads in a row the card says so, once for each controller, until you
+  dismiss it.
+- It works with the current `ramses_cc`. Controllers that do not answer the gateway about
+  schedules need a `ramses_cc` release after 0.62.0, with the `ramses_rf` fix for that.
+
+All of this is a tick of **Heating Configuration** in the settings: _Schedules and setpoints
+on the card and dashboard_. `show_schedules: false` leaves it out of one card.
 
 The layout adapts to phones (portrait and landscape), tablets and large
 monitors, and follows the Home Assistant theme (light, dark). On a phone in
@@ -557,7 +600,7 @@ only a card for dashboards: its box says so, and has nothing to open or to set.
 
 The Heating page is for setting up the heating: zones, their devices, names, order and
 faked sensors. The mode and the preset of a controller are only shown there. They are
-changed on the dashboard card or the dashboard.
+changed on the dashboard card or the dashboard, as are the setpoints and the schedules.
 
 Heating Configuration has three switches of its own: the Heating page of the panel, the card
 for Home Assistant dashboards, and the Home Assistant dashboard. All three are on as long
@@ -649,6 +692,9 @@ example:
    - ✅ **Ramses Debugger** (advanced debugging tools for protocol analysis)
    - 🟡 **HVAC Fan Card**
 
+   The RAMSES RF UI in the sidebar is always there and has no switch. Features can also be
+   turned on or off there later.
+
 ### **Basic Usage**
 
 After enabling a feature Ramses Extras will automatically create the associated tools, depending on the device type.
@@ -657,6 +703,7 @@ After enabling a feature Ramses Extras will automatically create the associated 
 - **New Automations**: For now, only hardcoded python scripts are supported. (more control than the yaml automations)
 - **New Cards**: javascript cards, available as a card type when edititing a dashboard
 - **New Services**: extra service calls, to send commands
+- **New Panel**: RAMSES RF UI in the sidebar, with the features that are on, their settings, the devices and the gateways. See the RAMSES RF UI section above.
 - **New Websocket**: For use by javascript to get info from Ramses Extras (or Ramses RF) like `get_bound_rem`
 
 ## 🏗️ **Architecture**

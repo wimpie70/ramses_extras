@@ -458,7 +458,7 @@ def test_heating_feature_owns_heating_panel_declarations(registry):
 
     (provider,) = registry.get_systems_tree_providers()
     assert provider["feature_id"] == "heating_control"
-    assert provider["disabled"] == {"heating_enabled": False}
+    assert provider["disabled"] == {"heating_enabled": False, "schedules": None}
     assert registry.get_panel_assets() == [
         {
             "feature_id": "heating_control",

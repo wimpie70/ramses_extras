@@ -13,6 +13,11 @@ const {
   HOME_STYLE,
   adoptEarlyProps,
   esc,
+  errorText,
+  fmtTemp,
+  readings,
+  statesOf,
+  systemName,
   openItem,
   bindHomeControls,
   homeBusy,
@@ -28,6 +33,16 @@ const {
     import.meta.url,
   ).href
 );
+
+const { importFeatureModule } = await import(
+  new URL(
+    `./feature-contributions.js${new URL(import.meta.url).search}`,
+    import.meta.url,
+  ).href
+);
+
+/** What the schedules use of the RAMSES RF UI. */
+const SCHEDULE_UI = { esc, errorText, fmtTemp, readings, statesOf, systemName };
 
 /** The controller/zone/device tree, shared by all cards on a page. */
 let treeCache = null;
@@ -64,6 +79,8 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     this._retry = null;
     this._selected = "all";
     this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+    // Of the feature that has them, while they are on: see `_loadSchedules`.
+    this._schedules = null;
     this._lights = new PacketLights(this.shadowRoot);
     this._wait = new ReloadWait();
     // The browser tab is hidden, or shown again.
@@ -80,6 +97,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
 
   setConfig(config) {
     this._config = { show_other_devices: true, ...(config ?? {}) };
+    this._loadSchedules();
     this._render();
   }
 
@@ -101,6 +119,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     adoptEarlyProps(this, ["hass", "layout"]);
     document.addEventListener("visibilitychange", this._onSeen);
     this._startTimer();
+    this._schedules?.start();
     // Back on the page: what changed meanwhile.
     if (again) this._fetchAnew();
   }
@@ -127,6 +146,43 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     clearTimeout(this._retry);
     this._timer = null;
     this._lights.stop();
+    this._schedules?.stop();
+  }
+
+  /** The module of the schedules, when they are on for this card. */
+  _scheduleModule() {
+    return this._config.show_schedules === false
+      ? null
+      : (this._tree?.schedules ?? null);
+  }
+
+  /** Get the schedules when they are turned on, and drop them when not. */
+  async _loadSchedules() {
+    const wanted = this._scheduleModule();
+    if (Boolean(wanted) === Boolean(this._schedules)) return;
+    if (!wanted) {
+      this._schedules.stop();
+      this._schedules = null;
+      this._drawer = new Drawer(`${HOME_STYLE}${CARD_STYLE}`);
+      return;
+    }
+    let module;
+    try {
+      module = await importFeatureModule(wanted.feature_id, wanted.module);
+    } catch {
+      return; // The card works without, and tries again with the next tree.
+    }
+    // Asked for twice, or turned off meanwhile.
+    if (this._schedules || !this._scheduleModule()) return;
+    this._drawer = new Drawer(
+      `${HOME_STYLE}${module.SCHEDULE_STYLE}${CARD_STYLE}`,
+    );
+    this._schedules = module.createSchedules(
+      (quiet) => (quiet ? this._refresh() : this._render()),
+      SCHEDULE_UI,
+    );
+    if (this._timer) this._schedules.start();
+    this._refresh();
   }
 
   async _fetch() {
@@ -134,6 +190,7 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     try {
       this._tree = await loadTree(this._hass);
       this._error = null;
+      this._loadSchedules();
       this._wait.loaded();
     } catch (err) {
       this._error = this._wait.failed(err);
@@ -159,7 +216,12 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     if (document.hidden) return;
     // Don't close a mode/preset select under the user's mouse, or redraw
     // between the press and the release of a click.
-    if (homeBusy(this.shadowRoot) || this._drawer.pressed) this._queue();
+    if (
+      homeBusy(this.shadowRoot) ||
+      this._drawer.pressed ||
+      this._schedules?.dragging
+    )
+      this._queue();
     else this._render(true);
   }
 
@@ -185,10 +247,13 @@ export class RamsesRfUiHomeCard extends HTMLElement {
     const title = this._config.title
       ? `<h1 class="card-title">${esc(this._config.title)}</h1>`
       : "";
+    const tree = this._visibleTree();
+    const schedules = this._schedules;
+    if (this._hass) schedules?.update(this._hass, tree);
     const body = this._hass
       ? renderHome(
           this._hass,
-          this._visibleTree(),
+          tree,
           this._error,
           this._selected,
           {
@@ -196,13 +261,15 @@ export class RamsesRfUiHomeCard extends HTMLElement {
             reloading: this._wait.waiting,
             controllerButtons: this._config.controller_buttons !== false,
             control: true,
+            schedules,
           },
         )
       : "";
     const note = this._wait.waiting ? RELOAD_NOTE : "";
-    const html = `<ha-card>${title}<div class="content">${note}${body}</div></ha-card>`;
+    const html = `<ha-card>${title}<div class="content">${note}${schedules?.bar() ?? ""}${body}</div></ha-card>`;
     const drawn = this._drawer.draw(this.shadowRoot, html, onlyIfNew);
     this._lights.update(this._hass);
+    schedules?.bind(this.shadowRoot);
     if (!drawn) return;
     bindHomeControls(this.shadowRoot, () => this._hass);
     this.shadowRoot.querySelectorAll("[data-system]").forEach((b) =>

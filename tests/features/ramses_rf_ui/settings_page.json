@@ -84,7 +84,12 @@
       "name": "Heating Configuration",
       "description": "Heating and its dashboard card",
       "on": false,
-      "parts": ["heating_control_page", "ramses_rf_ui_card", "heating_control_dashboard"],
+      "parts": [
+        "heating_control_page",
+        "ramses_rf_ui_card",
+        "heating_control_dashboard",
+        "heating_control_schedules"
+      ],
       "warning": null
     },
     {
@@ -262,6 +267,13 @@
           "key": "heating_control_dashboard",
           "name": "Heating dashboard in Home Assistant",
           "help": "In the list when you add a dashboard.",
+          "default": true,
+          "value": true
+        },
+        {
+          "key": "heating_control_schedules",
+          "name": "Schedules and setpoints on the card and dashboard",
+          "help": "To see and change them. Reads the schedules over the radio.",
           "default": true,
           "value": true
         }
