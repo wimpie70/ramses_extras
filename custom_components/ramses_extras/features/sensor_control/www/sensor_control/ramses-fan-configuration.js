@@ -32,16 +32,19 @@ const CONTROL_FEATURES = [
     featureId: "temp_control",
     section: "feature_temp_control",
     label: "Temperature Control",
+    shortLabel: "Temperature",
   },
   {
     featureId: "humidity_control",
     section: "feature_humidity_control",
     label: "Humidity Control",
+    shortLabel: "Humidity",
   },
   {
     featureId: "co2_control",
     section: "feature_co2_control",
     label: "CO2 Control",
+    shortLabel: "CO2",
   },
 ];
 const LOCAL_TABS = [
@@ -103,9 +106,11 @@ const STYLE = `
   .tabs button.on { color: var(--primary-color); border-bottom-color: var(--primary-color); }
   .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .control-links {
-    position: sticky; top: calc(var(--header-height, 64px) + 4px); z-index: 3;
-    margin: 0 -4px; padding: 6px 4px;
-    background: var(--card-background-color);
+    position: sticky; top: 0; z-index: 4;
+    margin: -2px 0 0; padding: 8px 0; row-gap: 6px;
+    background: var(--card-background-color, var(--primary-background-color));
+    border-bottom: 1px solid var(--divider-color);
+    box-shadow: 0 10px 10px -10px rgba(0, 0, 0, .5);
   }
   .controls span { color: var(--secondary-text-color); font-size: 14px; }
   .controls button, .object-actions button, .form-actions button {
@@ -144,7 +149,7 @@ const STYLE = `
   .field-errors { color: var(--error-color, #db4437); margin: 8px 0 0; }
   .field-errors ul { margin: 4px 0 0; padding-inline-start: 20px; }
   .dirty-note { align-self: center; color: var(--warning-color, #c77f00); font-size: 14px; }
-  .device-setting-feature { scroll-margin-top: calc(var(--header-height, 64px) + 62px); }
+  .device-setting-feature { scroll-margin-top: 72px; }
   .device-setting-feature.deep-target { box-shadow: inset 3px 0 var(--primary-color); padding-left: 8px; }
   .parameter-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .parameter-head h3 { margin: 0; font-size: 17px; font-weight: 500; }
@@ -930,10 +935,12 @@ export class RamsesFanConfiguration extends HTMLElement {
   _renderControlLinks() {
     if (!this._selectedFan()) return "";
     return `<div class="controls control-links">
-      <span>Control settings for this fan:</span>
+      <span>Controls:</span>
       ${CONTROL_FEATURES.map(
-        ({ section, label }) =>
-          `<button data-control="${esc(section)}" ${this._busy || this._controlBusy ? "disabled" : ""}>${esc(label)}</button>`,
+        ({ section, label, shortLabel }) =>
+          `<button data-control="${esc(section)}" title="${esc(label)} settings" ${
+            this._busy || this._controlBusy ? "disabled" : ""
+          }>${esc(shortLabel)}</button>`,
       ).join("")}
     </div>`;
   }
@@ -1159,10 +1166,19 @@ export class RamsesFanConfiguration extends HTMLElement {
    */
   _alignControlTarget(target) {
     const align = () => {
-      if (target.isConnected) target.scrollIntoView?.({ block: "start" });
+      if (!target.isConnected) return;
+      target.scrollIntoView?.({ block: "start" });
+      const links = this.shadowRoot?.querySelector(".control-links");
+      if (!links) return;
+      const clearance = 12;
+      const delta =
+        links.getBoundingClientRect().bottom +
+        clearance -
+        target.getBoundingClientRect().top;
+      if (delta > 0) window.scrollBy?.({ top: -delta });
     };
     align();
-    for (const delay of [80, 240]) setTimeout(align, delay);
+    for (const delay of [80, 240, 500, 900]) setTimeout(align, delay);
   }
 
   _mountControlSettings() {
@@ -1186,7 +1202,7 @@ export class RamsesFanConfiguration extends HTMLElement {
       if (target) {
         target.classList.add("deep-target");
         this._alignControlTarget(target);
-        setTimeout(() => target.classList.remove("deep-target"), 2000);
+        setTimeout(() => target.classList.remove("deep-target"), 5000);
       }
       if (this._controlSections().length) this._controlFocus = null;
     }

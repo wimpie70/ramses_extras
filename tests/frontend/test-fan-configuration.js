@@ -513,6 +513,11 @@ describe('fan workspace element', () => {
       'feature_humidity_control',
       'feature_co2_control',
     ]);
+    expect(shortcuts.map((button) => button.textContent.trim())).toEqual([
+      'Temperature',
+      'Humidity',
+      'CO2',
+    ]);
     shortcuts[1].click();
     await settle();
 
