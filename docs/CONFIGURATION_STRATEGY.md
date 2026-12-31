@@ -373,6 +373,7 @@ an explicit mirror.
 | Surface | Where the truth lives | Unified panel state | Next step |
 | --- | --- | --- | --- |
 | Integration advanced settings | Flat config-entry options | Exposed directly as rows | Keep as-is |
+| RAMSES RF UI panel preferences | Browser `localStorage`; the section placement/icon are panel metadata of `ramses_rf_ui` | Exposed in the gear's User Interface section, outside the backend dirty/save model | Keep browser-local; do not turn them into config-entry options |
 | Feature and Heating visibility switches | `enabled_features`, matrix-related feature state and flat config-entry options | Exposed directly as rows | Keep as-is |
 | Humidity Control | Per-device config-entry options plus device/feature matrix; overrun also has number/select entity mirrors | Exposed per compatible fan; scalar saves reload the entry so mirrors and automations use the saved values | Longer term, make the entity mirror ownership explicit or remove duplication |
 | Temperature Control | Per-device config-entry options plus device/feature matrix; desired speed also has a select entity mirror | Exposed per compatible fan; scalar saves reload the entry | Longer term, make the entity mirror ownership explicit or remove duplication |

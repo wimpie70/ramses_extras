@@ -310,7 +310,6 @@ const EXTRAS_SETTINGS = {
       {
         features: FEATURES_ICON,
         advanced_settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-        panel_ui: "M4 5h16v11H4zM10 20h4M12 16v4",
       },
     ],
   ],
@@ -332,12 +331,27 @@ const EXTRAS_SETTINGS = {
 };
 
 
+/** Panel-local settings sections declared as feature metadata, by step id. */
+const panelSettingsSections = (tree) => {
+  const sections = {};
+  for (const meta of tree?.panel_settings ?? []) {
+    if (!meta?.feature_id) continue;
+    for (const section of meta.settings_sections ?? []) {
+      if (!section?.step_id || sections[section.step_id]) continue;
+      sections[section.step_id] = { ...section, feature_id: meta.feature_id };
+    }
+  }
+  return sections;
+};
+
 /** Add the feature-owned settings metadata of the systems tree. */
 const applyPanelSettings = (tree) => {
   const icons = EXTRAS_SETTINGS.groups[0][1];
   for (const meta of tree?.panel_settings ?? []) {
-    if (!meta?.feature_id || !meta.icon) continue;
-    icons[`feature_${meta.feature_id}`] = meta.icon;
+    if (!meta?.feature_id) continue;
+    if (meta.icon) icons[`feature_${meta.feature_id}`] = meta.icon;
+    for (const section of meta.settings_sections ?? [])
+      if (section?.step_id && section.icon) icons[section.step_id] = section.icon;
   }
 };
 const BACK_PATH = "M20 12H4M11 5l-7 7 7 7";
@@ -504,6 +518,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     this._panelContributionKey = null;
     this._panelContributionLoading = false;
     this._panelContributionRetryAt = 0;
+    this._panelSettingsKey = null;
     this._panelExamples = new Map();
     this._panelExampleErrors = new Map();
     this._panelExampleKey = null;
@@ -649,6 +664,11 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
 
   /** Load the small contribution modules declared in the tree. */
   _syncPanelContributions() {
+    const settingsKey = JSON.stringify(this._tree?.panel_settings ?? []);
+    if (settingsKey !== this._panelSettingsKey) {
+      this._panelSettingsKey = settingsKey;
+      this._syncSettingsEditors();
+    }
     const manifests = Array.isArray(this._tree?.panel_contributions)
       ? this._tree.panel_contributions.filter((m) => m?.feature_id)
       : [];
@@ -696,15 +716,18 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   /** The feature-owned editors of settings sections, by their step id. */
   _syncSettingsEditors() {
     this._settingsEditorRegistry.clear();
-    this._settingsEditorRegistry.set(PANEL_UI_STEP, {
-      create: createPanelSettings,
-      navigation: {
-        group: "Extras Configuration",
-        label: "User Interface",
-        after: "advanced_settings",
-      },
-      featureId: "ramses_rf_ui",
-    });
+    const panelUi = panelSettingsSections(this._tree)[PANEL_UI_STEP];
+    if (panelUi) {
+      this._settingsEditorRegistry.set(PANEL_UI_STEP, {
+        create: createPanelSettings,
+        navigation: {
+          group: panelUi.group,
+          label: panelUi.label,
+          after: panelUi.after,
+        },
+        featureId: panelUi.feature_id,
+      });
+    }
     for (const part of contributionParts(this._panelContributions)) {
       if (!part.settingsSection || !part.settingsPage) continue;
       this._settingsEditorRegistry.set(part.settingsSection, {

@@ -183,11 +183,11 @@ export class DescribedSettings {
     for (const [step, editor] of this._editors) {
       const nav = editor.navigation;
       if (!nav || hidden.has(step) || listed.has(step)) continue;
-      const groupName = nav.group ?? groups[0]?.name;
-      if (!groupName) continue;
-      let group = groups.find(({ name }) => name === groupName);
+      const groupId = nav.group ?? groups[0]?.id ?? groups[0]?.name;
+      if (!groupId) continue;
+      let group = groups.find(({ id, name }) => id === groupId || name === groupId);
       if (!group) {
-        group = { name: groupName, steps: [] };
+        group = { id: groupId, name: groupId, steps: [] };
         groups.push(group);
       }
       const after = nav.after ? group.steps.indexOf(nav.after) : -1;

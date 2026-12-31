@@ -1,6 +1,7 @@
 {
   "groups": [
     {
+      "id": "extras",
       "name": "Extras Configuration",
       "steps": ["features", "advanced_settings"]
     }

@@ -2,11 +2,14 @@
 
 import importlib
 import logging
+import re
 import threading
 import time
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
+
+_SETTINGS_ID = re.compile(r"^[a-z0-9_]+$")
 
 
 class RamsesEntityRegistry:
@@ -160,6 +163,87 @@ class RamsesEntityRegistry:
                     feature_name,
                 )
         return valid_assets
+
+    @staticmethod
+    def _valid_panel_settings_section(section: Any) -> dict[str, str] | None:
+        """Validate and normalize one panel-local settings section."""
+        if not isinstance(section, dict):
+            return None
+        step = section.get("step_id")
+        label = section.get("label")
+        group = section.get("group")
+        icon = section.get("icon")
+        after = section.get("after")
+        if (
+            not isinstance(step, str)
+            or not _SETTINGS_ID.fullmatch(step)
+            or not isinstance(label, str)
+            or not label
+            or not isinstance(group, str)
+            or not _SETTINGS_ID.fullmatch(group)
+            or not isinstance(icon, str)
+            or not icon
+        ):
+            return None
+        if after is not None and (
+            not isinstance(after, str) or not _SETTINGS_ID.fullmatch(after)
+        ):
+            return None
+        valid = {
+            "step_id": step,
+            "label": label,
+            "group": group,
+            "icon": icon,
+        }
+        if after is not None:
+            valid["after"] = after
+        return valid
+
+    @staticmethod
+    def _valid_panel_settings(
+        feature_name: str, panel_settings: Any
+    ) -> dict[str, Any] | None:
+        """Validate and normalize panel settings metadata."""
+        if panel_settings is None:
+            return None
+        if not isinstance(panel_settings, dict):
+            _LOGGER.warning(
+                "Feature '%s' has invalid panel settings metadata", feature_name
+            )
+            return None
+        normalized = dict(panel_settings)
+        icon = normalized.get("icon")
+        has_icon = isinstance(icon, str) and bool(icon)
+        if not has_icon:
+            normalized.pop("icon", None)
+
+        sections = normalized.get("settings_sections", [])
+        valid_sections = []
+        invalid_sections = not isinstance(sections, list)
+        if isinstance(sections, list):
+            seen = set()
+            for section in sections:
+                valid = RamsesEntityRegistry._valid_panel_settings_section(section)
+                if valid and valid["step_id"] not in seen:
+                    valid_sections.append(valid)
+                    seen.add(valid["step_id"])
+                else:
+                    invalid_sections = True
+        if valid_sections:
+            normalized["settings_sections"] = valid_sections
+        else:
+            normalized.pop("settings_sections", None)
+
+        if not has_icon and not valid_sections:
+            _LOGGER.warning(
+                "Feature '%s' has invalid panel settings metadata", feature_name
+            )
+            return None
+        if invalid_sections:
+            _LOGGER.warning(
+                "Feature '%s' has invalid panel settings sections", feature_name
+            )
+        return normalized
 
     def load_feature_definitions(
         self, feature_name: str, feature_module_path: str
@@ -341,18 +425,14 @@ class RamsesEntityRegistry:
                 if valid_assets:
                     self._panel_assets[feature_name] = valid_assets
 
-                panel_settings = feature_definition.get("panel_settings")
-                if isinstance(panel_settings, dict):
-                    if isinstance(panel_settings.get("icon"), str):
-                        self._panel_settings[feature_name] = {
-                            **panel_settings,
-                            "feature_id": feature_name,
-                        }
-                    else:
-                        _LOGGER.warning(
-                            "Feature '%s' has invalid panel settings metadata",
-                            feature_name,
-                        )
+                panel_settings = self._valid_panel_settings(
+                    feature_name, feature_definition.get("panel_settings")
+                )
+                if panel_settings is not None:
+                    self._panel_settings[feature_name] = {
+                        **panel_settings,
+                        "feature_id": feature_name,
+                    }
 
                 websocket_commands = feature_definition.get(
                     "websocket_commands",
@@ -657,7 +737,9 @@ class RamsesEntityRegistry:
             definition = getattr(module, "FEATURE_DEFINITION", None)
             if not isinstance(definition, dict):
                 continue
-            settings = definition.get("panel_settings")
+            settings = self._valid_panel_settings(
+                feature_name, definition.get("panel_settings")
+            )
             example = definition.get("panel_example")
             systems_tree = self._systems_tree_declaration(feature_name, definition)
             valid_assets = self._valid_panel_assets(
@@ -668,7 +750,7 @@ class RamsesEntityRegistry:
                     self._systems_tree_providers.setdefault(feature_name, systems_tree)
                 if valid_assets:
                     self._panel_assets.setdefault(feature_name, valid_assets)
-                if isinstance(settings, dict) and isinstance(settings.get("icon"), str):
+                if settings is not None:
                     self._panel_settings.setdefault(
                         feature_name,
                         {**settings, "feature_id": feature_name},

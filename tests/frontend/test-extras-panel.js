@@ -108,6 +108,18 @@ const PANEL_SETTINGS = [
     feature_id: 'hvac_fan_card',
     icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
   },
+  {
+    feature_id: 'ramses_rf_ui',
+    settings_sections: [
+      {
+        step_id: 'panel_ui',
+        label: 'User Interface',
+        group: 'extras',
+        after: 'advanced_settings',
+        icon: 'M4 5h16v11H4zM10 20h4M12 16v4',
+      },
+    ],
+  },
 ];
 
 /** Give the panel the contribution module the backend manifest points to. */
@@ -813,6 +825,16 @@ describe('On a small screen', () => {
     expect($('.settings').classList.contains('in-section')).toBe(true);
     await click(arrow());
     expect(boxes().length).toBe(4);
+  });
+
+  test('the User Interface section comes from the declared metadata', async () => {
+    tree.panel_settings = tree.panel_settings.filter(
+      ({ feature_id }) => feature_id !== 'ramses_rf_ui'
+    );
+    await open();
+    await click(gear());
+    await wait(500);
+    expect(panelUiItem()).toBeUndefined();
   });
 
   test('turned on its side, or made wider, it changes with the screen', async () => {

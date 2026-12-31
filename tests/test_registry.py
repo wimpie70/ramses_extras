@@ -301,6 +301,48 @@ def test_load_panel_settings_metadata_without_loading_feature(registry):
     assert registry.get_all_switch_configs() == {}
 
 
+def test_ramses_rf_ui_declares_panel_local_settings_metadata(registry):
+    """The shell-owned settings section is feature metadata, not hardcoded."""
+    registry.load_panel_settings_metadata(["ramses_rf_ui"])
+
+    assert registry.get_panel_settings() == [
+        {
+            "feature_id": "ramses_rf_ui",
+            "settings_sections": [
+                {
+                    "step_id": "panel_ui",
+                    "label": "User Interface",
+                    "group": "extras",
+                    "after": "advanced_settings",
+                    "icon": "M4 5h16v11H4zM10 20h4M12 16v4",
+                }
+            ],
+        }
+    ]
+
+
+def test_invalid_panel_settings_sections_are_rejected(registry):
+    """Panel-local settings metadata must name valid ids and labels."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = {
+        "panel_settings": {
+            "settings_sections": [
+                {
+                    "step_id": "bad step",
+                    "label": "Bad",
+                    "group": "extras",
+                    "icon": "M0 0h1v1H0z",
+                }
+            ]
+        }
+    }
+
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_panel_settings_metadata(["test_feature"])
+
+    assert registry.get_panel_settings() == []
+
+
 def test_panel_example_metadata_is_loaded_for_an_enabled_feature(registry):
     """Enabled-feature loading must not hide its presentation-only example."""
     registry.load_feature_definitions("heating_control", "unused")

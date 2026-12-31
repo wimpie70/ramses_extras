@@ -49,6 +49,18 @@ const PANEL_SETTINGS = [
     feature_id: 'sensor_control',
     icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
   },
+  {
+    feature_id: 'ramses_rf_ui',
+    settings_sections: [
+      {
+        step_id: 'panel_ui',
+        label: 'User Interface',
+        group: 'extras',
+        after: 'advanced_settings',
+        icon: 'M4 5h16v11H4zM10 20h4M12 16v4',
+      },
+    ],
+  },
 ];
 const PANEL_EXAMPLES = [
   { feature_id: 'hvac_fan_card', module: 'panel-example.js', order: 20 },
@@ -113,6 +125,12 @@ const GROUPS = {
   ],
   Heating: ['feature_heating_control'],
   Debugger: ['feature_ramses_debugger'],
+};
+const GROUP_IDS = {
+  'Extras Configuration': 'extras',
+  Ventilation: 'ventilation',
+  Heating: 'heating',
+  Debugger: 'debugger',
 };
 const CARDS = ['ramses-log-explorer', 'ramses-traffic-analyser', 'ramses-packet-log-explorer'];
 
@@ -212,6 +230,7 @@ const sensorInternalForm = () => [
 const groupsNow = () =>
   Object.entries(GROUPS)
     .map(([name, steps]) => ({
+      id: GROUP_IDS[name],
       name,
       steps: steps.filter((s) => !s.startsWith('feature_') || on.has(s.replace('feature_', ''))),
     }))
