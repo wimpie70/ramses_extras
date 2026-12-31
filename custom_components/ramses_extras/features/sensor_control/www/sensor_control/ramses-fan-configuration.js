@@ -271,6 +271,19 @@ export class RamsesFanConfiguration extends HTMLElement {
     return true;
   }
 
+  /** Open one control feature in the workspace without leaving the fan context. */
+  _openControl(section) {
+    if (this._guardDirty()) return;
+    const control = CONTROL_FEATURES.find(({ section: id }) => id === section);
+    if (!control) return;
+    this._group = "controls";
+    this._controlFocus = control.featureId;
+    this._error = null;
+    this._notice = null;
+    this._render();
+    this._loadControlSettings();
+  }
+
   /** Save the open form; false means the user still has something to correct. */
   async save() {
     if (this._controlDirty) return this._saveControls();
@@ -908,6 +921,17 @@ export class RamsesFanConfiguration extends HTMLElement {
     </div>`;
   }
 
+  _renderControlLinks() {
+    if (!this._selectedFan()) return "";
+    return `<div class="controls control-links">
+      <span>Control settings for this fan:</span>
+      ${CONTROL_FEATURES.map(
+        ({ section, label }) =>
+          `<button data-control="${esc(section)}" ${this._busy || this._controlBusy ? "disabled" : ""}>${esc(label)}</button>`,
+      ).join("")}
+    </div>`;
+  }
+
   _renderControlActions() {
     return `<div class="form-actions control-actions" ${this._controlDirty ? "" : "hidden"}>
       <span class="dirty-note">${this._controlDirty ? "Not saved yet" : ""}</span>
@@ -975,6 +999,7 @@ export class RamsesFanConfiguration extends HTMLElement {
     const content = `<div class="content${embedded ? " embedded" : ""}">
       ${this._renderHead()}
       ${this._renderTabs()}
+      ${this._renderControlLinks()}
       ${this._renderMessages()}
       ${this._busy && this._state ? '<p class="empty">Loading…</p>' : ""}
       ${this._renderDescription()}
@@ -1033,6 +1058,9 @@ export class RamsesFanConfiguration extends HTMLElement {
           group: target,
         });
       }),
+    );
+    root.querySelectorAll("[data-control]").forEach((button) =>
+      button.addEventListener("click", () => this._openControl(button.dataset.control)),
     );
     root.querySelector("[data-add]")?.addEventListener("click", () =>
       this._collectionAction("add"),

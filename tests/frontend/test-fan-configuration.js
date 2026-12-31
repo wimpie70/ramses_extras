@@ -499,7 +499,27 @@ describe('fan workspace element', () => {
       'co2_control',
     ]);
     expect(boxes[0].querySelector('ha-form').data.comfort_delta_activate).toBe(1.7);
-    expect(root.querySelector('[data-control]')).toBeNull();
+  });
+
+  test('control shortcut buttons open the matching control section locally', async () => {
+    await open('area_sensors');
+    hass.posted.length = 0;
+
+    const shortcuts = [...root.querySelectorAll('[data-control]')];
+    expect(shortcuts.map((button) => button.dataset.control)).toEqual([
+      'feature_temp_control',
+      'feature_humidity_control',
+      'feature_co2_control',
+    ]);
+    shortcuts[1].click();
+    await settle();
+
+    expect(payloads()).toEqual([]);
+    expect(root.querySelector('[data-group="controls"]').classList.contains('on')).toBe(true);
+    expect(root.getElementById('fanSelect').value).toBe('32:111111');
+    const target = root.querySelector('[data-section="humidity_control"]');
+    expect(target.classList.contains('deep-target')).toBe(true);
+    expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
   test('the Controls tab omits control features that are globally disabled', async () => {
