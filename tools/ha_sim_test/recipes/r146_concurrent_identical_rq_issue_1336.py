@@ -18,9 +18,10 @@ Two fixes are verified here, each independently observable:
   (``send_packet``, which bypasses the conversation manager) all
   resolve promptly instead of stalling 20 s.
 
-Note: the simulator's recorded ``0404`` replies reference zone ``01``,
-so ``get_zone_schedule`` itself still fails at the fragment stage —
-the checks assert progression *to* that stage, not service success.
+The checks assert progression *to* the 0404 fragment stage rather
+than service success, so they hold whether or not the simulator can
+complete the schedule (it can, since the ScheduleEmulator started
+seeding default schedules for unwritten zones).
 """
 
 from __future__ import annotations
@@ -209,7 +210,7 @@ class R146ConcurrentIdenticalRq(Recipe):
                     retries=1,
                 )
             except RuntimeError:
-                pass  # sim 0404 replies mismatch — expected
+                pass  # service success is not asserted here
             return time.monotonic() - t0
 
         # Pool threads start with a fresh context — get_current_instance()
