@@ -231,6 +231,7 @@ def test_load_feature_definitions_with_feature_definition_dict(registry):
             "feature_id": "test_feature",
             "module": "test-card.js",
             "option": "test_card",
+            "folder": "test_feature",
         }
     ]
 
@@ -458,16 +459,34 @@ def test_heating_feature_owns_heating_panel_declarations(registry):
 
     (provider,) = registry.get_systems_tree_providers()
     assert provider["feature_id"] == "heating_control"
-    assert provider["disabled"] == {"heating_enabled": False, "schedules": None}
+    assert provider["disabled"] == {
+        "heating_enabled": False,
+        "heating_overview": None,
+        "schedules": None,
+    }
     assert registry.get_panel_assets() == [
         {
             "feature_id": "heating_control",
             "module": "ramses-rf-ui-card.js",
+            "folder": "heating_card",
             "option": "ramses_rf_ui_card",
         },
         {
             "feature_id": "heating_control",
             "module": "ramses-rf-ui-dashboard.js",
+            "folder": "heating_dashboard",
             "option": "heating_control_dashboard",
         },
     ]
+
+
+def test_panel_asset_folder_is_the_feature_unless_named(registry):
+    def asset(**extra):
+        return {"module": "a.js", "option": "o", **extra}
+
+    valid = registry._valid_panel_assets(
+        "some_feature",
+        [asset(), asset(folder="other_folder"), asset(folder="../x"), asset(folder=1)],
+    )
+
+    assert [a["folder"] for a in valid] == ["some_feature", "other_folder"]

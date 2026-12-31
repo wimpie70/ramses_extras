@@ -29,14 +29,14 @@ const {
 } =
   await import(
   new URL(
-    `./ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
+    `../../ramses_rf_ui/frontend/ramses-rf-ui-home.js${new URL(import.meta.url).search}`,
     import.meta.url,
   ).href
 );
 
 const { importFeatureModule } = await import(
   new URL(
-    `./feature-contributions.js${new URL(import.meta.url).search}`,
+    `../../ramses_rf_ui/frontend/feature-contributions.js${new URL(import.meta.url).search}`,
     import.meta.url,
   ).href
 );

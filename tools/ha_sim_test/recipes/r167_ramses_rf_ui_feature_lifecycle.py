@@ -98,7 +98,7 @@ _WS_MAIN_TCS = "ramses_extras/ramses_rf_ui/systems/main"
 _WS_USE_NAME = "ramses_extras/ramses_rf_ui/zones/use_name"
 
 _PANEL_PATH = "ramses-rf"  # PANEL_URL_PATH in the feature's const.py
-_STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
+_STATIC_URL = "/api/ramses_extras/features/ramses_rf_ui/frontend"
 _LAYOUT_FILE = "ramses_extras_ramses_rf_ui"  # layout.py STORE_KEY
 
 _TRV_2 = "04:150005"  # zone 05 actuator — used for remove/orphan tests

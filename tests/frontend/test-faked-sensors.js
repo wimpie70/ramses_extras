@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 
 import { renderHome } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
+import * as heatingOverviewModule from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/overview.js';
 
 const CTL = '01:145038';
 const ROOM = '03:123456';
@@ -44,6 +45,7 @@ const zone = (index, name, devices) => ({
 
 /** Zone 00 has a real sensor, in zone 01 a valve stands in, 02 is empty. */
 const makeTree = ({ others = [], extra = [], water = [] } = {}) => ({
+  heating_overview: { feature_id: 'heating_control', module: 'overview.js' },
   systems: [
     {
       id: CTL,
@@ -136,6 +138,9 @@ const warning = () => dialog().querySelector('.warn-note')?.textContent ?? null;
 beforeEach(() => {
   jest.useFakeTimers();
   window.localStorage?.clear?.();
+  window.ramsesExtras = {
+    featureModules: { 'heating_control/overview.js': heatingOverviewModule },
+  };
   tree = makeTree();
   found = [];
   answers = {};

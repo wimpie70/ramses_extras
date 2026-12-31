@@ -6,7 +6,7 @@
 
 import { describe, expect, jest, test } from '@jest/globals';
 
-const FRONTEND = '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend';
+const FEATURES = '../../custom_components/ramses_extras/features';
 const CARD = 'custom:ramses-rf-ui-dashboard-view';
 const [MAIN, ANNEX] = ['01:145038', '01:223344'];
 // The tabs of the dashboard pick the controller, not buttons in the card.
@@ -35,7 +35,7 @@ describe('The card and the dashboard', () => {
   // order matters: what is loaded stays, also for the tests below.
   test('are each there without the other', async () => {
     const card = 'ramses-rf-ui-home-card';
-    await import(`${FRONTEND}/ramses-rf-ui-dashboard.js`);
+    await import(`${FEATURES}/heating_dashboard/frontend/ramses-rf-ui-dashboard.js`);
     expect(there('ll-strategy-dashboard-ramses-rf-ui')).toBe(true);
     expect(offered('customStrategies')).toEqual(['ramses-rf-ui']);
     // Its views can be shown, but are not in the list of the cards.
@@ -43,7 +43,7 @@ describe('The card and the dashboard', () => {
     expect(there(card)).toBe(false);
     expect(offered('customCards')).toEqual([]);
 
-    await import(`${FRONTEND}/ramses-rf-ui-card.js`);
+    await import(`${FEATURES}/heating_card/frontend/ramses-rf-ui-card.js`);
     expect(there(card)).toBe(true);
     expect(offered('customCards')).toEqual([card]);
     expect(offered('customStrategies')).toEqual(['ramses-rf-ui']);

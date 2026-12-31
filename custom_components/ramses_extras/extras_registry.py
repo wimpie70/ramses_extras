@@ -149,14 +149,22 @@ class RamsesEntityRegistry:
         for asset in panel_assets:
             module = asset.get("module") if isinstance(asset, dict) else None
             option = asset.get("option") if isinstance(asset, dict) else None
+            # The folder in features/ whose frontend/ has the module.
+            folder = (
+                asset.get("folder", feature_name) if isinstance(asset, dict) else None
+            )
             if (
                 isinstance(module, str)
                 and module.endswith(".js")
                 and "/" not in module
                 and ".." not in module
                 and isinstance(option, str)
+                and isinstance(folder, str)
+                and folder.isidentifier()
             ):
-                valid_assets.append({"module": module, "option": option})
+                valid_assets.append(
+                    {"module": module, "option": option, "folder": folder}
+                )
             else:
                 _LOGGER.warning(
                     "Feature '%s' has an invalid panel asset declaration",

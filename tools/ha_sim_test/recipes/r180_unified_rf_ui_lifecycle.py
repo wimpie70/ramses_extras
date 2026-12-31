@@ -33,7 +33,7 @@ from ..helpers import get_current_instance, ws_send
 
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
 _PANEL_PATH = "ramses-rf"
-_STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
+_STATIC_URL = "/api/ramses_extras/features/ramses_rf_ui/frontend"
 _DEBUGGER_CONTRIBUTION_URL = (
     "/local/ramses_extras/features/ramses_debugger/panel-contribution.js"
 )
@@ -43,7 +43,7 @@ _HEATING_SCHEDULE_DATA_URL = (
     "/local/ramses_extras/features/heating_control/schedule-data.js"
 )
 _FEATURE_DIR = (
-    "/config/custom_components/ramses_extras/features/ramses_rf_ui/"
+    "/config/custom_components/ramses_extras/features/heating_dashboard/"
     "frontend/ramses-rf-ui-dashboard.js"
 )
 _ALWAYS_ON = {"default", "ramses_rf_ui"}
