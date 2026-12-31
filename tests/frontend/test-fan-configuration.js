@@ -533,9 +533,7 @@ describe('fan workspace element', () => {
     await new Promise((resolve) => setTimeout(resolve, 260));
 
     expect(firstCalls).toBeGreaterThan(0);
-    expect(window.Element.prototype.scrollIntoView.mock.calls.length).toBeGreaterThan(
-      firstCalls
-    );
+    expect(window.Element.prototype.scrollIntoView.mock.calls.length).toBeGreaterThan(firstCalls);
   });
 
   test('the Controls tab omits control features that are globally disabled', async () => {
