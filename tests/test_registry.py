@@ -471,3 +471,96 @@ def test_heating_feature_owns_heating_panel_declarations(registry):
             "option": "heating_control_dashboard",
         },
     ]
+
+
+def _declare_heating(registry, feature_definition: dict) -> None:
+    """Load a feature that declares the given heating contribution."""
+    mock_module = MagicMock()
+    mock_module.FEATURE_DEFINITION = feature_definition
+    with patch("importlib.import_module", return_value=mock_module):
+        registry.load_feature_definitions("test_feature", "path")
+
+
+def test_heating_contribution_is_registered(registry):
+    """A declared contribution is listed with its feature and its order."""
+    _declare_heating(
+        registry,
+        {"heating_contribution": {"id": "schedules", "module": "s.js", "order": 5}},
+    )
+
+    assert registry.get_heating_contributions() == [
+        {
+            "feature_id": "test_feature",
+            "id": "schedules",
+            "module": "s.js",
+            "order": 5,
+        }
+    ]
+
+
+def test_heating_contribution_order_defaults_to_100(registry):
+    """Without an order it comes after the ones that have one."""
+    _declare_heating(
+        registry,
+        {"heating_contribution": {"id": "schedules", "module": "s.js"}},
+    )
+
+    (contribution,) = registry.get_heating_contributions()
+    assert contribution["order"] == 100
+
+
+def test_heating_contributions_are_sorted_by_order(registry):
+    """The lowest order comes first, whatever the feature was loaded as."""
+    registry._heating_contributions["b"] = {
+        "feature_id": "b",
+        "id": "x",
+        "module": "b.js",
+        "order": 10,
+    }
+    registry._heating_contributions["a"] = {
+        "feature_id": "a",
+        "id": "x",
+        "module": "a.js",
+        "order": 10,
+    }
+    registry._heating_contributions["c"] = {
+        "feature_id": "c",
+        "id": "x",
+        "module": "c.js",
+        "order": 1,
+    }
+
+    assert [item["feature_id"] for item in registry.get_heating_contributions()] == [
+        "c",
+        "a",
+        "b",
+    ]
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        {"id": "schedules", "module": "../s.js"},
+        {"id": "schedules", "module": "sub/s.js"},
+        {"id": "schedules", "module": "s.css"},
+        {"id": "not an id", "module": "s.js"},
+        {"id": 3, "module": "s.js"},
+        {"id": "schedules", "module": "s.js", "order": "first"},
+        {"id": "schedules", "module": "s.js", "order": True},
+        "not a dict",
+    ],
+)
+def test_invalid_heating_contribution_is_rejected(registry, declaration):
+    """A module outside the feature, or an odd id or order, is not listed."""
+    _declare_heating(registry, {"heating_contribution": declaration})
+
+    assert registry.get_heating_contributions() == []
+
+
+def test_clear_drops_heating_contributions(registry):
+    """Clearing the registry drops them too."""
+    registry._heating_contributions["feature1"] = {"feature_id": "feature1"}
+
+    registry.clear()
+
+    assert registry.get_heating_contributions() == []

@@ -28,6 +28,7 @@ class RamsesEntityRegistry:
         self._ventilation_controls: dict[str, dict[str, Any]] = {}
         self._ventilation_area_providers: dict[str, dict[str, Any]] = {}
         self._ventilation_cards: dict[str, dict[str, str]] = {}
+        self._heating_contributions: dict[str, dict[str, Any]] = {}
         self._systems_tree_providers: dict[str, dict[str, Any]] = {}
         self._panel_assets: dict[str, list[dict[str, str]]] = {}
         self._panel_settings: dict[str, dict[str, Any]] = {}
@@ -356,6 +357,33 @@ class RamsesEntityRegistry:
                             feature_name,
                         )
 
+                heating_contribution = feature_definition.get("heating_contribution")
+                if isinstance(heating_contribution, dict):
+                    contribution_id = heating_contribution.get("id")
+                    module = heating_contribution.get("module")
+                    order = heating_contribution.get("order", 100)
+                    if (
+                        isinstance(contribution_id, str)
+                        and contribution_id.isidentifier()
+                        and isinstance(module, str)
+                        and module.endswith(".js")
+                        and "/" not in module
+                        and ".." not in module
+                        and isinstance(order, int)
+                        and not isinstance(order, bool)
+                    ):
+                        self._heating_contributions[feature_name] = {
+                            "feature_id": feature_name,
+                            "id": contribution_id,
+                            "module": module,
+                            "order": order,
+                        }
+                    else:
+                        _LOGGER.warning(
+                            "Feature '%s' has an invalid heating contribution",
+                            feature_name,
+                        )
+
                 ventilation_control = feature_definition.get("ventilation_control")
                 if isinstance(ventilation_control, dict):
                     if (
@@ -532,6 +560,7 @@ class RamsesEntityRegistry:
             self._ventilation_controls.clear()
             self._ventilation_area_providers.clear()
             self._ventilation_cards.clear()
+            self._heating_contributions.clear()
             self._systems_tree_providers.clear()
             self._panel_assets.clear()
             self._panel_settings.clear()
@@ -655,6 +684,15 @@ class RamsesEntityRegistry:
                 provider.copy()
                 for _, provider in sorted(self._ventilation_area_providers.items())
             ]
+
+    def get_heating_contributions(self) -> list[dict[str, Any]]:
+        """Return the heating contributions of the enabled features.
+
+        Ordered by ``order``, then by feature id.
+        """
+        with self._lock:
+            found = [item.copy() for item in self._heating_contributions.values()]
+        return sorted(found, key=lambda item: (item["order"], item["feature_id"]))
 
     def get_ventilation_cards(self) -> list[dict[str, str]]:
         """Return the detailed ventilation card declarations of features."""
@@ -793,6 +831,7 @@ class RamsesEntityRegistry:
             self._ventilation_controls.clear()
             self._ventilation_area_providers.clear()
             self._ventilation_cards.clear()
+            self._heating_contributions.clear()
             self._systems_tree_providers.clear()
             self._panel_assets.clear()
             self._panel_settings.clear()

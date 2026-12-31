@@ -428,6 +428,11 @@ def ws_systems_tree(
         if feature_id and enabled.get(feature_id):
             panel_contributions.append(contribution)
     tree["panel_contributions"] = panel_contributions
+    tree["heating_contributions"] = [
+        contribution
+        for contribution in extras_registry.get_heating_contributions()
+        if enabled.get(contribution["feature_id"])
+    ]
     tree["panel_settings"] = extras_registry.get_panel_settings()
     tree["panel_examples"] = extras_registry.get_panel_examples()
     tree["zone_classes"] = [

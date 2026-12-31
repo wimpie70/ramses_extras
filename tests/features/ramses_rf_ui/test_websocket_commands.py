@@ -2234,3 +2234,34 @@ def test_scan_entries_old_ramses_cc_without_accessor():
     # Both present, and no duplicates from a phantom second source.
     assert sorted(ids) == ["01:145038_02", "04:111111"]
     assert len(entries) == 2
+
+
+def test_systems_tree_lists_heating_contributions_of_enabled_features() -> None:
+    # Arrange: one feature on, one off; the list is sorted by the registry
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {
+        "enabled_features": {"heating_control": True, "other": False}
+    }
+    on = {
+        "feature_id": "heating_control",
+        "id": "schedules",
+        "module": "schedules.js",
+        "order": 10,
+    }
+    off = {"feature_id": "other", "id": "x", "module": "x.js", "order": 1}
+    conn = _FakeConnection()
+
+    # Act
+    with (
+        _patch_heating_tree_provider(),
+        patch.object(
+            websocket_commands.extras_registry,
+            "get_heating_contributions",
+            return_value=[off, on],
+        ),
+    ):
+        ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert: only what is on reaches the card and the panel
+    ((_, tree),) = conn.results
+    assert tree["heating_contributions"] == [on]
