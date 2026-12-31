@@ -7,7 +7,12 @@ from __future__ import annotations
 
 from typing import Final
 
-from ...const import OPT_HEATING_CARD, OPT_HEATING_DASHBOARD, OPT_HEATING_PAGE
+from ...const import (
+    OPT_HEATING_CARD,
+    OPT_HEATING_DASHBOARD,
+    OPT_HEATING_PAGE,
+    OPT_HEATING_SCHEDULES,
+)
 from ...framework.helpers.config.settings import (
     Contribution,
     Section,
@@ -36,6 +41,12 @@ SECTION: Final = Section(
             name="Heating dashboard in Home Assistant",
             default=True,
             help="In the list when you add a dashboard.",
+        ),
+        Setting(
+            key=OPT_HEATING_SCHEDULES,
+            name="Schedules and setpoints on the card and dashboard",
+            default=True,
+            help="To see and change them. Reads the schedules over the radio.",
         ),
     ),
 )

@@ -18,13 +18,15 @@ import {
   readWords,
   valueAt,
   writeSchedule,
-} from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule-data.js';
+} from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/schedule-data.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
 
-// Only once the card has loaded it: jest can give a module that waits for
-// others before it is ready, when two ask for it at the same time.
-const { shared } =
-  await import('../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-schedule.js');
+const schedules =
+  await import('../../custom_components/ramses_extras/features/heating_control/www/heating_control/schedules.js');
+const { shared } = schedules;
+/** What the systems tree says while the schedules are on. */
+const ON = { feature_id: 'heating_control', module: 'schedules.js' };
+const MODULE = 'heating_control/schedules.js';
 
 const CTL = '01:145038';
 const HOUR = 3600000;
@@ -277,12 +279,13 @@ const makeHouse = async ({
   annex = false,
   due = false,
   systems = null,
+  on = true,
 } = {}) => {
   if (!due) for (const id of [HALL, ATTIC, WATER, SHED]) shared.readAt[id] = Date.now();
   const controller = { [HALL]: HALL_WEEK, [ATTIC]: ATTIC_WEEK, [WATER]: WATER_WEEK };
   if (annex) controller[SHED] = HALL_WEEK;
   const shown = (id) => (known ? controller[id] : null);
-  const house = { controller, fail: {}, calls: [] };
+  const house = { controller, fail: {}, calls: [], on };
   const show = (id, attributes) => {
     const state = house.hass.states[id];
     house.hass = {
@@ -311,6 +314,7 @@ const makeHouse = async ({
     callWS: async () => ({
       ...tree,
       systems: systems ?? (annex ? [...tree.systems, ANNEX] : tree.systems),
+      schedules: house.on ? ON : null,
     }),
     callService: async (domain, service, data, _target, _notify, response) => {
       const id = data.entity_id;
@@ -370,6 +374,7 @@ const text = (where, selector) =>
 
 beforeEach(() => {
   jest.useFakeTimers();
+  window.ramsesExtras = { ...window.ramsesExtras, featureModules: { [MODULE]: schedules } };
   // The cards share the tree they loaded last: each test is a week later,
   // always on a Wednesday at 16:40.
   jest.setSystemTime(Date.UTC(2026, 0, 7 + 7 * day++, 16, 40));
@@ -392,7 +397,9 @@ afterEach(() => {
     message: null,
     readAt: {},
     reading: null,
+    failed: {},
   });
+  localStorage.removeItem('ramses_extras.schedules_failed');
   jest.useRealTimers();
 });
 
@@ -1329,6 +1336,136 @@ describe('Schedules are read by themselves', () => {
     await wait(60000);
     expect(read()).toEqual([HALL]);
   });
+});
+
+describe('The tick of the schedules in the settings of the heating', () => {
+  const there = () => house.root.querySelector('.house, .sch-zone, .sch-target') !== null;
+
+  test('leaves the card as it is when it is off, and asks the controller nothing', async () => {
+    await open({ on: false, due: true });
+    await jest.advanceTimersByTimeAsync(2 * HOUR);
+    expect(there()).toBe(false);
+    expect(house.root.querySelectorAll('.zone .target')).toHaveLength(3);
+    expect(house.calls).toEqual([]);
+  });
+
+  test('works on a card that is open', async () => {
+    await open({ on: false });
+    house.on = true;
+    await jest.advanceTimersByTimeAsync(61000);
+    expect(there()).toBe(true);
+    await house.click('[data-sch="open"]');
+    expect(house.window()).toBeDefined();
+
+    house.on = false;
+    await jest.advanceTimersByTimeAsync(61000);
+    expect(there()).toBe(false);
+    // The window is gone too: only the card is left.
+    expect(document.body.children).toHaveLength(1);
+  });
+
+  test('loads nothing for a card without schedules', async () => {
+    delete window.ramsesExtras.featureModules;
+    await open({ config: { show_schedules: false } });
+    expect(there()).toBe(false);
+    window.ramsesExtras.featureModules = { [MODULE]: schedules };
+    house.card.setConfig({});
+    await jest.advanceTimersByTimeAsync(10);
+    expect(there()).toBe(true);
+  });
+
+  test('has the card without schedules when they could not be loaded, and tries again', async () => {
+    delete window.ramsesExtras.featureModules;
+    await open();
+    expect(there()).toBe(false);
+    expect(house.root.querySelectorAll('.zone')).toHaveLength(3);
+    window.ramsesExtras.featureModules = { [MODULE]: schedules };
+    await jest.advanceTimersByTimeAsync(61000);
+    expect(there()).toBe(true);
+  });
+});
+
+describe('A controller that gives no schedules', () => {
+  const notice = () => text(house.root, '.sch-notice');
+  /** Read all three of a controller, that fail. */
+  const fail = async (times) => {
+    for (let i = 0; i < times; i++) await house.click('[data-sch="read"]');
+  };
+  const start = async (options) => {
+    await open({ known: false, ...options });
+    house.fail = { get_zone_schedule: 'timed out', get_dhw_schedule: 'timed out' };
+  };
+
+  test('says so after 30 failed reads, with where to turn them off', async () => {
+    await start();
+    await fail(9);
+    await house.click('[data-sch="read"]');
+    expect(shared.failed[CTL].count).toBe(30);
+    expect(notice()).toMatch(/^The schedules of House could not be read 30 times in a row\./);
+    expect(notice()).toContain('If it keeps failing, please turn them off');
+    expect(notice()).toContain('Heating Configuration');
+    // Once, and it can still be tried by hand.
+    expect(house.root.querySelectorAll('.sch-notice')).toHaveLength(1);
+    expect(house.root.querySelector('[data-sch="read"]').disabled).toBe(false);
+  });
+
+  test('does not say it before that', async () => {
+    await start();
+    await fail(9);
+    expect(shared.failed[CTL].count).toBe(27);
+    expect(notice()).toBeUndefined();
+  });
+
+  test('counts what it reads by itself, over many hours', async () => {
+    await start();
+    shared.readAt = {};
+    await jest.advanceTimersByTimeAsync(8 * HOUR);
+    expect(notice()).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(3 * HOUR);
+    expect(notice()).toContain('30 times in a row');
+  });
+
+  test('is not named again once dismissed, also not on the next page', async () => {
+    await start();
+    await fail(10);
+    await house.click('[data-sch="dismiss"]');
+    expect(notice()).toBeUndefined();
+    await fail(1);
+    expect(notice()).toBeUndefined();
+    const kept = JSON.parse(localStorage.getItem('ramses_extras.schedules_failed'));
+    expect(kept).toEqual({ [CTL]: { count: 33, dismissed: true } });
+  });
+
+  test('starts over when one could be read', async () => {
+    await start();
+    await fail(10);
+    await house.click('[data-sch="dismiss"]');
+    house.fail = {};
+    await house.click('[data-sch="read"]');
+    expect(shared.failed).toEqual({});
+    expect(JSON.parse(localStorage.getItem('ramses_extras.schedules_failed'))).toEqual({});
+    house.fail = { get_zone_schedule: 'timed out', get_dhw_schedule: 'timed out' };
+    await fail(10);
+    expect(notice()).toContain('30 times in a row');
+  });
+
+  test('is one of two: the other has no notice', async () => {
+    await start({ annex: true });
+    await fail(10);
+    expect(house.root.querySelectorAll('.sch-notice')).toHaveLength(1);
+    expect(notice()).toContain('House');
+  });
+});
+
+test('The hot water button says that it turns it on or off', async () => {
+  await open();
+  const button = (id) => house.root.querySelector(`[data-sch="set"][data-arg="${id}"]`);
+  expect(button(WATER).title).toBe('Turn the hot water on or off');
+  expect(button(HALL).title).toBe('Change the setpoint');
+  await house.click(`[data-sch="set"][data-arg="${WATER}"]`);
+  expect(text(house.root, '.sch-setting')).toContain(
+    'Hot water on or off. Its temperature stays the same.'
+  );
 });
 
 describe('The cards of two tabs of a dashboard', () => {

@@ -550,16 +550,19 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 - Nothing changes until **Send to controller**. The controller keeps the schedules; if
   somebody else changed one there, you see that when you open it, and are asked which one to
   keep before anything is sent.
-- A tap on the setpoint of a zone or the hot water changes it until the next change, for 1
-  or 3 hours, or for good, or goes back to the schedule.
+- A tap on the setpoint of a zone changes it until the next change, for 1 or 3 hours, or for
+  good, or goes back to the schedule. For the hot water it turns it on or off that way.
 - The schedules are read when the card or dashboard is opened, again every hour while it is
   shown, and after a change is sent. That goes over the radio: the first time takes a while,
   after that only what was changed is read. **Read again** does it at once. A zone without a
-  radiator valve (`04:`) is not read. A
-  controller that does not answer the gateway about schedules needs a `ramses_cc` with
-  the fix for that.
+  radiator valve (`04:`) is not read.
+- After 30 failed reads in a row the card says so, once for each controller, until you
+  dismiss it.
+- It works with the current `ramses_cc`. Controllers that do not answer the gateway about
+  schedules need a `ramses_cc` release after 0.62.0, with the `ramses_rf` fix for that.
 
-`show_schedules: false` on the card leaves all of this out.
+All of this is a tick of **Heating Configuration** in the settings: _Schedules and setpoints
+on the card and dashboard_. `show_schedules: false` leaves it out of one card.
 
 The layout adapts to phones (portrait and landscape), tablets and large
 monitors, and follows the Home Assistant theme (light, dark). On a phone in

@@ -99,24 +99,26 @@ The heating is the feature **Heating Configuration**. While it is off:
 When you turn it on, you choose what you want to see. There is a tick for each, all on
 at first:
 
-| Tick                                           | What it is                                                                                            |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Heating page in the RAMSES RF UI**           | The tab **Heating** of the panel, and its box on the overview.                                        |
-| **Heating card for Home Assistant dashboards** | The [dashboard card](#the-dashboard-card), to put on a dashboard of your own.                         |
-| **Heating dashboard in Home Assistant**        | The ready-made [dashboard](#the-dashboard), in the list of **Settings → Dashboards → Add dashboard**. |
+| Tick                                                  | What it is                                                                                            |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Heating page in the RAMSES RF UI**                  | The tab **Heating** of the panel, and its box on the overview.                                        |
+| **Heating card for Home Assistant dashboards**        | The [dashboard card](#the-dashboard-card), to put on a dashboard of your own.                         |
+| **Heating dashboard in Home Assistant**               | The ready-made [dashboard](#the-dashboard), in the list of **Settings → Dashboards → Add dashboard**. |
+| **Schedules and setpoints on the card and dashboard** | See and change the [schedules](#schedules) and the [setpoints](#setpoints) on those two.              |
 
-Each works without the others: with only the card on, the panel has no Heating tab.
+Each works without the others: with only the card on, the panel has no Heating tab. The schedules
+need the card or the dashboard to be on.
 
 In **Enable/Disable Features** the ticks are right below **Heating Configuration**, as long as
 that one is ticked. So you choose them when you turn it on, and can change them there at
-any time. The settings of **Heating Configuration** have the same three. After a change, load the pages of Home Assistant that are open in a browser
-again.
+any time. The settings of **Heating Configuration** have the same four. After a change, load the pages of Home Assistant that are open in a browser
+again. The tick of the schedules works without that, within a minute.
 
-<a href="ramses-rf-ui/settings-heating-ticks.png"><img src="ramses-rf-ui/settings-heating-ticks.png" width="900" alt="The list of features in the settings, with Heating Configuration ticked and its three ticks below it"/></a>
+<a href="ramses-rf-ui/settings-heating-ticks.png"><img src="ramses-rf-ui/settings-heating-ticks.png" width="900" alt="The list of features in the settings, with Heating Configuration ticked and its four ticks below it"/></a>
 
 With **Turn on** on the overview you are asked for them first:
 
-<a href="ramses-rf-ui/heating-turn-on.png"><img src="ramses-rf-ui/heating-turn-on.png" width="900" alt="The question what to show of Heating Configuration, with three ticks and the buttons Cancel and Turn on"/></a>
+<a href="ramses-rf-ui/heating-turn-on.png"><img src="ramses-rf-ui/heating-turn-on.png" width="900" alt="The question what to show of Heating Configuration, with four ticks and the buttons Cancel and Turn on"/></a>
 
 The Configure dialog of Home Assistant has them in a block below the list, also while
 Heating Configuration is off. They do nothing then.
@@ -1295,7 +1297,8 @@ the panel, are used by the card too.
 ### Schedules
 
 A controller keeps a schedule of 7 days for each zone and for the hot water. The card
-and the dashboard show them, and change them in the controller.
+and the dashboard show them, and change them in the controller, while **Schedules and setpoints on the
+card and dashboard** is ticked in the settings of **Heating Configuration**.
 
 **Reading them.** The card and the dashboard read the schedules when you open them, and again every
 hour as long as they are on the screen, not in a hidden browser tab. They come over the radio, one zone
@@ -1306,6 +1309,15 @@ itself and do not want to wait, press **Read again**.
 A zone needs a radiator valve (`04:`): without one its schedule is not read, and its row says
 _not read: no TRV_. A schedule that could not be read is tried again an hour later. Some controllers have no version for the one of the hot water, which is always
 read then.
+
+**When reading keeps failing.** After 30 failed reads in a row the card says so, once for each controller.
+**Dismiss** takes that away, until a schedule could be read again. If it keeps failing, turn off **Schedules
+and setpoints on the card and dashboard**. **Read again** still works until then.
+
+**Which version you need.** It works with the `ramses_cc` versions you can install now. Some controllers do
+not answer the gateway when it asks for the version of the schedules, and reading fails there. The fix for
+that is in `ramses_rf`, but not yet in 0.62.0: these controllers need a later `ramses_cc` release that
+has it.
 
 **Schedules** has a row for each zone and the hot water, coloured by
 temperature, with a line marked **Now**:

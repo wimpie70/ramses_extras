@@ -51,11 +51,13 @@ ALWAYS_ON_FEATURES = (FEATURE_ID_DEFAULT, FEATURE_ID_RAMSES_RF_UI)
 OPT_HEATING_PAGE = "heating_control_page"
 OPT_HEATING_CARD = "ramses_rf_ui_card"
 OPT_HEATING_DASHBOARD = "heating_control_dashboard"
+OPT_HEATING_SCHEDULES = "heating_control_schedules"
 FEATURE_PARTS: dict[str, dict[str, str]] = {
     FEATURE_ID_HEATING_CONTROL: {
         OPT_HEATING_PAGE: "page in the RAMSES RF UI",
         OPT_HEATING_CARD: "card for Home Assistant dashboards",
         OPT_HEATING_DASHBOARD: "dashboard in Home Assistant",
+        OPT_HEATING_SCHEDULES: "schedules and setpoints",
     },
 }
 

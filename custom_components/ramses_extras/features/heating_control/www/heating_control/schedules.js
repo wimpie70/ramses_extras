@@ -1,5 +1,9 @@
 /* global AbortController, URL, localStorage */
 /**
+ * The schedules of the Heating Control feature. The heating card and dashboard
+ * of the RAMSES RF UI load this module when the systems tree names it, and call
+ * what `createSchedules` returns.
+ *
  * Setpoints and schedules on the heating card and dashboard: the day of the
  * house, the day of each zone, the setpoint, and the window to change the 7
  * days of a zone. Everything goes through the services of ramses_cc, and the
@@ -11,9 +15,8 @@ const load = (name) =>
     new URL(`./${name}${new URL(import.meta.url).search}`, import.meta.url)
       .href
   );
-const { esc, errorText, fmtTemp, readings, statesOf, systemName } = await load(
-  "ramses-rf-ui-home.js",
-);
+/** From the card that shows this, see `createSchedules`. */
+let esc, errorText, fmtTemp, readings, statesOf, systemName;
 const {
   DAY,
   DAYS,
@@ -34,7 +37,7 @@ const {
   sameWeek,
   valueAt,
   writeSchedule,
-} = await load("ramses-rf-ui-schedule-data.js");
+} = await load("schedule-data.js");
 
 const CC = "ramses_cc";
 /** The temperatures at the bottom and the top of the chart. */
@@ -42,14 +45,25 @@ const [LOW, HIGH] = [8, 27];
 const FOLLOW = "follow_schedule";
 /** How often schedules are read again by themselves, while they are shown. */
 const READ_AGAIN_MS = 60 * 60 * 1000;
+/** So many failed reads in a row is no bad reception anymore. */
+const FAILED_TOO_OFTEN = 30;
 /** The controllers with their schedules folded, kept in this browser. */
 const FOLDED_KEY = "ramses_extras.schedules_folded";
+/** The failed reads of each controller, kept in this browser. */
+const FAILED_KEY = "ramses_extras.schedules_failed";
 
-const readFolded = () => {
+const readKept = (key) => {
   try {
-    return new Set(JSON.parse(localStorage.getItem(FOLDED_KEY)) ?? []);
+    return JSON.parse(localStorage.getItem(key));
   } catch {
-    return new Set();
+    return null;
+  }
+};
+const keep = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Then only until the page is loaded again.
   }
 };
 
@@ -136,7 +150,9 @@ export const shared = {
   basis: {}, // What each draft was made from.
   past: [],
   got: {}, // Read or sent weeks the entity does not show yet.
-  folded: readFolded(),
+  folded: new Set(readKept(FOLDED_KEY) ?? []),
+  // {count, dismissed}, by controller, since a schedule of it was read.
+  failed: readKept(FAILED_KEY) ?? {},
   busy: "",
   message: null, // {text, bad}
   readAt: {}, // When each was read last, or tried to, by entity.
@@ -236,8 +252,26 @@ export class Schedules {
     return live ? "Now" : `${DAYS[day].slice(0, 3)} ${clock(minute)}`;
   }
 
-  /** The day of all zones of a controller under each other, or folded. */
+  /** Once reading went wrong so often that it will not work by itself. */
+  _notice(sys) {
+    const { count = 0, dismissed } = shared.failed[sys.id] ?? {};
+    if (count < FAILED_TOO_OFTEN || dismissed) return "";
+    return `<div class="sch-notice" role="status"><span>The schedules of <b>${esc(
+      systemName(this._hass, sys),
+    )}</b> could not be read ${FAILED_TOO_OFTEN} times in a row. This controller may not
+      support it. If it keeps failing, please turn them off: RAMSES RF UI → Settings →
+      Heating Configuration, <b>Schedules and setpoints on the card and
+      dashboard</b>.</span>${button("dismiss", "Dismiss", { arg: sys.id })}</div>`;
+  }
+
+  /** The schedules of a controller, with what is wrong above them. */
   house(sys) {
+    const body = this._house(sys);
+    return body && `${this._notice(sys)}${body}`;
+  }
+
+  /** The day of all zones of a controller under each other, or folded. */
+  _house(sys) {
     const places = [...this._places.values()].filter((p) => p.system === sys.id);
     if (!places.length) return "";
     const { day, live } = this._at(sys.id);
@@ -305,8 +339,11 @@ export class Schedules {
 
   /** The setpoint of a zone or the hot water, as a button to change it. */
   target(state, setpoint) {
+    const what = this._places.get(state.entity_id)?.onOff
+      ? "Turn the hot water on or off"
+      : "Change the setpoint";
     return `<button type="button" class="target sch-target" data-sch="set"
-        data-arg="${esc(state.entity_id)}" title="Change the setpoint"
+        data-arg="${esc(state.entity_id)}" title="${what}"
         aria-expanded="${this._setting?.id === state.entity_id}">→ ${fmtTemp(setpoint)}</button>`;
   }
 
@@ -337,9 +374,17 @@ export class Schedules {
           .join("")
       : `${step(-0.5, "−", "Lower")}<b>${text(value)}</b>${step(0.5, "+", "Higher")}`;
     const mode = place.mode?.mode;
-    return `<div class="sch-setting" role="group" aria-label="Setpoint of ${esc(place.name)}">
+    return `<div class="sch-setting" role="group" aria-label="${
+      place.onOff ? "Hot water on or off" : `Setpoint of ${esc(place.name)}`
+    }">
         <div class="sch-pick">${pick}</div>
-        <div class="muted">${busy ? "Sending…" : "Set it:"}</div>
+        <div class="muted">${
+          busy
+            ? "Sending…"
+            : place.onOff
+              ? "Hot water on or off. Its temperature stays the same."
+              : "Set it:"
+        }</div>
         <div class="sch-holds">${HOLDS.map(([, label], i) =>
           button("hold", label, { arg: i, off: busy }),
         ).join("")}</div>
@@ -523,7 +568,7 @@ export class Schedules {
 
   _act(action, arg, system) {
     // While something is sent, only look around.
-    if (shared.busy && !["day", "now", "show", "close", "look", "help", "example"].includes(action)) return;
+    if (shared.busy && !["day", "now", "show", "dismiss", "close", "look", "help", "example"].includes(action)) return;
     const act = {
       day: () => {
         const { minute = null } = this._times[system] ?? {};
@@ -533,6 +578,7 @@ export class Schedules {
       },
       now: () => delete this._times[system],
       show: () => this._fold(system),
+      dismiss: () => this._dismiss(arg),
       read: () => this._readAll(arg),
       set: () => this._openSetting(arg),
       step: () => (this._setting.value += Number(arg)),
@@ -572,11 +618,7 @@ export class Schedules {
       shared.folded.add(system);
       delete this._times[system];
     }
-    try {
-      localStorage.setItem(FOLDED_KEY, JSON.stringify([...shared.folded]));
-    } catch {
-      // Then only until the page is loaded again.
-    }
+    keep(FOLDED_KEY, [...shared.folded]);
   }
 
   _openSetting(id) {
@@ -679,7 +721,31 @@ export class Schedules {
     return this._ask(id, anew);
   }
 
+  /** Read a schedule, and count what fails for its controller. */
   async _ask(id, anew) {
+    const { system } = shared.places.get(id);
+    try {
+      const week = await this._get(id, anew);
+      if (shared.failed[system]) {
+        delete shared.failed[system];
+        keep(FAILED_KEY, shared.failed);
+      }
+      return week;
+    } catch (err) {
+      const { count = 0, dismissed = false } = shared.failed[system] ?? {};
+      shared.failed[system] = { count: count + 1, dismissed };
+      keep(FAILED_KEY, shared.failed);
+      throw err;
+    }
+  }
+
+  /** Not again, until a schedule could be read. */
+  _dismiss(system) {
+    if (shared.failed[system]) shared.failed[system].dismissed = true;
+    keep(FAILED_KEY, shared.failed);
+  }
+
+  async _get(id, anew) {
     const place = shared.places.get(id);
     const was = JSON.stringify(place.raw);
     const known = this._base(id);
@@ -1415,7 +1481,30 @@ export class Schedules {
 }
 
 /** Shared by the card and the window. */
+/**
+ * What a card gets: `style`, and an object with
+ * - `start()` and `stop()`: the card is on the page, or gone;
+ * - `update(hass, tree)` before each time it is drawn, and `bind(root)` after;
+ * - `bar()`, `house(sys)`, `zone(state)`, `target(state, setpoint)` and
+ *   `setting(state)`: html, for the places of the card with those names;
+ * - `dragging`: do not draw the card now.
+ *
+ * @param {(quiet: boolean) => void} redraw Draw the card again.
+ * @param {object} ui The helpers of the RAMSES RF UI: `esc`, `errorText`,
+ *   `fmtTemp`, `readings`, `statesOf` and `systemName`.
+ */
+export const createSchedules = (redraw, ui) => {
+  ({ esc, errorText, fmtTemp, readings, statesOf, systemName } = ui);
+  return new Schedules(redraw);
+};
+
 export const SCHEDULE_STYLE = `
+  .sch-notice {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin: 8px 0; padding: 8px 12px; border-radius: 8px; font-size: 14px;
+    border: 1px solid var(--warning-color, #ffa600);
+  }
+  .sch-notice span { flex: 1 1 240px; }
   .sch-chip, .sch-round, .sch-day, .sch-target {
     font: inherit; font-size: 13px; cursor: pointer; background: none;
     color: var(--primary-text-color); border: 1px solid var(--divider-color);
