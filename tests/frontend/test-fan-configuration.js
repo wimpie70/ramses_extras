@@ -530,6 +530,22 @@ describe('fan workspace element', () => {
     expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
+  test('the control links include a workspace top shortcut', async () => {
+    await open('controls');
+
+    const top = root.querySelector('[data-scroll-top]');
+    expect(top).not.toBeNull();
+    expect(top.getAttribute('aria-label')).toBe('Back to the top of FAN Configuration');
+    expect(card.shadowRoot.querySelector('style').textContent).toContain('margin-left: auto');
+
+    top.click();
+
+    expect(window.Element.prototype.scrollIntoView).toHaveBeenCalledWith({
+      block: 'start',
+      behavior: 'smooth',
+    });
+  });
+
   test('control target alignment repeats while lazy forms expand', async () => {
     await open('area_sensors');
     root.querySelector('[data-control="feature_co2_control"]').click();

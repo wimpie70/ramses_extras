@@ -86,7 +86,10 @@ const STYLE = `
     display: flex; flex-direction: column; gap: 14px;
   }
   .content.embedded { max-width: none; padding: 0; }
-  .head { display: flex; align-items: end; gap: 16px; flex-wrap: wrap; }
+  .head {
+    display: flex; align-items: end; gap: 16px; flex-wrap: wrap;
+    scroll-margin-top: calc(var(--gateway-bar, 0px) + 8px);
+  }
   .head h2, .head .space { flex: 1 1 260px; margin: 0; font-size: 22px; font-weight: 400; }
   label.fan { display: flex; flex-direction: column; gap: 4px; min-width: 240px; }
   label.fan span, .group-title { color: var(--secondary-text-color); font-size: 13px; }
@@ -119,6 +122,8 @@ const STYLE = `
     padding: 7px 10px; cursor: pointer;
   }
   .controls button { padding: 5px 8px; font-size: 13px; }
+  .scroll-top { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; }
+  .scroll-top svg { display: block; width: 16px; height: 16px; fill: currentColor; }
   button:disabled { opacity: .45; cursor: default; }
   .description {
     color: var(--secondary-text-color); line-height: 1.45;
@@ -942,6 +947,10 @@ export class RamsesFanConfiguration extends HTMLElement {
             this._busy || this._controlBusy ? "disabled" : ""
           }>${esc(shortLabel)}</button>`,
       ).join("")}
+      <button class="scroll-top" data-scroll-top title="Back to the top of FAN Configuration"
+        aria-label="Back to the top of FAN Configuration">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l-7 7 1.4 1.4L11 8.8V19h2V8.8l4.6 4.6L19 12z"/></svg>
+      </button>
     </div>`;
   }
 
@@ -1075,6 +1084,9 @@ export class RamsesFanConfiguration extends HTMLElement {
     root.querySelectorAll("[data-control]").forEach((button) =>
       button.addEventListener("click", () => this._openControl(button.dataset.control)),
     );
+    root.querySelector("[data-scroll-top]")?.addEventListener("click", () =>
+      this._scrollToWorkspaceTop(),
+    );
     root.querySelector("[data-add]")?.addEventListener("click", () =>
       this._collectionAction("add"),
     );
@@ -1157,6 +1169,14 @@ export class RamsesFanConfiguration extends HTMLElement {
         .join("")}</ul>`;
       slot.append(list);
     }
+  }
+
+  /** Scroll back to the fan selector and workspace tabs, below the gateway bar. */
+  _scrollToWorkspaceTop() {
+    this.shadowRoot?.querySelector(".head")?.scrollIntoView?.({
+      block: "start",
+      behavior: "smooth",
+    });
   }
 
   /**
