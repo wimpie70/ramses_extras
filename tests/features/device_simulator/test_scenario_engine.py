@@ -2902,6 +2902,52 @@ class TestScenarioEngineRunRegisteredScenario:
         assert result["custom_message"] == "done"
 
 
+class TestScenarioEngineScheduleVersion:
+    """0006 schedule-version responses correlate with zone-specific RQs."""
+
+    def _engine(self) -> ScenarioEngine:
+        hass = MagicMock()
+        hass.bus.async_fire = MagicMock()
+        endpoint = MagicMock()
+        endpoint.send_packet = AsyncMock()
+        endpoint.is_connected = True
+        db = MagicMock()
+        db.get_periodic = MagicMock(return_value=[])
+        db.find_response = MagicMock(
+            return_value=ResponseEntry(
+                code="0006",
+                payloads=["00050135"],
+                delay_ms=0,
+            )
+        )
+        engine = ScenarioEngine(hass, endpoint, db)
+        engine._active_devices["01:150000"] = ActiveDevice(
+            device_id="01:150000", slug="CTL", origin="profile"
+        )
+        return engine
+
+    @pytest.mark.asyncio
+    async def test_0006_response_echoes_requested_zone_index(self) -> None:
+        """A recorded zone-00 template is not reused for zone 03."""
+        # Arrange
+        engine = self._engine()
+
+        # Act
+        await engine._handle_inbound_frame(
+            "RQ --- 04:150003 01:150000 --:------ 0006 001 03"
+        )
+
+        # Assert
+        rps = [
+            c.args[0]
+            for c in engine._endpoint.send_packet.await_args_list
+            if " RP " in c.args[0]
+        ]
+        assert len(rps) == 1
+        payload = rps[0].rsplit(" ", 1)[-1]
+        assert payload == "03050135"
+
+
 class TestScenarioEngineSchema0004:
     """0004 zone-name responses prefer the active profile schema (R154).
 

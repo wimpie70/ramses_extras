@@ -106,6 +106,24 @@ class TestBuildDynamicResponseCtl:
         assert result == "0007C000FFFFFF" + "FFFFFFFFFFFF"
 
 
+class TestBuildDynamicResponseCtlScheduleVersion:
+    """0006 schedule-version responses echo the requested zone index."""
+
+    def test_ctl_0006_echoes_zone_index(self):
+        # Arrange/Act
+        result = build_dynamic_response("CTL", "0006", "03")
+
+        # Assert
+        assert result == "03050135"
+
+    def test_ctl_0006_empty_payload_defaults_zone_zero(self):
+        # Arrange/Act
+        result = build_dynamic_response("CTL", "0006", "")
+
+        # Assert
+        assert result == "00050135"
+
+
 class TestBuildDynamicResponseCtlFallback:
     """Tests for CTL fallback responses."""
 

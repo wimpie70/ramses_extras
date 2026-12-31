@@ -6,8 +6,9 @@ End-to-end coverage of the unified UI architecture:
   and remains present while Heating Control is switched off;
 - ``systems/tree`` exposes the user-switchable feature list, excluding
   the always-on ``default`` and ``ramses_rf_ui`` entries, its enabled
-  feature panel-contribution manifests, and its ``heating_enabled`` flag
-  follows Heating Control;
+  feature panel-contribution manifests, its ``heating_enabled`` flag
+  follows Heating Control, and its schedules module follows the
+  schedules part of Heating Control;
 - the rendered HA index dynamically contains the dashboard card module
   and dashboard strategy module as their feature/options change;
 - the retired monolithic ``ramses-rf-ui-cards.js`` loader never comes
@@ -37,6 +38,10 @@ _DEBUGGER_CONTRIBUTION_URL = (
     "/local/ramses_extras/features/ramses_debugger/panel-contribution.js"
 )
 _HEATING_EXAMPLE_URL = "/local/ramses_extras/features/heating_control/panel-example.js"
+_HEATING_SCHEDULES_URL = "/local/ramses_extras/features/heating_control/schedules.js"
+_HEATING_SCHEDULE_DATA_URL = (
+    "/local/ramses_extras/features/heating_control/schedule-data.js"
+)
 _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/"
     "frontend/ramses-rf-ui-dashboard.js"
@@ -46,6 +51,7 @@ _PARTS = (
     "heating_control_page",
     "ramses_rf_ui_card",
     "heating_control_dashboard",
+    "heating_control_schedules",
 )
 
 
@@ -273,8 +279,9 @@ class R180UnifiedRfUiLifecycle(Recipe):
         self,
         ctx: RecipeContext,
         heating_enabled: bool,
+        schedules: bool = True,
     ) -> None:
-        """Check the feature metadata and heating flag in systems/tree."""
+        """Check the feature metadata and heating values in systems/tree."""
         tree = await self._ws(ctx, {"type": _WS_TREE})
         features = {item.get("id"): item for item in tree.get("features", [])}
         ctx.check(
@@ -292,6 +299,16 @@ class R180UnifiedRfUiLifecycle(Recipe):
             "systems/tree heating_enabled follows Heating Control",
             tree.get("heating_enabled") is heating_enabled,
             f"heating_enabled={tree.get('heating_enabled')}",
+        )
+        expected_schedules = (
+            {"feature_id": "heating_control", "module": "schedules.js"}
+            if heating_enabled and schedules
+            else None
+        )
+        ctx.check(
+            "systems/tree schedules module follows the schedules part",
+            tree.get("schedules") == expected_schedules,
+            f"schedules={tree.get('schedules')}",
         )
         debugger = features.get("ramses_debugger") or {}
         debugger_enabled = bool(debugger.get("enabled"))
@@ -418,6 +435,18 @@ class R180UnifiedRfUiLifecycle(Recipe):
             status == 200 and "createOverviewExample" in example_js,
             f"HTTP {status}, {len(example_js)} bytes",
         )
+        status, schedules_js = _ha_get(ctx.token, _HEATING_SCHEDULES_URL)
+        ctx.check(
+            "feature-owned schedules module is deployed",
+            status == 200 and "createSchedules" in schedules_js,
+            f"HTTP {status}, {len(schedules_js)} bytes",
+        )
+        status, schedule_data_js = _ha_get(ctx.token, _HEATING_SCHEDULE_DATA_URL)
+        ctx.check(
+            "feature-owned schedule data module is deployed",
+            status == 200 and "writeSchedule" in schedule_data_js,
+            f"HTTP {status}, {len(schedule_data_js)} bytes",
+        )
 
         restore_parts: dict[str, bool] | None = original_parts
         try:
@@ -458,6 +487,22 @@ class R180UnifiedRfUiLifecycle(Recipe):
             panels = await self._ws(ctx, {"type": "get_panels"})
             self._check_panel(ctx, panels)
             await self._check_tree_features(ctx, True)
+
+            ctx.log_section("Recipe 180: schedules option off")
+            parts = dict(baseline_parts)
+            parts["heating_control_schedules"] = False
+            if await self._apply(ctx, entry_id, baseline_selected, parts):
+                ctx.check(
+                    "card and dashboard modules stay when schedules are off",
+                    self._wait_modules(
+                        ctx,
+                        card=True,
+                        dashboard=True,
+                        label="schedules off",
+                    ),
+                    f"state={_module_state(ctx.token)}",
+                )
+                await self._check_tree_features(ctx, True, schedules=False)
 
             ctx.log_section("Recipe 180: dashboard option off")
             parts = dict(baseline_parts)
