@@ -173,12 +173,38 @@ export class DescribedSettings {
   /** The groups without sections absorbed by a feature-owned editor. */
   visibleGroups() {
     const hidden = this._hiddenSteps();
-    return this.groups
+    const groups = this.groups
       .map((group) => ({
         ...group,
         steps: group.steps.filter((step) => !hidden.has(step)),
       }))
       .filter(({ steps }) => steps.length);
+    const listed = new Set(groups.flatMap(({ steps }) => steps));
+    for (const [step, editor] of this._editors) {
+      const nav = editor.navigation;
+      if (!nav || hidden.has(step) || listed.has(step)) continue;
+      const groupId = nav.group ?? groups[0]?.id ?? groups[0]?.name;
+      if (!groupId) continue;
+      let group = groups.find(({ id, name }) => id === groupId || name === groupId);
+      if (!group) {
+        group = { id: groupId, name: groupId, steps: [] };
+        groups.push(group);
+      }
+      const after = nav.after ? group.steps.indexOf(nav.after) : -1;
+      if (after === -1) group.steps.push(step);
+      else group.steps.splice(after + 1, 0, step);
+      listed.add(step);
+    }
+    return groups;
+  }
+
+  /** Labels of editor-owned sections that are not steps of the backend flow. */
+  menuOptionLabels() {
+    return Object.fromEntries(
+      [...this._editors]
+        .map(([step, editor]) => [step, editor.navigation?.label])
+        .filter(([, label]) => label),
+    );
   }
 
   /** Whether a section is one of these. */
@@ -512,9 +538,11 @@ export class DescribedSettings {
     this._editorHolderStep = step;
     const loading = ++this._editorLoading;
     (async () => {
-      const loaded = this._ensureEditor
-        ? await this._ensureEditor(editor.featureId, editor)
-        : false;
+      const loaded = editor.create
+        ? await Promise.resolve(true)
+        : this._ensureEditor
+          ? await this._ensureEditor(editor.featureId, editor)
+          : false;
       if (!holder.isConnected || loading !== this._editorLoading) return;
       if (!loaded) {
         holder.replaceChildren(
@@ -525,12 +553,13 @@ export class DescribedSettings {
         );
         return;
       }
-      const element = document.createElement(editor.element);
+      const element = editor.create?.() ?? document.createElement(editor.element);
       element.setConfig?.(editor.config ?? {});
       this._editorElement = element;
       this._editorStep = step;
       holder.replaceChildren(element);
       if (this._hass) element.hass = this._hass;
+      element.editorConnected?.();
       this._applyEditorTarget();
     })();
     return holder;

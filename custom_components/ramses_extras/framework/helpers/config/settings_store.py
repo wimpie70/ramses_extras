@@ -202,7 +202,7 @@ async def async_describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, A
     contributions = await async_contributions(hass)
     return {
         "groups": [
-            {"name": group.name, "steps": steps}
+            {"id": group.id, "name": group.name, "steps": steps}
             for group, steps in grouped_steps(enabled, contributions)
         ],
         "features": [

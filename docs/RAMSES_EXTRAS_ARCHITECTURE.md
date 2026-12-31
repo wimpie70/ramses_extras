@@ -1695,13 +1695,21 @@ feature-owned and are imported lazily only when opened.
 Feature-owned panel metadata uses the same boundary:
 
 - `panel_settings` declares presentation metadata for the feature's options
-  section (its `icon`). It is presentation-only, so the backend reads it for
-  available features even when the feature itself is disabled. The shell must
-  not hardcode feature icons or settings behaviour.
+  section (its `icon`). It may also declare `settings_sections` for
+  panel-local settings sections that are not config-entry options: their
+  `step_id`, stable settings-group id, optional `after` step, `icon` and
+  fallback `label`. That is navigation/presentation metadata only; the owning
+  frontend editor decides how the values are stored and applied. All of this
+  is presentation-only, so the backend reads it for available features even
+  when the feature itself is disabled. The shell must not hardcode feature
+  icons or settings behaviour.
 - `settings_contribution` declares the feature's sections on the settings
   page and the group they are in, and optionally its own settings as rows
-  (see `framework/helpers/config/settings.py`). A section without rows stays
-  a form of the options flow. A feature may also declare `device_settings`:
+  (see `framework/helpers/config/settings.py`). The settings websocket
+  exposes each group's stable id beside its display name, so panel-local
+  navigation metadata does not depend on translated group names. A section
+  without rows stays a form of the options flow. A feature may also declare
+  `device_settings`:
   the framework then lists compatible devices, treats the `enabled` key as
   device/feature-matrix state, validates the other keys as feature-owned
   per-device config-entry options, and saves feature, matrix and option
