@@ -46,7 +46,10 @@ _RE_RQ_0404 = re.compile(
     r"RQ --- (?P<src>\S+) (?P<dst>\S+) --:------ 0404 007 "
     r"(?P<payload>[0-9A-F]{14})"
 )
-_RE_RQ_0006 = re.compile(r"RQ --- (?P<src>\S+) (?P<dst>\S+) --:------ 0006 001 00")
+_RE_RQ_0006 = re.compile(
+    r"RQ --- (?P<src>\S+) (?P<dst>\S+) --:------ 0006 001 "
+    r"(?P<zone_idx>[0-9A-F]{2})"
+)
 
 _ZONE_SCHEDULE = [
     {
@@ -92,12 +95,12 @@ def _fragment_requests(
     return result
 
 
-def _version_request_bursts(lines: list[str], *, hgi: str, ctl: str) -> int:
+def _version_request_bursts(lines: list[str], *, ctl: str, zone_idx: str) -> int:
     """Count logical schedule-version requests, collapsing echo duplicates."""
     timestamps: list[datetime] = []
     for line in lines:
         match = _RE_RQ_0006.search(line)
-        if not match or match["src"] != hgi or match["dst"] != ctl:
+        if not match or match["dst"] != ctl or match["zone_idx"] != zone_idx:
             continue
         try:
             timestamps.append(datetime.fromisoformat(line.split(maxsplit=1)[0]))
@@ -308,7 +311,9 @@ class R171ScheduleForceIoReads(Recipe):
         force_frags = _fragment_requests(
             force_lines, hgi=hgi, ctl=ctl, prefix_hex=prefix_hex
         )
-        version_bursts = _version_request_bursts(force_lines, hgi=hgi, ctl=ctl)
+        version_bursts = _version_request_bursts(
+            force_lines, ctl=ctl, zone_idx=prefix_hex[:2]
+        )
 
         ctx.check(
             f"force_io {label} read service call succeeded",

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from custom_components.ramses_extras.config_flow import RamsesExtrasOptionsFlowHandler
@@ -14,12 +15,17 @@ from custom_components.ramses_extras.features.heating_control.const import (
     DOMAIN,
     FEATURE_DEFINITION,
 )
+from custom_components.ramses_extras.features.heating_control.systems_tree import (
+    heating_status,
+)
 
-# The page, the card and the dashboard. By name: they are saved like this.
-PAGE, CARD, DASHBOARD = PARTS = (
+# The page, the card, the dashboard and the schedules. By name: they are
+# saved like this.
+PAGE, CARD, DASHBOARD, SCHEDULES = PARTS = (
     "heating_control_page",
     "ramses_rf_ui_card",
     "heating_control_dashboard",
+    "heating_control_schedules",
 )
 
 
@@ -34,12 +40,10 @@ def _flow(options: dict[str, object]) -> MagicMock:
 
 async def test_step_shows_what_is_saved() -> None:
     # Arrange: all on until the user says so, each by itself
-    for options, page, card, dashboard in (
-        ({}, True, True, True),
-        ({CARD: False}, True, False, True),
-        ({PAGE: False}, False, True, True),
-        ({DASHBOARD: False}, True, True, False),
-        ({PAGE: False, CARD: False, DASHBOARD: False}, False, False, False),
+    for options in (
+        {},
+        *({part: False} for part in PARTS),
+        dict.fromkeys(PARTS, False),
     ):
         flow = _flow(options)
 
@@ -49,11 +53,7 @@ async def test_step_shows_what_is_saved() -> None:
         # Assert
         form = result["form"]
         assert form["step_id"] == "feature_heating_control"
-        assert form["data_schema"]({}) == {
-            PAGE: page,
-            CARD: card,
-            DASHBOARD: dashboard,
-        }
+        assert form["data_schema"]({}) == dict.fromkeys(PARTS, True) | options
         assert "Heating Configuration" in form["description_placeholders"]["info"]
         flow._refresh_config_entry.assert_called_once_with(flow.hass)
 
@@ -105,7 +105,7 @@ async def test_the_menu_entry_opens_and_saves_the_settings() -> None:
     assert form["step_id"] == "feature_heating_control"
     assert form["data_schema"]({}) == dict.fromkeys(PARTS, True)
     hass.config_entries.async_update_entry.assert_called_once_with(
-        entry, options={PAGE: True, CARD: False, DASHBOARD: True}
+        entry, options={PAGE: True, CARD: False, DASHBOARD: True, SCHEDULES: True}
     )
 
 
@@ -138,3 +138,29 @@ def test_the_feature() -> None:
     assert feature == {"feature_name": DOMAIN}
     assert FEATURE_DEFINITION["feature_id"] == DOMAIN
     assert AVAILABLE_FEATURES[DOMAIN]["name"] == "Heating Configuration"
+
+
+def test_the_tree_names_the_schedules_while_they_are_on() -> None:
+    # Arrange
+    www = Path(heating_control.__file__).parent / "www" / DOMAIN
+    for options, page, schedules in (
+        ({}, True, True),
+        ({SCHEDULES: False}, True, False),
+        ({PAGE: False}, False, True),
+    ):
+        entry = SimpleNamespace(options=options)
+        hass = SimpleNamespace(data={"ramses_extras": {"config_entry": entry}})
+
+        # Act
+        status = heating_status(hass)  # type: ignore[arg-type]
+
+        # Assert: a module of this feature, that the card can load
+        assert status["heating_enabled"] is page
+        if not schedules:
+            assert status["schedules"] is None
+            continue
+        assert status["schedules"]["feature_id"] == DOMAIN
+        assert (www / status["schedules"]["module"]).is_file()
+    # Without the feature there are none either
+    disabled = FEATURE_DEFINITION["systems_tree_disabled"]
+    assert disabled == {"heating_enabled": False, "schedules": None}

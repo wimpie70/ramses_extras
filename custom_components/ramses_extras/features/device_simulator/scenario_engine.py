@@ -67,6 +67,7 @@ MESSAGE_EVENT = "ramses_extras_simulator_messages"
 _ZONE_SPECIFIC_CODES: Final[set[str]] = {
     "0004",  # zone name
     "0005",  # zone type/mask
+    "0006",  # schedule version
     "0008",  # relay demand (zone-specific variant)
     "000A",  # zone binding
     "000C",  # zone map

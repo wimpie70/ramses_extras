@@ -214,11 +214,13 @@ class TestRamsesExtrasOptionsFlowHandler:
             }
             assert list(fields) == ["features", "heating_control"]
             ticks = fields["heating_control"]({})
-            # The page, the card, the dashboard: on, unless it was turned off
+            # The page, the card, the dashboard, the schedules: on, unless it
+            # was turned off
             assert list(ticks.items()) == [
                 ("heating_control_page", True),
                 ("ramses_rf_ui_card", False),
                 ("heating_control_dashboard", True),
+                ("heating_control_schedules", True),
             ]
             # It may be left out, as by a tool that only sends the features
             assert form["data_schema"]({"features": []}) == {"features": []}

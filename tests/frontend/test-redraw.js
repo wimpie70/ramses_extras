@@ -201,12 +201,13 @@ describe('Drawer', () => {
 
 test('the card and the dashboard work with only what every user gets', async () => {
   // DASHBOARD_PARTS in websocket_commands.py. The gateways are for administrators.
-  const parts = ['other_devices', 'systems', 'ventilation'];
+  const parts = ['other_devices', 'schedules', 'systems', 'ventilation'];
   const whole = {
     ...makeTree(),
     gateways: [{ id: '18:000001', entities: [], pool: { connected: true } }],
     other_devices: [{ id: '04:000009', type: 'TRV', entities: [] }],
     ventilation: [],
+    schedules: null,
   };
   const read = new Set();
   const few = new Proxy(Object.fromEntries(parts.map((part) => [part, whole[part]])), {

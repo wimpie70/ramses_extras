@@ -598,6 +598,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                             "Failed to stop %s automation: %s", feature_name, e
                         )
 
+            # Stop simulator emitters and disconnect its MQTT endpoints before
+            # hass.data[DOMAIN] is dropped. Otherwise stale endpoints remain
+            # subscribed and keep answering frames after every reload.
+            try:
+                from ...features.device_simulator import (
+                    async_cleanup_device_simulator,
+                )
+
+                await async_cleanup_device_simulator(hass)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Failed to clean up device simulator: %s", e)
+
     # Stop the transport monitor singleton (background task + ramses_cc
     # message handler) so it doesn't survive an unload/reload cycle.
     try:

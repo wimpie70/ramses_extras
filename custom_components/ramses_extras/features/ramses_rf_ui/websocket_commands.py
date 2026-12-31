@@ -183,7 +183,7 @@ PACKET_CHECK: Final = timedelta(seconds=1)
 
 # All of the tree that is for every user of the card and the dashboard. The
 # gateways, and what only the panel uses, are for administrators.
-DASHBOARD_PARTS: Final = ("systems", "ventilation", "other_devices")
+DASHBOARD_PARTS: Final = ("systems", "ventilation", "other_devices", "schedules")
 
 ERR_NOT_LOADED: Final = "not_loaded"
 ERR_NOT_FOUND: Final = "not_found"
@@ -444,7 +444,8 @@ def ws_systems_tree(
         for dev_type, (prefix, name) in faked.types.items()
     ]
     if not connection.user.is_admin:
-        tree = {part: tree[part] for part in DASHBOARD_PARTS}
+        # `schedules` is of the heating feature: not there before it is loaded.
+        tree = {part: tree.get(part) for part in DASHBOARD_PARTS}
     connection.send_result(msg["id"], tree)
 
 

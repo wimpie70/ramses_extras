@@ -485,6 +485,57 @@ async def _enforce_simulator_isolation(hass: HomeAssistant) -> bool:
         raise RuntimeError(error_msg) from err
 
 
+async def async_cleanup_device_simulator(hass: HomeAssistant) -> None:
+    """Stop simulator activity before the integration registry is dropped.
+
+    ``async_unload_entry`` removes ``hass.data['ramses_extras']`` when the
+    entry reloads.  Without this cleanup the endpoint MQTT subscriptions,
+    emitter tasks, and event subscriptions would keep their old objects alive
+    and continue answering or emitting frames after the reload.
+
+    :param hass: Home Assistant instance.
+    """
+    registry = hass.data.get("ramses_extras")
+    if not isinstance(registry, dict):
+        return
+
+    engine = registry.get("device_simulator_engine")
+    if engine is not None:
+        try:
+            await engine.async_stop_all()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to stop simulator scenario engine: %s", err)
+
+    periodic_emitter = registry.get("device_simulator_periodic_emitter")
+    if periodic_emitter is not None:
+        try:
+            await periodic_emitter.stop()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to stop simulator periodic emitter: %s", err)
+
+    for key in ("device_simulator_endpoint", "device_simulator_endpoint_2"):
+        endpoint = registry.get(key)
+        if endpoint is None:
+            continue
+        try:
+            endpoint.clear_inbound_handlers()
+            await endpoint.async_disconnect()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to disconnect simulator endpoint %s: %s", key, err)
+
+    for key in (
+        "device_simulator_message_stream_unsub",
+        "device_simulator_entity_listener_unsub",
+    ):
+        unsub = registry.get(key)
+        if not callable(unsub):
+            continue
+        try:
+            unsub()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to remove simulator listener %s: %s", key, err)
+
+
 async def create_device_simulator_feature(
     hass: HomeAssistant,
     config_entry: ConfigEntry,

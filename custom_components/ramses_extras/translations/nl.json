@@ -35,7 +35,8 @@
             "data": {
               "heating_control_page": "Pagina Heating in de RAMSES RF UI",
               "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
-              "heating_control_dashboard": "Heating-dashboard in Home Assistant"
+              "heating_control_dashboard": "Heating-dashboard in Home Assistant",
+              "heating_control_schedules": "Schema's en setpoints op de kaart en het dashboard"
             }
           }
         }
@@ -107,7 +108,8 @@
         "data": {
           "heating_control_page": "Pagina Heating in de RAMSES RF UI",
           "ramses_rf_ui_card": "Heating-kaart voor dashboards van Home Assistant",
-          "heating_control_dashboard": "Heating-dashboard in Home Assistant"
+          "heating_control_dashboard": "Heating-dashboard in Home Assistant",
+          "heating_control_schedules": "Schema's en setpoints op de kaart en het dashboard"
         }
       },
       "feature_ramses_debugger": {

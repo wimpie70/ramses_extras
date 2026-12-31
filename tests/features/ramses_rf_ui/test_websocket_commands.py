@@ -41,7 +41,7 @@ def _patch_debugger_tree_provider():
 def _patch_heating_tree_provider():
     """Patch the registry as if the heating feature definition is loaded."""
     from custom_components.ramses_extras.features.heating_control.systems_tree import (
-        heating_page_status,
+        heating_status,
     )
 
     return patch.object(
@@ -50,8 +50,8 @@ def _patch_heating_tree_provider():
         return_value=[
             {
                 "feature_id": "heating_control",
-                "provider": heating_page_status,
-                "disabled": {"heating_enabled": False},
+                "provider": heating_status,
+                "disabled": {"heating_enabled": False, "schedules": None},
             }
         ],
     )
@@ -1830,6 +1830,24 @@ def test_systems_tree_has_the_debugger_when_it_is_on(
         assert tree["debugger"] == expected
 
 
+@pytest.mark.parametrize("admin", [True, False])
+@pytest.mark.parametrize("on", [True, False])
+def test_systems_tree_names_the_schedules_for_every_user(admin: bool, on: bool) -> None:
+    # Arrange
+    hass = _hass(_coordinator())
+    hass.data["ramses_extras"] = {"enabled_features": {"heating_control": on}}
+    conn = _FakeConnection(admin=admin)
+
+    # Act
+    with _patch_heating_tree_provider():
+        ws_systems_tree(hass, conn, {"id": 1})
+
+    # Assert
+    ((_, tree),) = conn.results
+    module = {"feature_id": "heating_control", "module": "schedules.js"}
+    assert tree["schedules"] == (module if on else None)
+
+
 def test_systems_tree_says_whether_the_heating_is_on() -> None:
     # The controllers are there either way: the page still names them.
     for on in (True, False):
@@ -1910,7 +1928,7 @@ def test_systems_tree_of_a_dashboard_user_has_what_the_card_shows() -> None:
             ws_systems_tree(hass, conn, {"id": 1})
             ((_, trees[admin]),) = conn.results
 
-    parts = {"systems", "ventilation", "other_devices"}
+    parts = {"systems", "ventilation", "other_devices", "schedules"}
     assert set(trees[False]) == parts
     assert trees[False]["systems"] == trees[True]["systems"]
     assert len(trees[False]["systems"]) == 1
