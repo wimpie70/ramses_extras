@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
+import * as sensorPanelModule from '../../custom_components/ramses_extras/features/sensor_control/www/sensor_control/panel-contribution.js';
 
 const { options: TEXTS } = JSON.parse(
   readFileSync(
@@ -30,6 +31,7 @@ const DESCRIBED = readFileSync(
 );
 const WS = 'ramses_extras/ramses_rf_ui';
 const DEBUGGER_PANEL = { feature_id: 'ramses_debugger', module: 'panel-contribution.js' };
+const SENSOR_PANEL = { feature_id: 'sensor_control', module: 'panel-contribution.js' };
 const PANEL_SETTINGS = [
   {
     feature_id: 'heating_control',
@@ -41,6 +43,10 @@ const PANEL_SETTINGS = [
   },
   {
     feature_id: 'hvac_fan_card',
+    icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
+  },
+  {
+    feature_id: 'sensor_control',
     icon: 'M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0',
   },
 ];
@@ -66,12 +72,30 @@ const useDebuggerContribution = () => {
     },
   };
 };
+/** Give the panel the FAN Configuration contribution module. */
+const useSensorContribution = () => {
+  window.ramsesExtras = {
+    ...(window.ramsesExtras ?? {}),
+    featureModules: {
+      ...(window.ramsesExtras?.featureModules ?? {}),
+      'sensor_control/panel-contribution.js': sensorPanelModule,
+    },
+  };
+};
+/** Enable FAN Configuration and let the panel load its small contribution. */
+const useFanConfiguration = () => {
+  on.add('sensor_control');
+  useSensorContribution();
+  if (!tree.panel_contributions.some((m) => m.feature_id === 'sensor_control'))
+    tree.panel_contributions.push(SENSOR_PANEL);
+};
 const POLL = 'ramses_debugger_default_poll_ms';
 const DASHBOARD = 'heating_control_dashboard';
 const DEBUGGER = 'Ramses Debugger';
 const ADVANCED = 'Advanced Settings';
 /** One that is still a form of the options flow, and a field in it. */
 const FAN = 'Hvac Fan Card';
+const FAN_CONFIG = 'FAN Configuration';
 const SPEED = 'max_speed';
 const FEATURES = 'Enable/Disable Features';
 const HEATING = 'Heating Configuration';
@@ -80,6 +104,7 @@ const OTHER_OPTIONS = ['config', 'packet_log'];
 const GROUPS = {
   'Extras Configuration': ['features', 'advanced_settings'],
   Ventilation: [
+    'feature_sensor_control',
     'feature_hvac_fan_card',
     'feature_humidity_control',
     'feature_temp_control',
@@ -144,6 +169,45 @@ const extrasForm = (id) => {
     ];
   return [];
 };
+const SENSOR_FANS = [
+  { value: '32:123456', label: 'Living room fan' },
+  { value: '32:654321', label: 'Bathroom fan' },
+];
+const sensorDeviceForm = () => [
+  field(
+    'device_id',
+    select(
+      SENSOR_FANS.map((fan) => ({ ...fan })),
+      { mode: 'dropdown' }
+    )
+  ),
+];
+const sensorGroupForm = () => [
+  field(
+    'action',
+    select(
+      [
+        { value: 'internal_fan_sensors', label: 'Internal fan sensors' },
+        { value: 'area_sensors', label: 'Area sensors' },
+        { value: 'aggregation', label: 'Multi-sensor aggregation' },
+        { value: 'zones', label: 'Zones' },
+        { value: 'rems', label: 'REMs' },
+        { value: 'done', label: 'Finish editing device' },
+      ],
+      { mode: 'list' }
+    )
+  ),
+];
+const sensorInternalForm = () => [
+  field(
+    'indoor_temperature_kind',
+    select([{ value: 'internal', label: 'Internal' }], { mode: 'dropdown' })
+  ),
+  field(
+    'indoor_humidity_kind',
+    select([{ value: 'internal', label: 'Internal' }], { mode: 'dropdown' })
+  ),
+];
 const groupsNow = () =>
   Object.entries(GROUPS)
     .map(([name, steps]) => ({
@@ -176,9 +240,16 @@ const answer = (flow, body) => {
     const id = body.next_step_id;
     if (id === broken) return go(menuOf(domain));
     if (domain === 'ramses_cc') return form(id, [field('every', 60, { type: 'integer' })]);
+    if (id === 'feature_sensor_control') return form('feature_config', sensorDeviceForm());
     return form(id, extrasForm(id));
   }
   if (domain === 'ramses_cc') return { type: 'create_entry' };
+  if (flow.step === 'feature_config') {
+    if (body.device_id) return form('feature_config', sensorGroupForm());
+    if (body.action === 'internal_fan_sensors') return form('feature_config', sensorInternalForm());
+    if ('indoor_temperature_kind' in body) return form('feature_config', sensorGroupForm());
+    return form('feature_config', sensorGroupForm());
+  }
   if (flow.step === 'features') {
     const { features } = body;
     Object.assign(flow, { features, parts: body.heating_control ?? {} });
@@ -332,6 +403,9 @@ const makeHass = () => ({
 });
 
 const wait = (ms = 20) => jest.advanceTimersByTimeAsync(ms);
+const settle = async () => {
+  for (let n = 0; n < 50; n += 1) await Promise.resolve();
+};
 const $ = (sel) => root.querySelector(sel);
 const $$ = (sel) => [...root.querySelectorAll(sel)];
 const words = (el) => el.textContent.replace(/\s+/g, ' ').trim();
@@ -456,14 +530,20 @@ beforeEach(() => {
   const real = customElements.get.bind(customElements);
   jest.spyOn(customElements, 'get').mockImplementation((name) => {
     if (name === 'ha-form') return HTMLElement;
-    // The cards of the debugger have their own tests.
-    if (CARDS.includes(name)) return class {};
+    // The cards and feature workspaces have their own tests.
+    if (CARDS.includes(name) || name === 'ramses-fan-configuration') return class {};
     return real(name);
   });
   const make = document.createElement.bind(document);
   jest.spyOn(document, 'createElement').mockImplementation((name) => {
     const el = make(name);
     if (CARDS.includes(name)) el.setConfig = () => {};
+    if (name === 'ramses-fan-configuration') {
+      el.setConfig = (config) => {
+        el._config = config;
+      };
+      el.openTarget = jest.fn(() => true);
+    }
     return el;
   });
 });
@@ -503,6 +583,25 @@ describe('The list of the settings', () => {
     expect($$('.nav-item .nav-icon svg').length).toBe(7);
     // No way out of the panel is needed any more.
     expect($$('main a')).toEqual([]);
+  });
+
+  test('embeds FAN Configuration as a lazy settings editor, not as a main tab', async () => {
+    useFanConfiguration();
+    await open();
+    await click(gear());
+
+    expect(labels()).toContain(FAN_CONFIG);
+    expect(tab('fan-configuration')).toBeNull();
+
+    await click(item(FAN_CONFIG));
+    await settle();
+    await wait();
+
+    expect(heading()).toBe(FAN_CONFIG);
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    expect(editor).not.toBeNull();
+    expect(editor.tagName.toLowerCase()).toBe('ramses-fan-configuration');
+    expect(editor._config).toEqual({ embedded: true });
   });
 
   test('starts with Ramses Extras from the overview, else with RAMSES RF', async () => {
@@ -1674,6 +1773,131 @@ describe('Settings as rows', () => {
     expect(heading()).toBe('Temperature Control');
     expect(fold('Living room fan').open).toBe(true);
     expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  test('the embedded FAN workspace absorbs the separate control sections', async () => {
+    useFanConfiguration();
+    useTemperatureDevices();
+    await open();
+    await click(gear());
+    await click(item(FAN_CONFIG));
+    await settle();
+    await wait();
+
+    expect(labels()).toContain(FAN_CONFIG);
+    expect(labels()).not.toContain('Temperature Control');
+    expect(labels()).not.toContain('Humidity Control');
+    expect(labels()).not.toContain('CO2 Control');
+    const firstEditor = $('.feature-settings-editor')?.firstElementChild;
+    panel._settings._render();
+    expect($('.feature-settings-editor')?.firstElementChild).toBe(firstEditor);
+
+    root.dispatchEvent(
+      new window.CustomEvent('ramses-extras-open-settings', {
+        detail: {
+          domain: 'ramses_extras',
+          section: 'feature_temp_control',
+          deviceId: '32:123456',
+        },
+      })
+    );
+    await wait(100);
+
+    expect($('.settings')).not.toBeNull();
+    expect(heading()).toBe(FAN_CONFIG);
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    expect(editor.openTarget).toHaveBeenCalledWith({
+      section: 'feature_temp_control',
+      deviceId: '32:123456',
+    });
+  });
+
+  test('a deep link into an absorbed section starts its owning workspace', async () => {
+    useFanConfiguration();
+    useTemperatureDevices();
+    await open();
+
+    root.dispatchEvent(
+      new window.CustomEvent('ramses-extras-open-settings', {
+        detail: {
+          domain: 'ramses_extras',
+          section: 'feature_humidity_control',
+          deviceId: '32:123456',
+        },
+      })
+    );
+    await wait(100);
+    await settle();
+
+    expect(heading()).toBe(FAN_CONFIG);
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    expect(editor.openTarget).toHaveBeenCalledWith({
+      section: 'feature_humidity_control',
+      deviceId: '32:123456',
+    });
+  });
+
+  test('a section open while its absorbing editor arrives moves to that editor', async () => {
+    on.add('sensor_control');
+    useTemperatureDevices();
+    await openPage('Temperature Control');
+    expect(heading()).toBe('Temperature Control');
+
+    useSensorContribution();
+    tree.panel_contributions.push(SENSOR_PANEL);
+    panel._tree.panel_contributions.push(SENSOR_PANEL);
+    panel._syncPanelContributions();
+    await settle();
+    await wait(100);
+
+    expect([...panel._settingsEditorRegistry.keys()]).toContain('feature_sensor_control');
+    expect(heading()).toBe(FAN_CONFIG);
+    expect(labels()).not.toContain('Temperature Control');
+  });
+
+  test('unsaved embedded-editor changes are guarded when another settings page opens', async () => {
+    useFanConfiguration();
+    useTemperatureDevices();
+    await open();
+    await click(gear());
+    await click(item(FAN_CONFIG));
+    await settle();
+    await wait();
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    editor.dirty = true;
+    editor.changes = () => ['FAN Configuration: unsaved changes in Internal fan sensors'];
+    editor.discard = jest.fn(() => {
+      editor.dirty = false;
+    });
+
+    await click(item(FAN));
+    expect(dialog()).not.toBeNull();
+    expect(changes()).toContain('FAN Configuration: unsaved changes in Internal fan sensors');
+
+    await say('Discard');
+    expect(editor.discard).toHaveBeenCalled();
+    expect(heading()).toBe(FAN);
+  });
+
+  test('saving only embedded-editor changes refreshes the panel data', async () => {
+    useFanConfiguration();
+    await open();
+    await click(gear());
+    await click(item(FAN_CONFIG));
+    await settle();
+    await wait();
+    const editor = $('.feature-settings-editor')?.firstElementChild;
+    editor.dirty = true;
+    editor.save = jest.fn(async () => {
+      editor.dirty = false;
+      return true;
+    });
+    const savedPanel = jest.spyOn(panel, '_settingsSaved');
+
+    await panel._settings._page.save();
+
+    expect(editor.save).toHaveBeenCalled();
+    expect(savedPanel).toHaveBeenCalled();
   });
 
   test('write numbers as Home Assistant does', async () => {
