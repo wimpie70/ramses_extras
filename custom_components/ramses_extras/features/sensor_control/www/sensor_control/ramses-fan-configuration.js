@@ -150,6 +150,10 @@ const STYLE = `
   .field-errors ul { margin: 4px 0 0; padding-inline-start: 20px; }
   .dirty-note { align-self: center; color: var(--warning-color, #c77f00); font-size: 14px; }
   .device-setting-feature { scroll-margin-top: 72px; }
+  @media (min-width: 870px) {
+    .control-links { top: calc(var(--header-height, 56px) + 4px); }
+    .device-setting-feature { scroll-margin-top: calc(var(--header-height, 56px) + 62px); }
+  }
   .device-setting-feature.deep-target { box-shadow: inset 3px 0 var(--primary-color); padding-left: 8px; }
   .parameter-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .parameter-head h3 { margin: 0; font-size: 17px; font-weight: 500; }
