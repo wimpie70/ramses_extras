@@ -102,6 +102,11 @@ const STYLE = `
   }
   .tabs button.on { color: var(--primary-color); border-bottom-color: var(--primary-color); }
   .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .control-links {
+    position: sticky; top: calc(var(--header-height, 64px) + 4px); z-index: 3;
+    margin: 0 -4px; padding: 6px 4px;
+    background: var(--card-background-color);
+  }
   .controls span { color: var(--secondary-text-color); font-size: 14px; }
   .controls button, .object-actions button, .form-actions button {
     border: 1px solid var(--divider-color); border-radius: 6px;
@@ -139,6 +144,7 @@ const STYLE = `
   .field-errors { color: var(--error-color, #db4437); margin: 8px 0 0; }
   .field-errors ul { margin: 4px 0 0; padding-inline-start: 20px; }
   .dirty-note { align-self: center; color: var(--warning-color, #c77f00); font-size: 14px; }
+  .device-setting-feature { scroll-margin-top: calc(var(--header-height, 64px) + 62px); }
   .device-setting-feature.deep-target { box-shadow: inset 3px 0 var(--primary-color); padding-left: 8px; }
   .parameter-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .parameter-head h3 { margin: 0; font-size: 17px; font-weight: 500; }
@@ -1146,6 +1152,19 @@ export class RamsesFanConfiguration extends HTMLElement {
     }
   }
 
+  /**
+   * Align a control section after the lazy ha-form content has expanded. The
+   * first pass puts it near the right place; the delayed passes correct the
+   * position as the sections above it receive their real height.
+   */
+  _alignControlTarget(target) {
+    const align = () => {
+      if (target.isConnected) target.scrollIntoView?.({ block: "start" });
+    };
+    align();
+    for (const delay of [80, 240]) setTimeout(align, delay);
+  }
+
   _mountControlSettings() {
     const slot = this.shadowRoot?.querySelector("#control-settings-slot");
     if (!slot) return;
@@ -1166,7 +1185,7 @@ export class RamsesFanConfiguration extends HTMLElement {
       );
       if (target) {
         target.classList.add("deep-target");
-        target.scrollIntoView?.({ block: "start" });
+        this._alignControlTarget(target);
         setTimeout(() => target.classList.remove("deep-target"), 2000);
       }
       if (this._controlSections().length) this._controlFocus = null;

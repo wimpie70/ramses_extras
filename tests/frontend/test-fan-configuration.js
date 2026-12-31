@@ -421,9 +421,11 @@ describe('fan workspace element', () => {
       'parameters',
     ]);
     expect(root.querySelector('ha-form')).not.toBeNull();
-    expect(card.shadowRoot.querySelector('style').textContent).toContain(
-      '.form-actions[hidden] { display: none; }'
-    );
+    const style = card.shadowRoot.querySelector('style').textContent;
+    expect(style).toContain('.form-actions[hidden] { display: none; }');
+    expect(style).toContain('.control-links {');
+    expect(style).toContain('position: sticky');
+    expect(style).toContain('scroll-margin-top');
   });
 
   test('changing the fan navigates immediately and preserves the open task', async () => {
@@ -520,6 +522,20 @@ describe('fan workspace element', () => {
     const target = root.querySelector('[data-section="humidity_control"]');
     expect(target.classList.contains('deep-target')).toBe(true);
     expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  test('control target alignment repeats while lazy forms expand', async () => {
+    await open('area_sensors');
+    root.querySelector('[data-control="feature_co2_control"]').click();
+    await settle();
+    const firstCalls = window.Element.prototype.scrollIntoView.mock.calls.length;
+
+    await new Promise((resolve) => setTimeout(resolve, 260));
+
+    expect(firstCalls).toBeGreaterThan(0);
+    expect(window.Element.prototype.scrollIntoView.mock.calls.length).toBeGreaterThan(
+      firstCalls
+    );
   });
 
   test('the Controls tab omits control features that are globally disabled', async () => {
