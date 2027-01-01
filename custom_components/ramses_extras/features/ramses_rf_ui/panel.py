@@ -48,6 +48,7 @@ from .const import (
     PANEL_ICON,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    STATIC_BASE,
     STATIC_URL,
 )
 
@@ -69,7 +70,7 @@ def frontend_hash() -> str:
     :rtype: str
     """
     digest = hashlib.sha256()
-    for path in sorted(FRONTEND_PATH.glob("*.js")):
+    for path in sorted(FRONTEND_PATH.parent.parent.glob("*/frontend/*.js")):
         digest.update(path.name.encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()[:12]
@@ -105,6 +106,8 @@ class RamsesRfUi:
         self.config_entry = config_entry
         self._version = ""
         self._js_urls: set[str] = set()
+        # The folder of each file that is not of this feature.
+        self._folders: dict[str, str] = {}
         self._panel_domain: str | None = None
         self._unsub: Callable[[], None] | None = None
 
@@ -135,6 +138,7 @@ class RamsesRfUi:
                 and module not in files
             ):
                 files.append(module)
+                self._folders[module] = asset["folder"]
         return cc_entry.domain, files
 
     def _panel_there(self) -> bool:
@@ -154,9 +158,17 @@ class RamsesRfUi:
         if http is None:
             return
         if not self.hass.data.get(DATA_STATIC_SERVED):
-            await http.async_register_static_paths(
-                [StaticPathConfig(STATIC_URL, str(FRONTEND_PATH), True)]
-            )
+            folders = {asset["folder"] for asset in extras_registry.get_panel_assets()}
+            paths = [StaticPathConfig(STATIC_URL, str(FRONTEND_PATH), True)]
+            paths += [
+                StaticPathConfig(
+                    f"{STATIC_BASE}/{folder}/frontend",
+                    str(FRONTEND_PATH.parent.parent / folder / "frontend"),
+                    True,
+                )
+                for folder in sorted(folders)
+            ]
+            await http.async_register_static_paths(paths)
             self.hass.data[DATA_STATIC_SERVED] = True
         self._version = await self.hass.async_add_executor_job(frontend_hash)
 
@@ -177,7 +189,10 @@ class RamsesRfUi:
 
     def _url(self, name: str, cc_domain: str) -> str:
         """Return the URL of a frontend file, version and domain."""
-        return f"{STATIC_URL}/{name}?v={self._version}&cc={cc_domain}"
+        base = STATIC_URL
+        if folder := self._folders.get(name):
+            base = f"{STATIC_BASE}/{folder}/frontend"
+        return f"{base}/{name}?v={self._version}&cc={cc_domain}"
 
     async def async_sync(self) -> None:
         """Show the panel, and the card and the dashboard that are on.

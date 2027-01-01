@@ -13,7 +13,7 @@ import {
   renderHome,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+import '../../custom_components/ramses_extras/features/heating_card/frontend/ramses-rf-ui-card.js';
 
 const ALL = GATEWAY_ACTIONS.map((a) => a.service);
 const gateway = (id) => ({ id, type: 'HGI', entities: [] });

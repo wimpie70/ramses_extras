@@ -564,6 +564,10 @@ _Settings → Dashboards → Add dashboard → RAMSES RF_ (strategy
 All of this is a tick of **Heating Configuration** in the settings: _Schedules and setpoints
 on the card and dashboard_. `show_schedules: false` leaves it out of one card.
 
+In the code, the card is in `features/heating_card` and the dashboard in
+`features/heating_dashboard`; the schedules, and what the overview says about the heating,
+are in `features/heating_control`. The RF UI draws with shared code and serves the files.
+
 The layout adapts to phones (portrait and landscape), tablets and large
 monitors, and follows the Home Assistant theme (light, dark). On a phone in
 portrait the zones are shown two per row; **Zones per row** at the top of

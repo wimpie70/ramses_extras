@@ -12,8 +12,12 @@ const load = (name) =>
       .href
   );
 
-const { RamsesRfUiHomeCard, loadTree } = await load("ramses-rf-ui-home-card.js");
-const { systemName } = await load("ramses-rf-ui-home.js");
+const { RamsesRfUiHomeCard, loadTree } = await load(
+  "../../heating_card/frontend/ramses-rf-ui-home-card.js"
+);
+const { systemName } = await load(
+  "../../ramses_rf_ui/frontend/ramses-rf-ui-home.js"
+);
 
 const STRATEGY = "ramses-rf-ui";
 // What the views are made of: the same as the card, that can be off.

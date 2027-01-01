@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 
 import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-extras-panel.js';
 import * as debuggerPanelModule from '../../custom_components/ramses_extras/features/ramses_debugger/www/ramses_debugger/panel-contribution.js';
+import * as heatingOverviewModule from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/overview.js';
 import * as simulatorPanelModule from '../../custom_components/ramses_extras/features/device_simulator/www/device_simulator/panel-contribution.js';
 import * as heatingExampleModule from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/panel-example.js';
 import * as hvacExampleModule from '../../custom_components/ramses_extras/features/hvac_fan_card/www/hvac_fan_card/panel-example.js';
@@ -342,9 +343,11 @@ beforeEach(() => {
     panel_contributions: [DEBUGGER_PANEL],
     panel_settings: PANEL_SETTINGS,
     panel_examples: PANEL_EXAMPLES,
+    heating_overview: { feature_id: 'heating_control', module: 'overview.js' },
   };
   useDebuggerContribution();
   useExampleModules();
+  window.ramsesExtras.featureModules['heating_control/overview.js'] = heatingOverviewModule;
   scan = {
     scan_enabled: true,
     accepted: { hgi: true, controller: true },
@@ -2772,5 +2775,32 @@ describe('The page it opens on', () => {
     panel.connectedCallback();
     await wait();
     expect(words($('.parts .on'))).toContain('Ventilation');
+  });
+});
+
+describe('what Heating Control says on the overview', () => {
+  const box = () => $('.box[data-tab="home"]');
+  const MODULE = 'heating_control/overview.js';
+
+  test('is not there when the tree names no module for it', async () => {
+    tree.heating_overview = null;
+    tree.faked_restorable = [{ id: '03:000001', zone: `${CTL}_00`, name: '', missing: true }];
+    await open();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(box()).not.toBeNull();
+    expect(box().querySelector('.zone-line, .box-row')).toBeNull();
+    expect($('.parts [data-tab="home"] .missing-count')).toBeNull();
+    // The devices keep their own count.
+    expect($('.parts [data-tab="devices"] .missing-count').textContent).toBe('1');
+  });
+
+  test('is asked for again, after a while, when it did not load', async () => {
+    delete window.ramsesExtras.featureModules[MODULE];
+    await open();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(box().querySelector('.zone-line')).toBeNull();
+    window.ramsesExtras.featureModules[MODULE] = heatingOverviewModule;
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(box().querySelectorAll('.zone-line').length).toBeGreaterThan(0);
   });
 });

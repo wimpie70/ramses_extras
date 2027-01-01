@@ -19,7 +19,7 @@ import {
   valueAt,
   writeSchedule,
 } from '../../custom_components/ramses_extras/features/heating_control/www/heating_control/schedule-data.js';
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+import '../../custom_components/ramses_extras/features/heating_card/frontend/ramses-rf-ui-card.js';
 
 const schedules =
   await import('../../custom_components/ramses_extras/features/heating_control/www/heating_control/schedules.js');

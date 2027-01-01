@@ -32,19 +32,30 @@ SCHEDULES: Final = {
 }
 
 
+# What the panel says about the heating on its overview.
+OVERVIEW: Final = {
+    "feature_id": FEATURE_ID_HEATING_CONTROL,
+    "module": "overview.js",
+}
+
+
 def heating_status(hass: HomeAssistant) -> dict[str, Any]:
     """Return what is on: the page in the panel, and the schedules.
 
     :param hass: Home Assistant instance.
     :type hass: HomeAssistant
-    :returns: ``heating_enabled``, and ``schedules``: the module for the
-        heating card and dashboard, or None when they are off.
+    :returns: ``heating_enabled``, ``heating_overview``: the module for the
+        overview of the panel, or None when the page is off, and
+        ``schedules``: the module for the heating card and dashboard, or
+        None when they are off.
     :rtype: dict[str, Any]
     """
     extras = hass.data.get(EXTRAS_DOMAIN, {})
     entry = extras.get("config_entry") if isinstance(extras, dict) else None
     options = {} if entry is None else entry.options
+    page = bool(options.get(OPT_HEATING_PAGE, True))
     return {
-        "heating_enabled": bool(options.get(OPT_HEATING_PAGE, True)),
+        "heating_enabled": page,
+        "heating_overview": OVERVIEW if page else None,
         "schedules": SCHEDULES if options.get(OPT_HEATING_SCHEDULES, True) else None,
     }

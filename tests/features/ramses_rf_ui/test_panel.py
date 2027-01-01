@@ -1,20 +1,24 @@
 """Tests for the sidebar panel and dashboard card manager."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.ramses_extras.features.ramses_rf_ui import panel
-from custom_components.ramses_extras.features.ramses_rf_ui.const import (
+from custom_components.ramses_extras.features.heating_control.const import (
     CARD_FILE,
     DASHBOARD_FILE,
+)
+from custom_components.ramses_extras.features.ramses_rf_ui import panel
+from custom_components.ramses_extras.features.ramses_rf_ui.const import (
     ICONS_FILE,
     PANEL_ELEMENT,
     PANEL_FILE,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    STATIC_BASE,
     STATIC_URL,
 )
 from custom_components.ramses_extras.features.ramses_rf_ui.panel import (
@@ -24,6 +28,9 @@ from custom_components.ramses_extras.features.ramses_rf_ui.panel import (
     frontend_hash,
 )
 
+CARD_URL = f"{STATIC_BASE}/heating_card/frontend"
+DASHBOARD_URL = f"{STATIC_BASE}/heating_dashboard/frontend"
+
 
 @pytest.fixture(autouse=True)
 def heating_panel_assets():
@@ -32,11 +39,13 @@ def heating_panel_assets():
         {
             "feature_id": "heating_control",
             "module": CARD_FILE,
+            "folder": "heating_card",
             "option": "ramses_rf_ui_card",
         },
         {
             "feature_id": "heating_control",
             "module": DASHBOARD_FILE,
+            "folder": "heating_dashboard",
             "option": "heating_control_dashboard",
         },
     ]
@@ -176,6 +185,12 @@ async def test_start_serves_files_and_shows_panel_and_card() -> None:
 
         # Assert: files served once, panel and all scripts added
         hass.http.async_register_static_paths.assert_awaited_once()
+        (paths,) = hass.http.async_register_static_paths.await_args.args
+        assert [path.url_path for path in paths] == [
+            STATIC_URL,
+            CARD_URL,
+            DASHBOARD_URL,
+        ]
         assert hass.data[DATA_STATIC_SERVED] is True
         fe.pc.async_register_panel.assert_awaited_once()
         kwargs = fe.pc.async_register_panel.await_args.kwargs
@@ -184,8 +199,8 @@ async def test_start_serves_files_and_shows_panel_and_card() -> None:
         added = {c.args[1] for c in fe.fe.add_extra_js_url.call_args_list}
     assert added == {
         f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc",
-        f"{STATIC_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
-        f"{STATIC_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{CARD_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{DASHBOARD_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc",
     }
     assert web.as_dict()["panel_domain"] == "ramses_cc"
 
@@ -234,10 +249,10 @@ async def test_the_dashboard_off_leaves_the_card() -> None:
 
         # Assert: at once, without a restart
         fe.fe.remove_extra_js_url.assert_called_once_with(
-            hass, f"{STATIC_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc"
+            hass, f"{DASHBOARD_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc"
         )
     assert web.as_dict()["js_urls"] == [
-        f"{STATIC_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{CARD_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
         f"{STATIC_URL}/{ICONS_FILE}?v=abc123&cc=ramses_cc",
     ]
 
@@ -259,8 +274,8 @@ async def test_the_heating_off_takes_only_the_card_and_dashboard_away() -> None:
         fe.fe.async_remove_panel.assert_not_called()
         removed = {c.args[1] for c in fe.fe.remove_extra_js_url.call_args_list}
     assert removed == {
-        f"{STATIC_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
-        f"{STATIC_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{CARD_URL}/{CARD_FILE}?v=abc123&cc=ramses_cc",
+        f"{DASHBOARD_URL}/{DASHBOARD_FILE}?v=abc123&cc=ramses_cc",
     }
     assert web.as_dict() == {
         "panel_domain": "ramses_cc",
@@ -483,3 +498,32 @@ async def test_the_page_stays_when_the_heating_is_turned_off() -> None:
         # Assert: whoever is looking at it does not see it go
         fe.fe.async_remove_panel.assert_not_called()
         assert fe.pc.async_register_panel.await_count == 1
+
+
+def test_the_card_files_are_in_the_folder_that_is_served_for_them() -> None:
+    features = panel.FRONTEND_PATH.parent.parent
+    for name, folder in (
+        (CARD_FILE, "heating_card"),
+        (DASHBOARD_FILE, "heating_dashboard"),
+    ):
+        assert (features / folder / "frontend" / name).is_file()
+        assert not (panel.FRONTEND_PATH / name).exists()
+
+
+def test_frontend_hash_follows_the_files_of_the_other_features(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    shell = tmp_path / "ramses_rf_ui" / "frontend"
+    other = tmp_path / "heating_control" / "frontend"
+    shell.mkdir(parents=True)
+    other.mkdir(parents=True)
+    (other / "card.js").write_text("a", encoding="utf-8")
+    monkeypatch.setattr(panel, "FRONTEND_PATH", shell)
+    before = frontend_hash()
+
+    # Act
+    (other / "card.js").write_text("b", encoding="utf-8")
+
+    # Assert
+    assert frontend_hash() != before

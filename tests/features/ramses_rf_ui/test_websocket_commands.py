@@ -51,7 +51,11 @@ def _patch_heating_tree_provider():
             {
                 "feature_id": "heating_control",
                 "provider": heating_status,
-                "disabled": {"heating_enabled": False, "schedules": None},
+                "disabled": {
+                    "heating_enabled": False,
+                    "heating_overview": None,
+                    "schedules": None,
+                },
             }
         ],
     )

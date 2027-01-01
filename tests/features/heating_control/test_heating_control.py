@@ -163,4 +163,26 @@ def test_the_tree_names_the_schedules_while_they_are_on() -> None:
         assert (www / status["schedules"]["module"]).is_file()
     # Without the feature there are none either
     disabled = FEATURE_DEFINITION["systems_tree_disabled"]
-    assert disabled == {"heating_enabled": False, "schedules": None}
+    assert disabled == {
+        "heating_enabled": False,
+        "heating_overview": None,
+        "schedules": None,
+    }
+
+
+def test_the_tree_names_the_overview_while_the_page_is_on() -> None:
+    # Arrange
+    www = Path(heating_control.__file__).parent / "www" / DOMAIN
+    for options, page in (({}, True), ({PAGE: False}, False), ({CARD: False}, True)):
+        entry = SimpleNamespace(options=options)
+        hass = SimpleNamespace(data={"ramses_extras": {"config_entry": entry}})
+
+        # Act
+        status = heating_status(hass)  # type: ignore[arg-type]
+
+        # Assert: a module of this feature, that the panel can load
+        if not page:
+            assert status["heating_overview"] is None
+            continue
+        assert status["heating_overview"]["feature_id"] == DOMAIN
+        assert (www / status["heating_overview"]["module"]).is_file()

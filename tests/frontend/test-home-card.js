@@ -5,7 +5,7 @@
 
 import { expect, test } from '@jest/globals';
 
-import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-card.js';
+import '../../custom_components/ramses_extras/features/heating_card/frontend/ramses-rf-ui-card.js';
 
 test('the card is there without the dashboard', () => {
   expect(customElements.get('ramses-rf-ui-home-card')).toBeDefined();

@@ -6,9 +6,11 @@
 The switch of the heating. Its options (``FEATURE_PARTS``) turn on or off its
 page in the RAMSES RF UI, the dashboard card, the dashboard, and the
 schedules on those two, each by itself. This feature owns those visibility
-and asset declarations, and the schedules (``www/heating_control``); the
-always-on ``ramses_rf_ui`` shell still hosts the shared heating renderer and
-registration lifecycle. The faked sensors go on sending without it.
+declarations, and the schedules and what the overview of the panel says about
+the heating (``www/heating_control``). The card is in ``features/heating_card``
+and the dashboard in ``features/heating_dashboard``; the always-on
+``ramses_rf_ui`` shell hosts the shared renderer and serves and registers the
+files. The faked sensors go on sending without it.
 
 :platform: Home Assistant
 :feature: Heating Control
@@ -20,6 +22,12 @@ from .settings import CONTRIBUTION
 from .systems_tree import heating_status
 
 DOMAIN: Final = "heating_control"
+
+# The dashboard card and the dashboard strategy, each in the ``frontend/`` of a
+# folder of its own in ``features/``. They are not features: the parts of this
+# one turn them on and off.
+CARD_FILE: Final = "ramses-rf-ui-card.js"
+DASHBOARD_FILE: Final = "ramses-rf-ui-dashboard.js"
 
 # The feature creates no entities, cards or websocket commands itself.
 FEATURE_DEFINITION: dict[str, Any] = {
@@ -42,11 +50,20 @@ FEATURE_DEFINITION: dict[str, Any] = {
     },
     "websocket_commands": {},
     "systems_tree_provider": heating_status,
-    "systems_tree_disabled": {"heating_enabled": False, "schedules": None},
+    "systems_tree_disabled": {
+        "heating_enabled": False,
+        "heating_overview": None,
+        "schedules": None,
+    },
     "panel_assets": [
-        {"module": "ramses-rf-ui-card.js", "option": "ramses_rf_ui_card"},
         {
-            "module": "ramses-rf-ui-dashboard.js",
+            "module": CARD_FILE,
+            "folder": "heating_card",
+            "option": "ramses_rf_ui_card",
+        },
+        {
+            "module": DASHBOARD_FILE,
+            "folder": "heating_dashboard",
             "option": "heating_control_dashboard",
         },
     ],

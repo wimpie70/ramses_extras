@@ -62,6 +62,7 @@ const { createExampleSupport, EXAMPLE_STYLE } = await load(
 const {
   contributionParts,
   ensureCustomElement,
+  importFeatureModule,
   loadPanelContributions,
   loadPanelExamples,
 } = await load("feature-contributions.js");
@@ -248,7 +249,6 @@ const CORE_PANEL_IDS = [
   "settings",
 ];
 const FEATURES_ICON = "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01";
-const WATER_ICON = "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z";
 
 /** The icon of a feature: that of its settings. */
 const featureIcon = (id) =>
@@ -367,50 +367,6 @@ const outline = (path, color = "") =>
  * What a box says: [name, value, look], the look being "good", "warn",
  * "bad" or "new". A row with only a name is a remark.
  */
-const heatingRows = (hass, tree, small) => {
-  const systems = tree.systems ?? [];
-  const zones = systems.reduce((n, sys) => n + sys.zones.length, 0);
-  const heating = systems.reduce((n, sys) => n + heatingCount(hass, sys), 0);
-  const water = systems
-    .filter((sys) => sys.dhw)
-    .map((sys) =>
-      fmtTemp(readings(statesOf(hass, sys.dhw.entities)).temperature),
-    );
-  if (!systems.length) return [["No heating system found yet"]];
-  // On a big screen the zones themselves are there.
-  if (!small) return [];
-  return [
-    zones ? ["Zones heating", `${heating} of ${zones}`] : ["No zones yet"],
-    ...(water.length ? [["Hot water", water.join(" / ")]] : []),
-  ];
-};
-
-/** A zone or the hot water, with its temperature. */
-const zoneLine = (name, { temperature }, icon, look) =>
-  `<span class="zone-line ${look}">${outline(icon)}<span title="${esc(
-    name,
-  )}">${esc(name)}</span><b>${fmtTemp(temperature)}</b></span>`;
-
-/** Every zone, by controller, for a big screen. */
-const zoneList = (hass, systems) =>
-  systems
-    .map((sys) => {
-      const total = sys.zones.length;
-      const lines = sys.zones.map((zone) => {
-        const r = readings(statesOf(hass, zone.entities));
-        const name = zoneNameNow(hass, zone) || `Zone ${zone.index}`;
-        return zoneLine(name, r, PARTS.heating.icon, isHeating(r) ? "on" : "");
-      });
-      if (sys.dhw) {
-        const r = readings(statesOf(hass, sys.dhw.entities));
-        lines.push(zoneLine("Hot water", r, WATER_ICON, "water"));
-      }
-      return `<span class="sys-line"><b>${esc(systemName(hass, sys))}</b><span>${
-        total ? `${heatingCount(hass, sys)} of ${total} heating` : "No zones yet"
-      }</span></span><span class="zone-lines">${lines.join("")}</span>`;
-    })
-    .join("");
-
 const fanName = (hass, fan) => fan.schema_name || haNameOf(hass, fan) || fan.id;
 
 /** The fan with the highest reading, as "1140 ppm, Bathroom", or null. */
@@ -814,6 +770,37 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     );
   }
 
+  /** What Heating Control says on the overview: see its `overview.js`. */
+  _loadHeatingOverview() {
+    const wanted = this._tree?.heating_overview;
+    if (!wanted || this._heatingOverview || this._heatingOverviewLoading) return;
+    if (Date.now() - (this._heatingOverviewRetryAt ?? 0) < 10000) return;
+    this._heatingOverviewLoading = true;
+    importFeatureModule(wanted.feature_id, wanted.module)
+      .then((module) => {
+        this._heatingOverview = module.createHeatingOverview({
+          esc,
+          fmtTemp,
+          heatingCount,
+          icon: PARTS.heating.icon,
+          isHeating,
+          missingCount,
+          outline,
+          readings,
+          statesOf,
+          systemName,
+          zoneNameNow,
+        });
+        this._heatingOverviewLoading = false;
+        if (!this._gone) this._render();
+      })
+      .catch(() => {
+        // Then the box has only its name, until a later try works.
+        this._heatingOverviewLoading = false;
+        this._heatingOverviewRetryAt = Date.now();
+      });
+  }
+
   /** The visible operational parts contributed by enabled features. */
   _featureParts() {
     this._syncPanelContributions();
@@ -865,7 +852,10 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       { id: "overview", tabs: ["overview"] },
       { id: "devices", tabs: ["devices"] },
     ];
-    if (tabs.includes("home")) parts.push({ id: "heating", tabs: ["home"] });
+    if (tabs.includes("home")) {
+      parts.push({ id: "heating", tabs: ["home"] });
+      this._loadHeatingOverview();
+    }
     if (tabs.includes("ventilation"))
       parts.push({ id: "ventilation", tabs: ["ventilation"] });
     if (this._small) parts.push({ id: "gateways", tabs: ["gateways"] });
@@ -1154,10 +1144,12 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     if (part.contribution)
       return contributionValue(part.badge, this._tree) ?? "";
     // To be done in the heating, or on Devices.
-    const missing = ["heating", "devices"].includes(part.id)
-      ? missingCount(this._missingFaked().length)
+    const missing = this._missingFaked().length;
+    if (part.id === "heating")
+      return this._heatingOverview?.badge(missing) ?? "";
+    return part.id === "devices"
+      ? this._acceptBadge() + missingCount(missing)
       : "";
-    return (part.id === "devices" ? this._acceptBadge() : "") + missing;
   }
 
   /** The gateways, the tabs of the components, and those of what is open. */
@@ -1201,7 +1193,13 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
         ? (contributionValue(part.overviewRows, this._hass, tree) ?? [])
         : [];
     else if (part.id === "heating")
-      rows = heatingRows(this._hass, tree, this._small);
+      rows =
+        this._heatingOverview?.rows(
+          this._hass,
+          tree,
+          this._small,
+          this._missingFaked().length,
+        ) ?? [];
     else if (part.id === "devices") rows = this._deviceRows();
     else if (part.id === "ventilation")
       rows = ventilationRows(this._hass, tree.ventilation, this._small);
@@ -1214,9 +1212,6 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
       const isNew = scanned.filter((d) => d.status === "new");
       if (isNew.length) rows.push(["New gateways", String(isNew.length), "new"]);
     } else rows = [];
-    const missing = part.id === "heating" ? this._missingFaked().length : 0;
-    if (missing)
-      rows.push(["Faked sensors not detected", String(missing), "bad"]);
     return rows;
   }
 
@@ -1349,7 +1344,7 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
           }</span>${outline(NEXT_PATH)}</span>
           ${
             part.id === "heating" && !this._small
-              ? zoneList(this._hass, systems)
+              ? (this._heatingOverview?.zones(this._hass, systems) ?? "")
               : ""
           }${rows
             .map(

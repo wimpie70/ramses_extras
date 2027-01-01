@@ -48,7 +48,7 @@ _FEATURE_DIR = (
     "/config/custom_components/ramses_extras/features/ramses_rf_ui/__init__.py"
 )
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
-_STATIC_URL = "/api/ramses_extras/ramses_rf_ui/static"
+_STATIC_URL = "/api/ramses_extras/features/ramses_rf_ui/frontend"
 _PANEL_PATH = "ramses-rf"
 
 

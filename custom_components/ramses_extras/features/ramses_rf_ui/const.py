@@ -48,16 +48,17 @@ PANEL_TITLE: Final = "RAMSES RF UI"
 PANEL_ICON: Final = "ramses:logo"
 PANEL_ELEMENT: Final = "ramses-extras-panel"
 
-# Frontend files (no build step), in this feature's frontend/ folder.
+# Frontend files (no build step), in the frontend/ folder of a feature: this
+# one, and those that declare ``panel_assets``.
 PANEL_FILE: Final = "ramses-extras-panel.js"
 # The RAMSES RF icon set (``ramses:logo``), for the sidebar and the
 # dashboard.
 ICONS_FILE: Final = "ramses-rf-ui-icons.js"
-# The dashboard card of the heating, and its dashboard strategy.
-CARD_FILE: Final = "ramses-rf-ui-card.js"
-DASHBOARD_FILE: Final = "ramses-rf-ui-dashboard.js"
 # Under /api/ so the frontend's service worker never caches it.
-STATIC_URL: Final = "/api/ramses_extras/ramses_rf_ui/static"
+# The addresses mirror the folders, so that a file of one feature can import
+# one of another by a relative path.
+STATIC_BASE: Final = "/api/ramses_extras/features"
+STATIC_URL: Final = f"{STATIC_BASE}/ramses_rf_ui/frontend"
 
 # The feature creates no entities or cards for the card deployment
 # framework.
