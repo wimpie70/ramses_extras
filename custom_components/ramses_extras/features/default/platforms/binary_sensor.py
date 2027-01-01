@@ -21,6 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from ....const import DOMAIN, EVENT_DEVICES_UPDATED, register_feature_platform
 from ....framework.base_classes.platform_entities import ExtrasBinarySensorEntity
+from ....framework.helpers import ramses_cc_api
 from ....framework.helpers.device.core import (
     extract_device_id_as_string,
     find_ramses_device,
@@ -76,12 +77,7 @@ def _migrate_legacy_transport_entity_id(hass: HomeAssistant, device_id: str) -> 
 
 async def _get_ramses_cc_coordinator(hass: HomeAssistant) -> Any | None:
     try:
-        # ramses_cc stores the coordinator in entry.runtime_data
-        ramses_cc_entries = hass.config_entries.async_entries("ramses_cc")
-        for entry in ramses_cc_entries:
-            coordinator = getattr(entry, "runtime_data", None)
-            if coordinator is not None and hasattr(coordinator, "client"):
-                return coordinator
+        return ramses_cc_api.get_coordinator(hass)
     except Exception as err:
         _LOGGER.debug("Could not get ramses_cc coordinator: %s", err)
 

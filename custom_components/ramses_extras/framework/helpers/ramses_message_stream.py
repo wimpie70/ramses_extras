@@ -5,11 +5,13 @@ import logging
 import re
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
 from ...const import DOMAIN
+from . import ramses_cc_api
 from .common.utils import dtm_to_utc_str
 from .ramses_commands import get_ramses_commands
 
@@ -74,9 +76,8 @@ class RamsesMessageStream:
             return add_msg_handler  # type: ignore[no-any-return]
 
         client = getattr(coordinator, "client", None)
-        add_msg_handler = getattr(client, "add_msg_handler", None)
-        if callable(add_msg_handler):
-            return add_msg_handler  # type: ignore[no-any-return]
+        if callable(getattr(client, "add_msg_handler", None)):
+            return partial(ramses_cc_api.add_msg_handler, coordinator)
 
         return None
 

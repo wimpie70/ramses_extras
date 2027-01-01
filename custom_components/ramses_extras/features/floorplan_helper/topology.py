@@ -35,6 +35,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 
+from ...framework.helpers import ramses_cc_api
 from ...framework.helpers.ramses_topology import (
     build_topology,
     get_ramses_cc_coordinator,
@@ -107,15 +108,12 @@ async def build_floorplan_model(hass: HomeAssistant) -> dict[str, Any]:
     runtime_schema = await get_runtime_schema(coordinator)
     topo = build_topology(runtime_schema)
 
-    registry = getattr(getattr(coordinator, "client", None), "device_registry", None)
-    ramses_devices = getattr(registry, "device_by_id", {}) or {}
+    ramses_devices = ramses_cc_api.get_registry_devices(coordinator)
 
     stored_schema: dict[str, Any] = {}
-    coordinator_options = getattr(coordinator, "options", None)
-    if isinstance(coordinator_options, Mapping):
-        stored = coordinator_options.get("schema")
-        if isinstance(stored, dict):
-            stored_schema = stored
+    stored = ramses_cc_api.get_options(coordinator).get("schema")
+    if isinstance(stored, dict):
+        stored_schema = stored
 
     # ramses_cc registers HA sub-devices for controller zones
     # (<ctl_id>_<zone_idx>) and hot-water (<ctl_id>_HW). Map their

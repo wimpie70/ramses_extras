@@ -61,6 +61,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
@@ -72,6 +73,7 @@ from ...const import (
 from ...const import DOMAIN as EXTRAS_DOMAIN
 from ...extras_registry import extras_registry
 from ...feature_utils import get_enabled_features_dict
+from ...framework.helpers import ramses_cc_api
 from ...framework.helpers.config.settings_store import (
     SettingsRefusedError,
     async_describe,
@@ -292,9 +294,11 @@ def ws_discovery_devices(
         )
         return
 
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
-    pool = _list_or_empty(_safe(lambda: coordinator.get_pool_child_status()))
-    running = [_str_or_none(_safe(lambda: coordinator.active_hgi_id))]
+    schema = ramses_cc_api.get_schema(coordinator)
+    pool = _list_or_empty(_safe(lambda: ramses_cc_api.get_pool_status(coordinator)))
+    running = [
+        _str_or_none(_safe(lambda: ramses_cc_api.get_active_hgi_id(coordinator)))
+    ]
     running += packet_counts(pool)
     feed = get_feed(hass)
     devices = sorted(
@@ -312,7 +316,8 @@ def ws_discovery_devices(
             "accepted": accepted_roles(schema, devices),
             "controllers": schema_controllers(schema),
             "main_controller": main_controller(
-                schema, _str_or_none(_safe(lambda: coordinator.client.tcs.id))
+                schema,
+                _str_or_none(_safe(lambda: ramses_cc_api.get_main_tcs_id(coordinator))),
             ),
             "owner": owner_choices(schema)[0],
             "owners": owner_choices(schema),
@@ -361,19 +366,23 @@ def ws_systems_tree(
     if (coordinator := _coordinator_for(hass, connection, msg)) is None:
         return
 
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    schema = ramses_cc_api.get_schema(coordinator)
     feed = get_feed(hass)
     restorable = feed.restorable(schema) if feed else []
     tree = build_system_tree(
         schema if isinstance(schema, dict) else {},
         devices_left(coordinator, schema),
-        coordinator.entities,
+        ramses_cc_api.get_entities(coordinator),
         active_weak_signals(coordinator),
-        active_hgi=_str_or_none(_safe(lambda: coordinator.active_hgi_id)),
-        pool_status=_list_or_empty(_safe(coordinator.get_pool_child_status)),
+        active_hgi=_str_or_none(
+            _safe(lambda: ramses_cc_api.get_active_hgi_id(coordinator))
+        ),
+        pool_status=_list_or_empty(
+            _safe(lambda: ramses_cc_api.get_pool_status(coordinator))
+        ),
         zone_hints=scan_zone_hints(_scan_devices(coordinator)),
         include_runtime=bool(msg.get("include_runtime")),
-        runtime_zones=coordinator.zones,
+        runtime_zones=ramses_cc_api.get_zones(coordinator),
         feeds=feed.status(schema) if feed else None,
         were_faked={sensor["id"]: sensor["zone"] for sensor in restorable},
     )
@@ -613,7 +622,7 @@ def ws_gateway_packets(
         if coordinator is None:
             return {}
         return packet_counts(
-            _list_or_empty(_safe(lambda: coordinator.get_pool_child_status()))
+            _list_or_empty(_safe(lambda: ramses_cc_api.get_pool_status(coordinator)))
         )
 
     last = read()
@@ -679,7 +688,7 @@ def _scan_devices(coordinator: CcCoordinator) -> list[dict[str, Any]]:
     """
     manager = scan_manager(coordinator)
     recorded = manager.metadata if manager else {}
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    schema = ramses_cc_api.get_schema(coordinator)
     devices = []
     for entry in scan_entries(coordinator):
         dev_id = str(entry.get("device_id"))
@@ -776,7 +785,7 @@ async def ws_weak_signal(
 
     try:
         suppressed = await async_resolve_weak_signal(
-            coordinator, msg["device_id"], msg["action"]
+            coordinator, msg["device_id"], msg["action"], connection.context(msg)
         )
     except UnknownDeviceError:
         connection.send_error(
@@ -817,7 +826,7 @@ async def ws_keep_device(
         return
 
     try:
-        await async_keep_device(coordinator, msg["device_id"])
+        await async_keep_device(coordinator, msg["device_id"], connection.context(msg))
     except UnknownDeviceError:
         connection.send_error(
             msg["id"],
@@ -915,14 +924,26 @@ async def _save_schema(
     panel).  What is in ``result`` goes out with the new schema.  Returns
     whether it was saved.
     """
-    if (problem := _schema_problem(new_schema)) is not None:
-        connection.send_error(msg["id"], ERR_INVALID_SCHEMA, problem)
-        return False
-    new_schema = _ordered(new_schema)
     old_schema = entry.options.get(CONF_SCHEMA) or {}
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, CONF_SCHEMA: new_schema}
-    )
+    if write := ramses_cc_api.api_function("async_write_schema"):
+        try:
+            new_schema = await write(
+                entry.runtime_data,
+                new_schema,
+                reload=True,
+                context=connection.context(msg),
+            )
+        except ServiceValidationError as err:
+            connection.send_error(msg["id"], ERR_INVALID_SCHEMA, str(err))
+            return False
+    else:
+        if (problem := _schema_problem(new_schema)) is not None:
+            connection.send_error(msg["id"], ERR_INVALID_SCHEMA, problem)
+            return False
+        new_schema = _ordered(new_schema)
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_SCHEMA: new_schema}
+        )
     if (layout := get_layout(hass)) is not None:
         await layout.async_mark_manual(
             devices, old_schema=old_schema, new_schema=new_schema
@@ -1492,10 +1513,12 @@ async def ws_faked_add(
     if (coordinator := _coordinator_for(hass, connection, msg)) is None:
         return
     source = msg.get("source")
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    schema = ramses_cc_api.get_schema(coordinator)
     if source and _source_refused(connection, msg, coordinator, schema, source):
         return
-    known = [str(getattr(dev, "id", "")) for dev in coordinator.devices]
+    known = [
+        str(getattr(dev, "id", "")) for dev in ramses_cc_api.get_devices(coordinator)
+    ]
     known += [str(dev.get("device_id")) for dev in _scan_devices(coordinator)]
     device_type = msg["device_type"]
     dev_id = new_device_id(device_type, schema, known)
@@ -1527,7 +1550,7 @@ def _source_refused(
     """
     faked = {
         getattr(entity, "entity_id", None)
-        for unique_id, entity in coordinator.entities.items()
+        for unique_id, entity in ramses_cc_api.get_entities(coordinator).items()
         if sensor_kind(schema, str(unique_id).partition("-")[0])
     }
     if source.startswith("sensor.") and source not in faked:
@@ -1640,7 +1663,7 @@ async def ws_faked_source(
     if (feed := _feed_for(hass, connection, msg)) is None:
         return
     dev_id, source = msg["device_id"], msg["source"]
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    schema = ramses_cc_api.get_schema(coordinator)
     if source and sensor_kind(schema, dev_id) is None:
         connection.send_error(
             msg["id"], ERR_NOT_FOUND, f"{dev_id} is not a faked sensor"
@@ -1685,7 +1708,7 @@ async def ws_faked_restore(
     if (feed := _feed_for(hass, connection, msg)) is None:
         return
     dev_id, source = msg["device_id"], msg["source"]
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    schema = ramses_cc_api.get_schema(coordinator)
     was = next((s for s in feed.restorable(schema) if s["id"] == dev_id), None)
     if was is None:
         connection.send_error(
@@ -1758,7 +1781,7 @@ async def ws_faked_power_cycled(
         return
     if (feed := _feed_for(hass, connection, msg)) is None:
         return
-    schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+    schema = ramses_cc_api.get_schema(coordinator)
     await feed.async_power_cycled(schema, msg["controller_id"])
     connection.send_result(msg["id"])
 

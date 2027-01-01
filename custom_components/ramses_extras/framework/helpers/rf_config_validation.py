@@ -25,6 +25,8 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from . import ramses_cc_api
+
 _LOGGER = logging.getLogger(__name__)
 
 # ramses_cc config keys (imported lazily to avoid hard dependency)
@@ -55,6 +57,8 @@ BOUND_REM_WARNED_MSG = (
 def _get_ramses_cc_options(hass: HomeAssistant) -> dict[str, Any] | None:
     """Return the ramses_cc config entry options, or None if not loaded."""
 
+    if read := ramses_cc_api.api_function("get_configured_options"):
+        return read(hass)  # type: ignore[no-any-return]
     entries = hass.config_entries.async_entries("ramses_cc")
     if not entries:
         return None

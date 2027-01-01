@@ -77,6 +77,9 @@ class _FakeConnection:
         self.results: list[tuple[int, dict[str, Any]]] = []
         self.subscriptions: dict[int, Any] = {}
 
+    def context(self, msg: dict[str, Any]) -> None:
+        return None
+
     def send_error(self, msg_id: int, code: str, message: str) -> None:
         self.errors.append((msg_id, code, message))
 

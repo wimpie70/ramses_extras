@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
 
 from ...const import DOMAIN
+from ...framework.helpers import ramses_cc_api
 from ...framework.helpers.fan_speed_arbiter import get_fan_speed_arbiter
 from ...framework.helpers.override_release import (
     REVERT_EXTRAS_AUTO,
@@ -699,10 +700,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         coordinator = await commands._get_ramses_cc_coordinator()
         client = getattr(coordinator, "client", None)
-        add_msg_handler = getattr(client, "add_msg_handler", None)
-        if callable(add_msg_handler):
+        if callable(getattr(client, "add_msg_handler", None)):
             try:
-                msg_unsub = add_msg_handler(_handle_remote_msg)
+                msg_unsub = ramses_cc_api.add_msg_handler(
+                    coordinator, _handle_remote_msg
+                )
             except Exception as err:
                 _LOGGER.debug("Remote listener attach failed: %s", err)
             else:

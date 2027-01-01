@@ -11,6 +11,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
+from .. import ramses_cc_api
+
 # Note: AVAILABLE_FEATURES import removed to avoid circular dependency
 # from ....const import AVAILABLE_FEATURES
 
@@ -46,26 +48,10 @@ def find_ramses_device(hass: HomeAssistant, device_id: str) -> Any | None:
     :param device_id: The Ramses device ID (e.g., "32:153289")
     :return: The Ramses device object or None if not found
     """
-    ramses_cc_entries = hass.config_entries.async_entries("ramses_cc")
-    if not ramses_cc_entries:
+    coordinator = ramses_cc_api.get_coordinator(hass)
+    if coordinator is None:
         return None
-
-    for entry in ramses_cc_entries:
-        # ramses_cc stores the coordinator in entry.runtime_data
-        coordinator = getattr(entry, "runtime_data", None)
-        if coordinator is None:
-            continue
-
-        # Prefer the public get_device (PR 1317); fall back to _get_device
-        # on older ramses_cc releases.
-        get_device = getattr(coordinator, "get_device", None) or getattr(
-            coordinator, "_get_device", None
-        )
-        device = get_device(device_id) if get_device else None
-        if device:
-            return device
-
-    return None
+    return ramses_cc_api.get_device(coordinator, device_id) or None
 
 
 def get_device_type(device: Any) -> str:

@@ -41,6 +41,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 from ramses_rf.const import SZ_SENSOR, SZ_ZONES
 
+from ...framework.helpers import ramses_cc_api
 from .accept_gate import SZ_DISABLED, SZ_OWNER, SZ_SKIPPED, root_owner
 from .cc import (
     CC_DOMAIN,
@@ -432,7 +433,7 @@ async def async_bind(
             index = DHW_INDEX if kind == KIND_DHW else packet.raw_payload[:2]
             answers.append(f"{packet.addr1}_{index}")
 
-    stop = coordinator.client.add_msg_handler(on_packet)
+    stop = ramses_cc_api.add_msg_handler(coordinator, on_packet)
     try:
         await hass.services.async_call(
             CC_DOMAIN,
@@ -446,7 +447,8 @@ async def async_bind(
             context=context,
         )
     finally:
-        stop()
+        if stop:
+            stop()
     if not answers:
         raise BindError("It is not known which controller answered. Bind it again.")
     # ramses_rf goes on with the first one too.
@@ -759,7 +761,7 @@ class FakedSensorFeed:
             return
         self._busy = True
         try:
-            schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+            schema = ramses_cc_api.get_schema(coordinator)
             await self._async_remember(schema)
             self._note_missing(coordinator, schema)
             for dev_id, source in list(self.sources.items()):
@@ -773,7 +775,7 @@ class FakedSensorFeed:
         """Keep since when zones are there without the faked sensor they had."""
         now = dt_util.utcnow()
         # Removed on purpose, with the ramses_cc action.
-        removed = getattr(coordinator, "removed_devices", ())
+        removed = ramses_cc_api.get_removed_device_ids(coordinator)
         self._missing = {
             was["id"]: self._missing.get(was["id"], now)
             for was in self.restorable(schema)
@@ -787,7 +789,7 @@ class FakedSensorFeed:
         self, coordinator: CcCoordinator, dev_id: str, source: str
     ) -> None:
         """Send the temperature of one faked sensor, if it is time to."""
-        schema = coordinator.entry.options.get(CONF_SCHEMA) or {}
+        schema = ramses_cc_api.get_schema(coordinator)
         kind = sensor_kind(schema, dev_id)
         # The controller does not know a sensor before it is bound.
         if kind is None or placed_in(schema, dev_id) is None:
@@ -799,7 +801,9 @@ class FakedSensorFeed:
             if not self._is_due(dev_id, value):
                 self._problems.pop(dev_id, None)
                 return
-            entity = coordinator.entities.get(f"{dev_id}-temperature")
+            entity = ramses_cc_api.get_entities(coordinator).get(
+                f"{dev_id}-temperature"
+            )
             if not (entity_id := getattr(entity, "entity_id", None)):
                 raise SourceError("RAMSES RF has no temperature entity for it.")
             await self._hass.services.async_call(

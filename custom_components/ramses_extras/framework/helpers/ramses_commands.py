@@ -9,11 +9,13 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceNotFound
 
+from . import ramses_cc_api
 from .commands.registry import get_command_registry
 from .transport_monitor import get_transport_monitor
 
@@ -374,11 +376,7 @@ class RamsesCommands:
                 return None
 
             # Resolve the HvacVentilator from the gateway's device registry
-            device_registry = getattr(coordinator.client, "device_registry", None)
-            if device_registry is None:
-                return None
-
-            device = getattr(device_registry, "device_by_id", {}).get(
+            device = ramses_cc_api.get_registry_devices(coordinator).get(
                 device_id_formatted
             )
             if device is None:
@@ -445,15 +443,18 @@ class RamsesCommands:
                 return None
 
             # Resolve the HvacVentilator from the gateway's device registry
-            device_registry = getattr(coordinator.client, "device_registry", None)
-            if device_registry is None:
-                return None
-
-            device = getattr(device_registry, "device_by_id", {}).get(
+            device = ramses_cc_api.get_registry_devices(coordinator).get(
                 device_id_formatted
             )
             if device is None:
                 return None
+
+            if set_bypass := ramses_cc_api.api_function("async_set_bypass_position"):
+                await set_bypass(
+                    coordinator, device_id_formatted, mode_name, context=None
+                )
+                get_transport_monitor().notify_command_sent(device_id_formatted)
+                return CommandResult(success=True)
 
             dispatcher = getattr(coordinator.client, "dispatcher", None)
             if dispatcher is None:
@@ -883,56 +884,62 @@ class RamsesCommands:
             if from_id:
                 kwargs["from_id"] = from_id
 
-            # For pooled transports, the placeholder HGI 18:000730 is
-            # patched to the selected child's HGI by PooledTransport
-            # .prepare_command() at send time.  For single-transport
-            # gateways, remap it here as before.
-            if (
-                kwargs["device_id"] == "18:000730"
-                and kwargs.get("from_id", "18:000730") == "18:000730"
-            ):
-                client = coordinator.client
-                engine = getattr(client, "engine", None) or getattr(
-                    client, "_engine", None
-                )
-                transport = (
-                    getattr(engine, "transport", None)
-                    or getattr(engine, "_transport", None)
-                    if engine
-                    else None
-                )
-                # If this is a PooledTransport (public ``children``
-                # snapshot; ``_connected_children`` on older versions),
-                # let it patch the source at send time — don't override
-                # with a single HGI here.
-                if not hasattr(transport, "children") and not hasattr(
-                    transport, "_connected_children"
+            # ramses_cc sends it when it can, else the ramses_rf client does.
+            send_api = ramses_cc_api.api_function("async_send_packet")
+            if send_api is None:
+                # For pooled transports, the placeholder HGI 18:000730 is
+                # patched to the selected child's HGI by PooledTransport
+                # .prepare_command() at send time.  For single-transport
+                # gateways, remap it here as before.
+                if (
+                    kwargs["device_id"] == "18:000730"
+                    and kwargs.get("from_id", "18:000730") == "18:000730"
                 ):
-                    hgi = getattr(client, "hgi", None)
-                    if hgi and hgi.id:
-                        kwargs["device_id"] = hgi.id
+                    client = coordinator.client
+                    engine = getattr(client, "engine", None) or getattr(
+                        client, "_engine", None
+                    )
+                    transport = (
+                        getattr(engine, "transport", None)
+                        or getattr(engine, "_transport", None)
+                        if engine
+                        else None
+                    )
+                    # If this is a PooledTransport (public ``children``
+                    # snapshot; ``_connected_children`` on older versions),
+                    # let it patch the source at send time — don't override
+                    # with a single HGI here.
+                    if not hasattr(transport, "children") and not hasattr(
+                        transport, "_connected_children"
+                    ):
+                        hgi = getattr(client, "hgi", None)
+                        if hgi and hgi.id:
+                            kwargs["device_id"] = hgi.id
 
-            cmd = coordinator.client.create_cmd(**kwargs)
+                cmd = coordinator.client.create_cmd(**kwargs)
 
-            # Use async_send_raw_command (ramses_rf >= 0.60.4, PR 1177) with
-            # fallback to async_send_cmd for older ramses_rf versions.
-            send_fn = getattr(coordinator.client, "async_send_raw_command", None)
-            if send_fn is None:
-                send_fn = getattr(coordinator.client, "async_send_cmd", None)
-            if send_fn is None:
-                _LOGGER.error(
-                    "Cannot send command %s: ramses_rf Gateway has neither "
-                    "async_send_raw_command nor async_send_cmd — "
-                    "please upgrade ramses-rf to >= 0.60.4",
-                    cmd_def["code"],
-                )
-                return False
+                # Use async_send_raw_command (ramses_rf >= 0.60.4, PR 1177) with
+                # fallback to async_send_cmd for older ramses_rf versions.
+                send_fn = getattr(coordinator.client, "async_send_raw_command", None)
+                if send_fn is None:
+                    send_fn = getattr(coordinator.client, "async_send_cmd", None)
+                if send_fn is None:
+                    _LOGGER.error(
+                        "Cannot send command %s: ramses_rf Gateway has neither "
+                        "async_send_raw_command nor async_send_cmd — "
+                        "please upgrade ramses-rf to >= 0.60.4",
+                        cmd_def["code"],
+                    )
+                    return False
+                send = partial(send_fn, cmd)
+            else:
+                send = partial(send_api, coordinator, context=None, **kwargs)
 
             # Handle new timeout behavior in ramses_rf 0.55.6
             # In version 0.55.6, async_send_cmd raises exceptions on timeout
             # instead of silently failing. We need to handle this gracefully.
             try:
-                await send_fn(cmd)
+                await send()
             except Exception as e:
                 # Check if this is a timeout error from the new ramses_rf version
                 # These errors indicate the command was sent but no acknowledgment
@@ -1078,16 +1085,7 @@ class RamsesCommands:
         :return: RamsesCoordinator instance or None if not found
         """
         try:
-            # New approach: iterate config entries via hass.config_entries
-            entries = self.hass.config_entries.async_entries("ramses_cc")
-            for entry in entries:
-                coordinator = getattr(entry, "runtime_data", None)
-                if (
-                    coordinator is not None
-                    and getattr(coordinator, "client", None) is not None
-                ):
-                    return coordinator
-
+            return ramses_cc_api.get_ready_coordinator(self.hass)
         except Exception as e:
             _LOGGER.debug(f"Could not get ramses_cc coordinator: {e}")
 
@@ -1099,15 +1097,9 @@ class RamsesCommands:
         coordinator = await self._get_ramses_cc_coordinator()
         if coordinator is None:
             return None
-        get_device = getattr(coordinator, "get_device", None) or getattr(
-            coordinator, "_get_device", None
-        )
-        if get_device is None:
-            return None
-
         lookup_id = device_id.replace("_", ":")
         try:
-            return get_device(lookup_id)
+            return ramses_cc_api.get_device(coordinator, lookup_id)
         except Exception as err:  # pragma: no cover - defensive
             _LOGGER.debug("Failed to resolve device %s: %s", lookup_id, err)
             return None
@@ -1134,16 +1126,8 @@ class RamsesCommands:
         try:
             # Get the coordinator to access device information
             coordinator = await self._get_ramses_cc_coordinator()
-            get_device = (
-                (
-                    getattr(coordinator, "get_device", None)
-                    or getattr(coordinator, "_get_device", None)
-                )
-                if coordinator
-                else None
-            )
-            if get_device:
-                device = get_device(device_id)
+            if coordinator:
+                device = ramses_cc_api.get_device(coordinator, device_id)
                 if device and hasattr(device, "get_bound_rem"):
                     bound_rem = device.get_bound_rem()
                     if bound_rem:
