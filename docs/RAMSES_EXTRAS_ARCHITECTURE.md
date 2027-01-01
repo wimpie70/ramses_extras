@@ -1692,6 +1692,28 @@ Contract rules:
 module declares the debugger part and tabs; its explorer/analyser modules stay
 feature-owned and are imported lazily only when opened.
 
+Shell-owned topology parts compose through the same parts/pages mechanism as
+feature contributions: one navigation pattern panel-wide, regardless of who
+owns the content. A shell part declares its `pages` like a feature part does;
+the difference is only how a page's content is produced:
+
+- a page can be a **shell-rendered view** — the existing summary renderers
+  such as the heating topology or the ventilation summary;
+- a page can mount **lazy feature elements** — as the detailed fan cards do,
+  where the shell-rendered slots are filled with the live elements of the
+  `ventilation_card` manifest after drawing.
+
+The shell owns the parts row, the pages row, badges, tab state and the
+lazy-mount lifecycle for both kinds. A part with one page does not get a
+second navigation row, whether it is shell-owned or feature-contributed.
+Scoped context that is not a view — the fan picker of the ventilation part —
+stays above the pages and is shared by all of them, and an overlay or
+drill-down such as the fan zoom is not a page either. Since pages are tabs,
+the "open on the page I used last" preference and the browser history work
+across them unchanged. What the shell must not do is hardcode feature
+semantics into those pages: content ownership is irrelevant to the
+composition mechanism.
+
 Feature-owned panel metadata uses the same boundary:
 
 - `panel_settings` declares presentation metadata for the feature's options

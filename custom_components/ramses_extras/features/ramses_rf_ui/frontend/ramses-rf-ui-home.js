@@ -1843,7 +1843,7 @@ const fanCard = (hass, fan, opts = {}) => {
 };
 
 /** Chips to pick one fan, or all of them. */
-const fanPicker = (hass, fans, selected) => {
+export const fanPicker = (hass, fans, selected) => {
   const chip = (id, labelHtml) =>
     `<button class="filter ${selected === id ? "on" : ""}" data-fan="${esc(
       id,
@@ -1885,33 +1885,29 @@ export const renderVentilation = (
   const pick =
     many && fans.some((f) => f.id === selected) ? selected : "all";
   const shown = pick === "all" ? fans : fans.filter((f) => f.id === pick);
-  // The full fan cards inline instead of the summary blocks: no areas
-  // block and no rename in this view; the toggle brings them back. Only
-  // when a detailed ventilation card feature is on, as for the zoom.
-  const cards = Boolean(opts.cardMode && opts.zoomEnabled);
-  const toggle = opts.zoomEnabled
-    ? `<div class="filters fan-view-toggle">${["summary", "cards"]
-        .map(
-          (v) =>
-            `<button class="filter ${(v === "cards") === cards ? "on" : ""}"
-              data-fan-view="${v}">${
-                v === "cards" ? "Fan cards" : "Summary"
-              }</button>`,
-        )
-        .join("")}</div>`
-    : "";
-  const parts = cards
-    ? [
-        `<div class="fan-cards-row">${shown
-          .map(
-            (f) =>
-              `<div class="fan-card-slot" data-fan-slot="${esc(f.id)}"><p class="empty">Loading fan card…</p></div>`,
-          )
-          .join("")}</div>`,
-      ]
-    : shown.map((f) => fanCard(hass, f, opts));
+  const parts = shown.map((f) => fanCard(hass, f, opts));
   if (many) parts.unshift(fanPicker(hass, fans, pick));
-  if (toggle) parts.unshift(toggle);
+  return `<div class="home">${parts.join("")}</div>`;
+};
+
+/**
+ * The Fan cards page of the ventilation part: the live detailed card of
+ * each shown fan in its slot. The panel mounts the elements after drawing;
+ * the picker above is the fan context the pages share.
+ */
+export const ventilationFanCardsPage = (hass, tree, selected = "all") => {
+  const fans = tree?.ventilation ?? [];
+  const many = fans.length > 1;
+  const pick = many && fans.some((f) => f.id === selected) ? selected : "all";
+  const shown = pick === "all" ? fans : fans.filter((f) => f.id === pick);
+  const row = `<div class="fan-cards-row">${shown
+    .map(
+      (f) =>
+        `<div class="fan-card-slot" data-fan-slot="${esc(f.id)}"><p class="empty">Loading fan card…</p></div>`,
+    )
+    .join("")}</div>`;
+  const parts = [row];
+  if (many) parts.unshift(fanPicker(hass, fans, pick));
   return `<div class="home">${parts.join("")}</div>`;
 };
 
@@ -3157,7 +3153,6 @@ export const HOME_STYLE = `
   .fan-zoom-slot { min-height: 100px; }
   .fan-cards-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
   .fan-card-slot { flex: 0 1 620px; min-width: min(620px, 100%); }
-  .fan-view-toggle { margin-bottom: 4px; }
   .air-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 4px 0; }
   .air-row {
     display: flex; justify-content: space-between; align-items: baseline;

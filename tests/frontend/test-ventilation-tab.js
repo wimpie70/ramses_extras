@@ -10,6 +10,7 @@ import '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ram
 import {
   renderVentilation,
   fanZoomView,
+  ventilationFanCardsPage,
 } from '../../custom_components/ramses_extras/features/ramses_rf_ui/frontend/ramses-rf-ui-home.js';
 
 const [FAN, FAN2, REM, CO2] = ['32:155617', '32:200000', '37:168270', '29:099990'];
@@ -175,38 +176,35 @@ describe('renderVentilation', () => {
     expect(stats.textContent).not.toContain('Extras auto');
   });
 
-  test('the view toggle only when the fan card feature is on', () => {
-    expect(
-      render([fan()], { zoomEnabled: true }).querySelector('[data-fan-view="cards"]')
-    ).not.toBeNull();
-    expect(render([fan()], { zoomEnabled: false }).querySelector('[data-fan-view]')).toBeNull();
+  test('no view toggle in the summary: the fan cards are a page of the panel', () => {
+    expect(render([fan()], { zoomEnabled: true }).querySelector('[data-fan-view]')).toBeNull();
+    expect(render([fan()], { zoomEnabled: true }).querySelector('[data-fan-slot]')).toBeNull();
   });
 
-  test('card mode: slots instead of the summary blocks, without areas and rename', () => {
-    const box = render([fan()], { zoomEnabled: true, cardMode: true, editable: true });
+  test('the Fan cards page: slots instead of the summary blocks', () => {
+    const box = document.createElement('div');
+    box.innerHTML = ventilationFanCardsPage(hass, treeOf([fan()]), 'all');
     expect(box.querySelector(`[data-fan-slot="${FAN}"]`)).not.toBeNull();
     expect(box.querySelector('.fan-system')).toBeNull();
-    expect(box.textContent).not.toContain('Areas & control');
-    expect(box.querySelector('[data-rename-device]')).toBeNull();
-    // Summary mode is unchanged.
-    const summary = render([fan()], { zoomEnabled: true, cardMode: false, editable: true });
-    expect(summary.querySelector('.fan-system')).not.toBeNull();
-    expect(summary.querySelector('[data-fan-slot]')).toBeNull();
   });
 
-  test('card mode needs the feature on: summary shows without it', () => {
-    const box = render([fan()], { zoomEnabled: false, cardMode: true });
-    expect(box.querySelector('[data-fan-slot]')).toBeNull();
-    expect(box.querySelector('.fan-system')).not.toBeNull();
-  });
-
-  test('card mode: one slot per fan, all of them in a row', () => {
+  test('the Fan cards page: one slot per fan, all of them in a row', () => {
     const other = fan({ id: '32:999999', schema_name: 'Other fan' });
-    const box = render([fan(), other], { zoomEnabled: true, cardMode: true });
+    const box = document.createElement('div');
+    box.innerHTML = ventilationFanCardsPage(hass, treeOf([fan(), other]), 'all');
     const slots = [...box.querySelectorAll('.fan-cards-row [data-fan-slot]')].map(
       (s) => s.dataset.fanSlot
     );
     expect(slots).toEqual([FAN, '32:999999']);
+  });
+
+  test('the Fan cards page shares the fan picker of the summary', () => {
+    const other = fan({ id: '32:999999', schema_name: 'Other fan' });
+    const box = document.createElement('div');
+    box.innerHTML = ventilationFanCardsPage(hass, treeOf([fan(), other]), '32:999999');
+    expect(box.querySelectorAll('[data-fan]')).toHaveLength(3);
+    const slots = [...box.querySelectorAll('[data-fan-slot]')].map((s) => s.dataset.fanSlot);
+    expect(slots).toEqual(['32:999999']);
   });
 
   test('the airflow block shows the temperatures, humidity and bypass', () => {
@@ -576,21 +574,30 @@ describe('panel fan-cards view', () => {
     jest.restoreAllMocks();
   });
 
-  test('the toggle switches to slots and back, and survives in localStorage', async () => {
-    const { panel, root } = panelWith('ventilation', treeOf([fan()]));
-    expect(panel._fanCardsMode).toBe(false);
-    root.querySelector('[data-fan-view="cards"]').click();
+  test('the Fan cards page is a page of the ventilation part in the nav row', async () => {
+    const { root } = panelWith('ventilation', treeOf([fan()]));
+    const buttons = [...root.querySelectorAll('nav:not(.parts) [data-tab]')];
+    expect(buttons.map((b) => b.dataset.tab)).toEqual(['ventilation', 'ventilation-cards']);
+    expect(buttons[0].textContent).toContain('Summary');
+    expect(buttons[1].textContent).toContain('Fan cards');
+  });
+
+  test('no Fan cards page when the fan card feature is off', async () => {
+    const tree = treeOf([fan()]);
+    delete tree.ventilation_card;
+    const { root } = panelWith('ventilation', tree);
+    expect(root.querySelector('[data-tab="ventilation-cards"]')).toBeNull();
+  });
+
+  test('the Fan cards page shows slots; the summary keeps its blocks', async () => {
+    const { root } = panelWith('ventilation-cards', treeOf([fan()]));
     await Promise.resolve();
-    expect(panel._fanCardsMode).toBe(true);
-    expect(localStorage.getItem('ramses_cc.fanCards')).toBe('1');
     expect(root.querySelector(`[data-fan-slot="${FAN}"]`)).not.toBeNull();
     expect(root.querySelector('.fan-system')).toBeNull();
 
-    root.querySelector('[data-fan-view="summary"]').click();
-    await Promise.resolve();
-    expect(panel._fanCardsMode).toBe(false);
-    expect(root.querySelector('.fan-system')).not.toBeNull();
-    expect(localStorage.getItem('ramses_cc.fanCards')).toBe('0');
+    const summary = panelWith('ventilation', treeOf([fan()]));
+    expect(summary.root.querySelector('.fan-system')).not.toBeNull();
+    expect(summary.root.querySelector('[data-fan-slot]')).toBeNull();
   });
 
   test('the element and module come from the feature-owned manifest', async () => {
@@ -601,9 +608,7 @@ describe('panel fan-cards view', () => {
         module: 'test-fan-card.js',
       },
     });
-    const { panel, root } = panelWith('ventilation', tree);
-    panel._fanCardsMode = true;
-    panel._render();
+    const { root } = panelWith('ventilation-cards', tree);
     await Promise.resolve();
     const card = root.querySelector(`[data-fan-slot="${FAN}"] test-fan-card`);
     expect(card).not.toBeNull();
@@ -611,9 +616,7 @@ describe('panel fan-cards view', () => {
   });
 
   test('a live hvac-fan-card is mounted in the slot, with config and hass', async () => {
-    const { panel, root } = panelWith('ventilation', treeOf([fan()]));
-    panel._fanCardsMode = true;
-    panel._render();
+    const { panel, root } = panelWith('ventilation-cards', treeOf([fan()]));
     await Promise.resolve();
     const card = root.querySelector(`[data-fan-slot="${FAN}"] hvac-fan-card`);
     expect(card).not.toBeNull();
@@ -622,9 +625,7 @@ describe('panel fan-cards view', () => {
   });
 
   test('the card element survives a redraw: moved, not replaced', async () => {
-    const { panel, root } = panelWith('ventilation', treeOf([fan()]));
-    panel._fanCardsMode = true;
-    panel._render();
+    const { panel, root } = panelWith('ventilation-cards', treeOf([fan()]));
     await Promise.resolve();
     const before = root.querySelector(`[data-fan-slot="${FAN}"] hvac-fan-card`);
     panel._render();
@@ -634,9 +635,7 @@ describe('panel fan-cards view', () => {
   });
 
   test('a fan that leaves the tree lets its card go', async () => {
-    const { panel, root } = panelWith('ventilation', treeOf([fan()]));
-    panel._fanCardsMode = true;
-    panel._render();
+    const { panel, root } = panelWith('ventilation-cards', treeOf([fan()]));
     await Promise.resolve();
     expect(panel._fanCardEls[FAN]).not.toBeUndefined();
     panel._tree = treeOf([]);

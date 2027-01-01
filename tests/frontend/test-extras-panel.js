@@ -2687,6 +2687,22 @@ describe('The page it opens on', () => {
     expect(boxes().length).toBe(3);
   });
 
+  test('a page of a shell part, like the fan cards, counts as well', async () => {
+    tree.ventilation_card = {
+      feature_id: 'hvac_fan_card',
+      element: 'hvac-fan-card',
+      module: 'hvac-fan-card.js',
+    };
+    await open();
+    await pick(LAST);
+    await click($('.parts [data-tab="ventilation"]'));
+    await click($('nav:not(.parts) [data-tab="ventilation-cards"]'));
+    expect(window.history.state.ramsesRfUiTab).toBe('ventilation-cards');
+    await open();
+    expect(window.history.state.ramsesRfUiTab).toBe('ventilation-cards');
+    expect(words($('nav:not(.parts) .on'))).toBe('Fan cards');
+  });
+
   test('the overview is a page too', async () => {
     await open();
     await click(box('Ventilation'));
