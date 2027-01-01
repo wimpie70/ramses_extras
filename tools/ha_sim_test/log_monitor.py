@@ -124,6 +124,12 @@ EXPECTED_WARNINGS: list[str] = [
     # subsequent 0404 schedule fragments, so the background fetch times out.
     ":0404:",
     "(schedule): Fragment",
+    # R133: the issue-1241 cancel trigger is a get_zone_schedule call that
+    # deliberately times out (simulator echo disabled), so HA logs the
+    # service failure as an ERROR — the recipe asserts on that very timeout,
+    # meaning the ERROR is the intended outcome.  Since the ScheduleEmulator
+    # seeds default schedules, no other recipe should ever produce it.
+    "Failed to obtain schedule within 15 secs",
     # ramses_cc: zone name mismatch (expected in R76 — issue 947)
     "name mismatches between schema and controller",
     # ramses_cc: bound device not found during early init (FAN not yet active)

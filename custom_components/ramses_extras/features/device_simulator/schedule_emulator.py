@@ -14,11 +14,19 @@ Emulates how a real evohome controller handles schedule fragment writes:
   reject records packed with ``00`` there
   (see https://github.com/ramses-rf/ramses_cc/issues/1427);
 - accepted schedules are stored and served back on subsequent RQ reads.
+
+Reads for a zone with no written schedule are answered with a generated
+valid default (per-zone varied setpoints, seeded lazily on first read):
+real controllers always have a schedule for an existing zone, and the
+heating-control schedule UI reads before anything was ever written.
+``ScheduleEmulator.seed_defaults = False`` disables this for tests that
+need the no-schedule behaviour.
 """
 
 from __future__ import annotations
 
 import logging
+import struct
 import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -35,6 +43,54 @@ _PREFIX_DHW: Final[bytes] = b"\x23\x00\x08"
 #: record-type flag values at byte 0 of a switchpoint record
 _FLAG_ZONE: Final[int] = 0x00
 _FLAG_DHW: Final[int] = 0x01
+#: binary layout of one compressed switchpoint record (little-endian):
+#: flag, zone/domain index, day-of-week, time-of-day mins, setpoint/state,
+#: trailer — interleaved with padding, 20 bytes in total
+_RECORD_STRUCT: Final[str] = "<BxxxBxxxBxxxHxxHH"
+#: maximum data bytes per fragment, matching ramses_rf's writer
+#: (``FRAGMENT_HEX_LENGTH`` of 82 hex characters)
+_FRAG_DATA_SIZE: Final[int] = 41
+#: zone/domain index byte real controllers use in DHW schedule records
+_DHW_ZONE_BYTE: Final[int] = 0xFA
+
+
+def _build_default_schedule(zone_idx: int, is_dhw: bool) -> list[bytes]:
+    """Build a deterministic valid schedule as a list of fragment chunks.
+
+    Real controllers always have a schedule for an existing zone, so reads
+    must answer with valid fragments even when nothing was written this
+    session.  Setpoints vary slightly per zone index so zones are visibly
+    distinct in the UI.
+
+    :param zone_idx: Zone index byte from the read request.
+    :param is_dhw: True for a DHW (``230008``) schedule.
+    :return: Compressed blob split into fragment data chunks.
+    """
+    records = bytearray()
+    if is_dhw:
+        for dow in range(1, 8):
+            for mins, enabled in ((360, 1), (1320, 0)):  # on 06:00, off 22:00
+                records += struct.pack(
+                    _RECORD_STRUCT, _FLAG_DHW, _DHW_ZONE_BYTE, dow, mins, enabled, 0
+                )
+    else:
+        comfort = 2000 + (zone_idx % 4) * 50  # 20.0-21.5 C, centi-degrees
+        setback = 1500 + (zone_idx % 4) * 50  # 15.0-16.5 C
+        boost = comfort + 100  # evening boost 1 C above comfort
+        times: tuple[tuple[int, int], ...]
+        for dow in range(1, 8):
+            if dow <= 5:  # weekdays
+                times = ((390, comfort), (480, setback), (1020, boost), (1350, setback))
+            else:  # weekend
+                times = ((450, comfort), (1380, setback))
+            for mins, setpoint in times:
+                records += struct.pack(
+                    _RECORD_STRUCT, _FLAG_ZONE, zone_idx, dow, mins, setpoint, 0
+                )
+    compressor = zlib.compressobj(9, zlib.DEFLATED, 14)
+    blob = compressor.compress(bytes(records)) + compressor.flush()
+    return [blob[i : i + _FRAG_DATA_SIZE] for i in range(0, len(blob), _FRAG_DATA_SIZE)]
+
 
 SendFrameT = Callable[[str], Awaitable[None]]
 
@@ -113,6 +169,10 @@ class ScheduleEmulator:
         self._writes: dict[tuple[str, int], dict[int, bytes]] = {}
         # accepted schedules: (ctl, zone_idx) -> list of fragment data chunks
         self._schedules: dict[tuple[str, int], list[bytes]] = {}
+        # When True (default), reads for a zone with no written schedule are
+        # answered with a generated valid default — real controllers always
+        # have a schedule for an existing zone.  Tests can disable this.
+        self.seed_defaults = True
 
     async def handle_write(self, parsed: dict[str, str]) -> bool:
         """Handle an inbound W 0404 frame.
@@ -205,7 +265,20 @@ class ScheduleEmulator:
         frag = _parse_fragment(parsed.get("payload") or "")
         if frag is None:
             return None
-        stored = self._schedules.get((parsed["dst"], frag.zone_idx))
+        key = (parsed["dst"], frag.zone_idx)
+        stored = self._schedules.get(key)
+        if stored is None and self.seed_defaults:
+            stored = _build_default_schedule(
+                frag.zone_idx, is_dhw=frag.prefix == _PREFIX_DHW
+            )
+            self._schedules[key] = stored
+            _LOGGER.debug(
+                "ScheduleEmulator: seeded default schedule for %s zone %02X "
+                "(%d fragment(s))",
+                parsed["dst"],
+                frag.zone_idx,
+                len(stored),
+            )
         if stored is None:
             return None
 
