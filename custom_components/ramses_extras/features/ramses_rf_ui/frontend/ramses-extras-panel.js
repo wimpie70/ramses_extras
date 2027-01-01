@@ -50,9 +50,11 @@ const {
   missingCount,
   perRowSwitch,
   readings,
+  fanZoomView,
   renderHome,
   renderVentilation,
   statesOf,
+  ventilationFanCardsPage,
   systemName,
   zoneNameNow,
 } = await load("ramses-rf-ui-home.js");
@@ -857,20 +859,71 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
     return this._featureParts().find((part) => part.tabs.includes(tab));
   }
 
-  /** The parts that are shown, each with its tabs. */
+  /** The parts that are shown, each with its pages and tabs. */
   _parts() {
     const tabs = super._visibleTabs();
     // The devices come first: they are of all components, and always there.
+    // Shell parts declare their pages like feature parts do; one page of a
+    // shell part is a shell-rendered view rather than a slotted element.
+    const shellPage = (id, name) => ({ id, name });
     const parts = [
-      { id: "overview", tabs: ["overview"] },
-      { id: "devices", tabs: ["devices"] },
+      {
+        id: "overview",
+        pages: [shellPage("overview", "Overview")],
+        tabs: ["overview"],
+      },
+      {
+        id: "devices",
+        pages: [shellPage("devices", "Devices")],
+        tabs: ["devices"],
+      },
     ];
-    if (tabs.includes("home")) parts.push({ id: "heating", tabs: ["home"] });
+    if (tabs.includes("home"))
+      parts.push({
+        id: "heating",
+        pages: [shellPage("home", "Heating")],
+        tabs: ["home"],
+      });
     if (tabs.includes("ventilation"))
-      parts.push({ id: "ventilation", tabs: ["ventilation"] });
-    if (this._small) parts.push({ id: "gateways", tabs: ["gateways"] });
+      parts.push({
+        id: "ventilation",
+        pages: this._ventilationPages(),
+        tabs: this._ventilationPages().map(({ id }) => id),
+      });
+    if (this._small)
+      parts.push({
+        id: "gateways",
+        pages: [shellPage("gateways", "Gateways")],
+        tabs: ["gateways"],
+      });
     parts.push(...this._featureParts());
     return parts.map((part) => ({ ...PARTS[part.id], ...part }));
+  }
+
+  /**
+   * The pages of the ventilation part: the shell-rendered summary, and the
+   * fan cards when a detailed ventilation card feature is enabled. The fan
+   * picker is shared scoped context above the pages, not a view of its own.
+   */
+  _ventilationPages() {
+    const pages = [{ id: "ventilation", name: "Summary" }];
+    if (this._tree?.ventilation_card)
+      pages.push({ id: "ventilation-cards", name: "Fan cards" });
+    return pages;
+  }
+
+  /**
+   * The Fan cards page: the detailed card of each shown fan. The zoom is a
+   * drill-down over the part, not a page: inline instead of the cards on a
+   * narrow view, an overlay on a wide one.
+   */
+  _ventilationCardsBody() {
+    const zoomed = this._zoomedFan();
+    if (zoomed && this._narrow) return fanZoomView(this._hass, zoomed, { narrow: true });
+    return (
+      ventilationFanCardsPage(this._hass, this._tree, this._fan) +
+      (zoomed ? fanZoomView(this._hass, zoomed) : "")
+    );
   }
 
   /** The part that is open, or undefined in the settings. */
@@ -1174,11 +1227,12 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
             }${this._partBadges(part)}</button>`,
           )
           .join("")}</nav>`;
-    if (open?.contribution) return parts + this._contributionTabs(open);
+    if (open) return parts + this._partTabs(open);
     return parts;
   }
 
-  _contributionTabs(part) {
+  /** The pages row of the open part, whatever owner its content has. */
+  _partTabs(part) {
     // One page is already represented by the part itself.
     if ((part.pages ?? []).length === 1) return "";
     return `<nav>${(part.pages ?? [])
@@ -1253,6 +1307,8 @@ class RamsesExtrasPanel extends RamsesRfUiPanel {
   _ownPage(notes) {
     if (this._tab === "overview") return notes + this._overviewPage();
     if (this._tab === "gateways") return notes + this._gatewayPage();
+    if (this._tab === "ventilation-cards")
+      return notes + this._ventilationCardsBody();
     if (this._contributionPage(this._tab))
       return '<div id="feature-slot"><p class="empty">Loading…</p></div>';
     if (!this._tabsSettled && !this._visibleTabs().includes(this._tab))

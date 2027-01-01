@@ -1824,9 +1824,6 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._fanCardEls = {};
     // Also show what ramses_rf has learned and the schema lacks.
     this._learned = localStorage.getItem(`${DOMAIN}.learned`) === "1";
-    // The Ventilation tab can show the full fan cards instead of the
-    // summary blocks; the choice survives like the other view options.
-    this._fanCardsMode = localStorage.getItem(`${DOMAIN}.fanCards`) === "1";
     // Zones per row on a phone-width view: 2 unless set to 1.
     this._phoneColumns =
       localStorage.getItem(`${DOMAIN}.phone_columns`) === "1" ? 1 : 2;
@@ -4197,7 +4194,6 @@ export class RamsesRfUiPanel extends HTMLElement {
         {
           editable: Boolean(this._hass?.user?.is_admin),
           zoomEnabled: Boolean(this._tree?.ventilation_card),
-          cardMode: this._fanCardsMode,
           phoneColumns: this._phoneColumns,
         },
       ) + (zoomed ? fanZoomView(this._hass, zoomed) : "")
@@ -4359,12 +4355,11 @@ export class RamsesRfUiPanel extends HTMLElement {
 
     // The zoomed fan card is moved into the drawn slot, not replaced.
     if (this._zoomFan) this._mountZoomCard();
-    if (this._tab === "ventilation") this._mountInlineFanCards();
+    if (this._tab === "ventilation-cards") this._mountInlineFanCards();
     this._pruneFanCards();
     const ventilationCard = this._ventilationCard();
     if (
-      this._tab === "ventilation" &&
-      this._fanCardsMode &&
+      this._tab === "ventilation-cards" &&
       ventilationCard &&
       !customElements.get(ventilationCard.element)
     )
@@ -4510,18 +4505,6 @@ export class RamsesRfUiPanel extends HTMLElement {
         this._fan = b.dataset.fan;
         localStorage.setItem(`${DOMAIN}.fan`, this._fan);
         this._render();
-      }),
-    );
-    root.querySelectorAll("[data-fan-view]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const cards = b.dataset.fanView === "cards";
-        if (cards === this._fanCardsMode) return;
-        this._fanCardsMode = cards;
-        localStorage.setItem(`${DOMAIN}.fanCards`, cards ? "1" : "0");
-        this._render();
-        // The slots show their loading note until the module is in.
-        if (cards)
-          this._loadFanCardModule().then(() => this._mountInlineFanCards());
       }),
     );
     root.querySelectorAll("[data-zoom-fan]").forEach((b) =>
