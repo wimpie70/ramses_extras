@@ -14,6 +14,19 @@ Follows the feature config flow contract: exposes
 ``async_step_floorplan_helper_config(flow, user_input)`` which the main
 options flow delegates to once ``_selected_feature`` is set.
 
+This step deliberately stays a feature-owned options-flow form rather than
+moving to declarative settings rows (decision of issue 469, item 4):
+
+- Declarative ``Setting`` values are flat top-level config-entry options,
+  while floorplan options are a nested feature section; supporting that in
+  the settings machinery is an architectural change beyond one select.
+- The step's main value is the orientation text above the field, which
+  declarative sections cannot describe — migrating the row would drop it.
+- There is no duplication to drift: this select exists exactly once.
+
+Revisit when the settings machinery grows feature-scoped storage and
+section descriptions.
+
 :platform: Home Assistant
 :feature: Floorplan Helper
 """

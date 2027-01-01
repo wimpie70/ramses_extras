@@ -938,6 +938,7 @@ export class RamsesFanConfiguration extends HTMLElement {
   }
 
   _renderControlLinks() {
+    if (this._activeGroup() !== "controls") return "";
     if (!this._selectedFan()) return "";
     return `<div class="controls control-links">
       <span>Controls:</span>

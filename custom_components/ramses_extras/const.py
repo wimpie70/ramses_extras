@@ -131,7 +131,8 @@ AVAILABLE_FEATURES: dict[str, dict[str, Any]] = {
         "handler": "handle_hvac_ventilator",
         "default_enabled": False,
         "allowed_device_slugs": ["FAN"],
-        "has_device_config": True,
+        # A dashboard card only: it is on for every fan once the feature is.
+        "has_device_config": False,
     },
     "hello_world": {
         "name": "Hello World Switch Card",
