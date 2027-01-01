@@ -658,7 +658,6 @@ async def test_groups_of_the_features() -> None:
             "Ventilation",
             [
                 "feature_sensor_control",
-                "feature_hvac_fan_card",
                 "feature_humidity_control",
                 "feature_temp_control",
                 "feature_co2_control",

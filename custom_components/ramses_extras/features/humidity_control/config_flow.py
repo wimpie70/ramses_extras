@@ -24,6 +24,13 @@ from homeassistant.helpers import selector
 
 from ...const import AVAILABLE_FEATURES
 from ...framework.helpers.config.migration import get_migrated_feature_section
+from ...framework.helpers.config.settings import (
+    device_form_defaults,
+    device_form_fields,
+    device_form_values,
+    persist_device_settings,
+)
+from .settings import SECTION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,60 +69,16 @@ def _get_device_settings_defaults(flow: Any, device_id: str) -> dict[str, Any]:
                         deprecated = indoor_hum
                         break
 
-    def _spike(key: str, fallback: Any) -> Any:
-        if key in device_cfg:
-            return device_cfg[key]
-        return deprecated.get(key, fallback)
-
-    return {
-        "overrun_minutes": float(device_cfg.get("overrun_minutes", 0)),
-        "overrun_speed": str(device_cfg.get("overrun_speed", "medium")),
-        "spike_enabled": bool(_spike("spike_enabled", False)),
-        "spike_rise_percent": float(_spike("spike_rise_percent", 10.0)),
-        "spike_window_minutes": int(_spike("spike_window_minutes", 5)),
-        "spike_ignore_outdoor": bool(_spike("spike_ignore_outdoor", False)),
-    }
+    return device_form_defaults(SECTION, device_cfg, fallback=deprecated)
 
 
 def _persist_overrun_settings(
     flow: Any, device_id: str, settings: dict[str, Any]
 ) -> None:
     """Write overrun settings to the same keys the entities use."""
-    config_entry = flow._config_entry
-    options = dict(config_entry.options)
-    dev_key = _device_key(device_id)
-
-    # Legacy store
-    legacy_section = options.get("humidity_control")
-    legacy_section = legacy_section if isinstance(legacy_section, dict) else {}
-    legacy_section = dict(legacy_section)
-    legacy_device = legacy_section.get(dev_key)
-    legacy_device = legacy_device if isinstance(legacy_device, dict) else {}
-    legacy_device = dict(legacy_device)
-    legacy_device.update(settings)
-    legacy_section[dev_key] = legacy_device
-    options["humidity_control"] = legacy_section
-
-    # Canonical store
-    root = options.get("ramses_extras")
-    root = root if isinstance(root, dict) else {}
-    root = dict(root)
-    features = root.get("features")
-    features = features if isinstance(features, dict) else {}
-    features = dict(features)
-    canonical = features.get("humidity_control")
-    canonical = canonical if isinstance(canonical, dict) else {}
-    canonical = dict(canonical)
-    canonical_device = canonical.get(dev_key)
-    canonical_device = canonical_device if isinstance(canonical_device, dict) else {}
-    canonical_device = dict(canonical_device)
-    canonical_device.update(settings)
-    canonical[dev_key] = canonical_device
-    features["humidity_control"] = canonical
-    root["features"] = features
-    options["ramses_extras"] = root
-
-    flow.hass.config_entries.async_update_entry(config_entry, options=options)
+    persist_device_settings(
+        flow.hass, flow._config_entry, "humidity_control", device_id, settings
+    )
 
     refresh = getattr(flow, "_refresh_config_entry", None)
     if callable(refresh):
@@ -258,21 +221,7 @@ async def async_step_humidity_control_config(
             enabled_now.discard(device_id)
         helper.set_enabled_devices_for_feature(feature_id, sorted(enabled_now))
 
-        settings: dict[str, Any] = {}
-        if user_input.get("overrun_minutes") is not None:
-            settings["overrun_minutes"] = float(user_input["overrun_minutes"])
-        if user_input.get("overrun_speed") is not None:
-            settings["overrun_speed"] = str(user_input["overrun_speed"])
-        settings["spike_enabled"] = bool(user_input.get("spike_enabled", False))
-        settings["spike_rise_percent"] = float(
-            user_input.get("spike_rise_percent") or 10.0
-        )
-        settings["spike_window_minutes"] = int(
-            user_input.get("spike_window_minutes") or 5
-        )
-        settings["spike_ignore_outdoor"] = bool(
-            user_input.get("spike_ignore_outdoor", False)
-        )
+        settings = device_form_values(SECTION, user_input)
         if settings:
             _persist_overrun_settings(flow, device_id, settings)
 
@@ -283,59 +232,8 @@ async def async_step_humidity_control_config(
 
     defaults = _get_device_settings_defaults(flow, device_id)
     is_enabled = device_id in _enabled_fans()
-    schema = probatio.Schema(
-        {
-            probatio.Required("enabled", default=is_enabled): bool,
-            probatio.Required(
-                "overrun_minutes", default=defaults["overrun_minutes"]
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0,
-                    max=120,
-                    step=1,
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement="min",
-                )
-            ),
-            probatio.Required(
-                "overrun_speed", default=defaults["overrun_speed"]
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value="low", label="Low"),
-                        selector.SelectOptionDict(value="medium", label="Medium"),
-                    ],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            probatio.Required("spike_enabled", default=defaults["spike_enabled"]): bool,
-            probatio.Required(
-                "spike_rise_percent", default=defaults["spike_rise_percent"]
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=1,
-                    max=50,
-                    step=0.5,
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement="%",
-                )
-            ),
-            probatio.Required(
-                "spike_window_minutes", default=defaults["spike_window_minutes"]
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=1,
-                    max=60,
-                    step=1,
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement="min",
-                )
-            ),
-            probatio.Required(
-                "spike_ignore_outdoor", default=defaults["spike_ignore_outdoor"]
-            ): bool,
-        }
-    )
+    schema = probatio.Schema(device_form_fields(SECTION, defaults, is_enabled))
+
     info_text = f"💧 **{feature_name}** — `{label}`\n\n"
     info_text += (
         "Humidity control settings for this fan. The overrun values are "

@@ -2,8 +2,6 @@
 
 from typing import Any
 
-from ...framework.helpers.config.settings import Contribution, Section
-
 DOMAIN = "hvac_fan_card"
 
 # Feature identification
@@ -68,17 +66,6 @@ FEATURE_DEFINITION = {
     "number_configs": HVAC_FAN_CARD_NUMBER_CONFIGS,
     "boolean_configs": HVAC_FAN_CARD_BOOLEAN_CONFIGS,
     "device_entity_mapping": HVAC_FAN_CARD_DEVICE_ENTITY_MAPPING,
-    "settings_contribution": Contribution(
-        sections=(
-            Section(step_id="feature_hvac_fan_card", group="ventilation", order=20),
-        ),
-    ),
-    "panel_settings": {
-        "icon": (
-            "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14v-4"
-            "M8.5 7a5 5 0 0 1 7 0M6 4.5a8.5 8.5 0 0 1 12 0"
-        ),
-    },
     "panel_example": {
         "module": "panel-example.js",
         "order": 20,

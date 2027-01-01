@@ -128,6 +128,12 @@ FEATURE_DEFINITION = {
     "settings_contribution": Contribution(
         sections=(Section(step_id="feature_hello_world", group="other", order=20),),
     ),
+    "panel_settings": {
+        "icon": (
+            "M12 3a6 6 0 0 0-3.3 11c.7.6 1.3 1.5 1.3 2.5V17h4v-.5"
+            "c0-1 .6-1.9 1.3-2.5A6 6 0 0 0 12 3zM10 19h4M10.5 21h3"
+        ),
+    },
     "panel_example": {
         "module": "panel-example.js",
         "order": 110,

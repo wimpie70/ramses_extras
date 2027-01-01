@@ -317,31 +317,6 @@ async def test_feature_config_step(mock_hass, mock_config_entry):
             assert "description_placeholders" in call_args[1]
 
 
-async def test_hvac_fan_card_step_info_only(mock_hass, mock_config_entry):
-    """HVAC fan card step should show info-only form with empty schema."""
-
-    mock_config_entry.data = {"enabled_features": {"hvac_fan_card": True}}
-
-    with patch.object(
-        RamsesExtrasOptionsFlowHandler,
-        "async_show_form",
-    ) as mock_show_form:
-        mock_show_form.return_value = {"type": "form", "step_id": "feature_config"}
-
-        handler = RamsesExtrasOptionsFlowHandler(mock_config_entry)
-        handler.hass = mock_hass
-
-        await handler.async_step_feature_hvac_fan_card()
-
-        mock_show_form.assert_called_once()
-        call_args = mock_show_form.call_args
-        if call_args and len(call_args[0]) > 0:
-            assert call_args[0][0] == "feature_config"
-            schema = call_args[1].get("data_schema")
-            assert schema is not None
-            assert schema.schema == {}
-
-
 async def test_device_selection_step(mock_hass, mock_config_entry):
     """Test device selection step."""
     # Set up mock config_entry with data attribute

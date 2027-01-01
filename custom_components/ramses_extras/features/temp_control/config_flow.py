@@ -20,6 +20,13 @@ from homeassistant.helpers import selector
 
 from ...const import AVAILABLE_FEATURES
 from ...framework.helpers.config.migration import get_per_device_settings
+from ...framework.helpers.config.settings import (
+    device_form_defaults,
+    device_form_fields,
+    device_form_values,
+    persist_device_settings,
+)
+from .settings import SECTION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,70 +42,16 @@ def _get_device_settings_defaults(flow: Any, device_id: str) -> dict[str, Any]:
     merged.update(options)
 
     device_cfg = get_per_device_settings(merged, "temp_control", device_id)
-
-    return {
-        "comfort_delta_activate": float(device_cfg.get("comfort_delta_activate", 1.0)),
-        "comfort_delta_deactivate": float(
-            device_cfg.get("comfort_delta_deactivate", 0.5)
-        ),
-        "cooling_delta_activate": float(device_cfg.get("cooling_delta_activate", 1.0)),
-        "cooling_delta_deactivate": float(
-            device_cfg.get("cooling_delta_deactivate", 0.5)
-        ),
-        "min_outdoor_temp": float(device_cfg.get("min_outdoor_temp", 10.0)),
-        "min_bypass_mode_interval_seconds": int(
-            device_cfg.get("min_bypass_mode_interval_seconds", 180)
-        ),
-        "default_desired_speed": str(device_cfg.get("default_desired_speed", "high")),
-        "dewpoint_guard_enabled": bool(device_cfg.get("dewpoint_guard_enabled", False)),
-        "dewpoint_margin_c": float(device_cfg.get("dewpoint_margin_c", 1.0)),
-        "supply_cooler_delta_activate": float(
-            device_cfg.get("supply_cooler_delta_activate", 1.0)
-        ),
-        "supply_cooler_delta_deactivate": float(
-            device_cfg.get("supply_cooler_delta_deactivate", 0.5)
-        ),
-        "min_supply_temp": float(device_cfg.get("min_supply_temp", 10.0)),
-    }
+    return device_form_defaults(SECTION, device_cfg)
 
 
 def _persist_temp_control_settings(
     flow: Any, device_id: str, settings: dict[str, Any]
 ) -> None:
     """Persist per-device temp control settings to config entry options."""
-    config_entry = flow._config_entry
-    options = dict(config_entry.options)
-    dev_key = device_id.replace(":", "_")
-
-    # Legacy store
-    legacy_section = options.get("temp_control")
-    legacy_section = legacy_section if isinstance(legacy_section, dict) else {}
-    legacy_section = dict(legacy_section)
-    legacy_dev = legacy_section.get(dev_key)
-    legacy_dev = dict(legacy_dev) if isinstance(legacy_dev, dict) else {}
-    legacy_dev.update(settings)
-    legacy_section[dev_key] = legacy_dev
-    options["temp_control"] = legacy_section
-
-    # Canonical store
-    root = options.get("ramses_extras")
-    root = root if isinstance(root, dict) else {}
-    root = dict(root)
-    features = root.get("features")
-    features = features if isinstance(features, dict) else {}
-    features = dict(features)
-    canonical = features.get("temp_control")
-    canonical = canonical if isinstance(canonical, dict) else {}
-    canonical = dict(canonical)
-    canonical_dev = canonical.get(dev_key)
-    canonical_dev = dict(canonical_dev) if isinstance(canonical_dev, dict) else {}
-    canonical_dev.update(settings)
-    canonical[dev_key] = canonical_dev
-    features["temp_control"] = canonical
-    root["features"] = features
-    options["ramses_extras"] = root
-
-    flow.hass.config_entries.async_update_entry(config_entry, options=options)
+    persist_device_settings(
+        flow.hass, flow._config_entry, "temp_control", device_id, settings
+    )
 
     refresh = getattr(flow, "_refresh_config_entry", None)
     if callable(refresh):
@@ -233,30 +186,7 @@ async def async_step_temp_control_config(
             enabled_now.discard(device_id)
         helper.set_enabled_devices_for_feature(feature_id, sorted(enabled_now))
 
-        settings: dict[str, Any] = {
-            key: float(user_input[key])
-            for key in (
-                "comfort_delta_activate",
-                "comfort_delta_deactivate",
-                "cooling_delta_activate",
-                "cooling_delta_deactivate",
-                "min_outdoor_temp",
-                "dewpoint_margin_c",
-                "supply_cooler_delta_activate",
-                "supply_cooler_delta_deactivate",
-                "min_supply_temp",
-            )
-            if user_input.get(key) is not None
-        }
-        if user_input.get("min_bypass_mode_interval_seconds") is not None:
-            settings["min_bypass_mode_interval_seconds"] = int(
-                user_input["min_bypass_mode_interval_seconds"]
-            )
-        if user_input.get("default_desired_speed") is not None:
-            settings["default_desired_speed"] = str(user_input["default_desired_speed"])
-        settings["dewpoint_guard_enabled"] = bool(
-            user_input.get("dewpoint_guard_enabled", False)
-        )
+        settings = device_form_values(SECTION, user_input)
         _persist_temp_control_settings(flow, device_id, settings)
 
         if len(fan_ids) > 1:
@@ -265,62 +195,7 @@ async def async_step_temp_control_config(
         return await _finish()
 
     is_enabled = device_id in _enabled_fans()
-    schema = probatio.Schema(
-        {
-            probatio.Required("enabled", default=is_enabled): bool,
-            probatio.Required(
-                "comfort_delta_activate", default=defaults["comfort_delta_activate"]
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "comfort_delta_deactivate", default=defaults["comfort_delta_deactivate"]
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "cooling_delta_activate",
-                default=defaults["cooling_delta_activate"],
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "cooling_delta_deactivate",
-                default=defaults["cooling_delta_deactivate"],
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "min_outdoor_temp", default=defaults["min_outdoor_temp"]
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "min_bypass_mode_interval_seconds",
-                default=defaults["min_bypass_mode_interval_seconds"],
-            ): probatio.Coerce(int),
-            probatio.Required(
-                "default_desired_speed",
-                default=defaults["default_desired_speed"],
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value="low", label="Low"),
-                        selector.SelectOptionDict(value="medium", label="Medium"),
-                        selector.SelectOptionDict(value="high", label="High"),
-                    ],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            probatio.Required(
-                "dewpoint_guard_enabled", default=defaults["dewpoint_guard_enabled"]
-            ): bool,
-            probatio.Required(
-                "dewpoint_margin_c", default=defaults["dewpoint_margin_c"]
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "supply_cooler_delta_activate",
-                default=defaults["supply_cooler_delta_activate"],
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "supply_cooler_delta_deactivate",
-                default=defaults["supply_cooler_delta_deactivate"],
-            ): probatio.Coerce(float),
-            probatio.Required(
-                "min_supply_temp", default=defaults["min_supply_temp"]
-            ): probatio.Coerce(float),
-        }
-    )
+    schema = probatio.Schema(device_form_fields(SECTION, defaults, is_enabled))
 
     info_text = f"🌡️ **{feature_name}** — `{label}`\n\n"
     info_text += (
