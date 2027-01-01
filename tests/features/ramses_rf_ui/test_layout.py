@@ -528,3 +528,91 @@ def test_the_hint_keeps_the_controller_of_the_origin() -> None:
     change = {"field": "zone", "from": f"{CTL_A}_03", "to": f"{CTL_B}_03"}
     assert layout._changes_of(VALVE, _under(CTL_B)) == [change]
     assert layout._changes_of(VALVE, out) == [{**change, "to": None}]
+
+
+async def test_stale_scan_evidence_does_not_block_the_move_back() -> None:
+    # Arrange: discovery put 04:1 in zone 00; the panel moves it to 03,
+    # where the scan engine sees it operate. Then it is put back — and
+    # the scan evidence still says 03, because no packet flow has
+    # re-proven zone 00 yet (issue 486).
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+
+    def schema(zone: str) -> dict:
+        return {
+            "01:1": {"zones": {zone: {"sensor": "04:1", "actuators": ["04:1"]}}},
+            "device_comments": {"04:1": f"Likely TRV. zone {zone}."},
+        }
+
+    await layout.async_mark_manual(
+        ["04:1"], old_schema=schema("00"), new_schema=schema("03")
+    )
+
+    # Act: back at its origin, with scan evidence from before the move
+    cleared = layout.autoclear_manual_devices(schema("00"), scan_zones={"04:1": "03"})
+
+    # Assert: the origin decides for itself — the mark goes
+    assert cleared == {"04:1"}
+    assert layout.manual_devices == set()
+
+
+def test_fresh_scan_evidence_clears_without_an_origin() -> None:
+    # Arrange: a mark from before origins were kept; the scan evidence
+    # agrees with where the device is
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:1"}
+    layout.device_origin = {}
+    schema = {
+        "01:1": {"zones": {"03": {"sensor": "04:1", "actuators": ["04:1"]}}},
+        "device_comments": {"04:1": "Likely TRV. zone 01."},
+    }
+
+    # Act
+    cleared = layout.autoclear_manual_devices(schema, scan_zones={"04:1": "03"})
+
+    # Assert: scan agreement is enough, whatever the rewritten comment says
+    assert cleared == {"04:1"}
+
+
+def test_scan_and_origin_disagreeing_with_the_zone_keeps_the_mark() -> None:
+    # Arrange: moved to 03 and still there; evidence and origin both say
+    # it belongs elsewhere
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:1"}
+    layout.device_origin = {"04:1": "00"}
+    schema = {
+        "01:1": {"zones": {"03": {"sensor": "04:1", "actuators": ["04:1"]}}},
+        "device_comments": {"04:1": "Likely TRV. zone 03."},
+    }
+
+    # Act
+    cleared = layout.autoclear_manual_devices(schema, scan_zones={"04:1": "04"})
+
+    # Assert: neither source agrees — the rewritten comment decides nothing
+    assert cleared == set()
+    assert layout.manual_devices == {"04:1"}
+
+
+def test_scan_evidence_as_only_an_index_matches_its_zone() -> None:
+    # Arrange: the scan engine can give only the index, without its controller;
+    # no origin is known, so the evidence decides alone
+    store = MagicMock()
+    with patch.object(layout_mod, "Store", return_value=store):
+        layout = PanelLayout(MagicMock())
+    layout.manual_devices = {"04:1"}
+    layout.device_origin = {}
+    schema = {
+        "01:1": {"zones": {"00": {"sensor": "04:1", "actuators": ["04:1"]}}},
+    }
+
+    # Act: the evidence is the index of the zone the device sits in
+    cleared = layout.autoclear_manual_devices(schema, scan_zones={"04:1": "00"})
+
+    # Assert: a bare index matches by endswith, as before
+    assert cleared == {"04:1"}

@@ -281,9 +281,11 @@ class PanelLayout:
         nothing hand-made left, so its mark goes.  That zone is, when
         ramses_cc provides it, the scan engine's ``scan_zone_index`` —
         pure RF evidence that is never rewritten by schema placement.
-        Without it (older ramses_cc) the fallbacks are, for a device
-        moved by hand, its origin — the comment is rewritten with every
-        move, so the zone before the first move is kept apart — and the
+        The origin captured at the first move by hand decides for
+        itself too: the evidence is only as fresh as the last packet
+        flow, so evidence from before a move back must not outrank the
+        origin the device is put back at.  Without either (older
+        ramses_cc, and a device never moved) the fallback is the
         ``zone NN`` of its ``device_comments`` entry.  A moved device
         keeps its mark until it is put back there.  The mark of a device
         in no zone that was not taken out of one (an orphans list) goes
@@ -312,7 +314,7 @@ class PanelLayout:
             for dev_id in self.manual_devices
             if (
                 (actual := placed.get(dev_id)) is not None
-                and _is_zone(self._known_zone(comments, dev_id, scan_zones), actual)
+                and self._back_at_discovery(comments, dev_id, scan_zones, actual)
             )
             or (actual is None and dev_id not in out)
         }
@@ -329,25 +331,36 @@ class PanelLayout:
         }
         return stale
 
-    def _known_zone(
+    def _back_at_discovery(
         self,
         notes: Mapping[str, Any],
         dev: str,
         scan_zones: Mapping[str, str],
-    ) -> str | None:
-        """Return the zone discovery put a device in, if it is known.
+        actual: str,
+    ) -> bool:
+        """Return whether a device's zone agrees with what discovery knows.
 
-        The scan engine's evidence comes first: it is pure RF evidence,
-        sticky across restarts and never rewritten by schema placement,
-        so it is fresher than the origin captured at move time.  The
-        origin and the comment parse are the fallbacks for a ramses_cc
-        that does not expose the evidence yet.
+        Each source decides for itself: the scan engine's evidence (pure
+        RF evidence, sticky across restarts and never rewritten by schema
+        placement), and the origin captured at the first move by hand.
+        Agreement with either is enough — the scan evidence can only be
+        as fresh as the last packet flow, so evidence from before a move
+        back must not outrank the origin the device is put back at.  The
+        comment parse is the fallback for a device neither source knows:
+        ramses_cc rewrites it from the effective placement every save
+        cycle, so where a better source exists it proves nothing.
         """
-        return _first_zone(
-            scan_zones.get(dev),
-            self.device_origin.get(dev),
-            _comment_zone(notes, dev),
-        )
+        scan = scan_zones.get(dev)
+        origin = self.device_origin.get(dev)
+        comment = _comment_zone(notes, dev)
+        candidates: list[str | None] = []
+        if scan is not None:
+            candidates.append(_pinned(scan, origin, comment))
+        if origin is not None:
+            candidates.append(origin)
+        if not candidates:
+            candidates.append(comment)
+        return any(_is_zone(zone, actual) for zone in candidates)
 
     def mark_tree(self, tree: dict[str, Any], schema: Mapping[str, Any]) -> None:
         """Add ``manual`` and ``changes`` to the devices of a system tree.
@@ -405,6 +418,17 @@ def _first_zone(*known: str | None) -> str | None:
     if not zones:
         return None
     return next((z for z in zones if z.endswith(f"_{zones[0]}")), zones[0])
+
+
+def _pinned(zone: str, *context: str | None) -> str:
+    """Return a zone that is only an index with a controller, if known.
+
+    The scan engine can report ``03`` where the schema knows two
+    controllers with a zone 03; the controller of the origin or the
+    comment decides which one is meant, exactly as ``_first_zone`` does
+    when it joins the sources into one.
+    """
+    return next((z for z in context if z and z.endswith(f"_{zone}")), zone)
 
 
 def _is_zone(known: str | None, zone_id: str) -> bool:
