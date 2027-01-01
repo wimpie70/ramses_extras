@@ -323,18 +323,6 @@ class TestFeatureStepHandlers:
             mock_config.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_hvac_fan_card_step(self, hass):
-        """Test HVAC fan card step shows info form."""
-        mock_entry = MagicMock()
-        mock_entry.data = {"enabled_features": {"hvac_fan_card": True}}
-        options_flow = RamsesExtrasOptionsFlowHandler(mock_entry)
-        options_flow.hass = hass
-
-        result = await options_flow.async_step_feature_hvac_fan_card(None)
-        assert result["type"] == "form"
-        assert result["step_id"] == "feature_config"
-
-    @pytest.mark.asyncio
     async def test_hello_world_step(self, hass):
         """Test hello world feature step."""
         mock_entry = MagicMock()

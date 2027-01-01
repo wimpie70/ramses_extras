@@ -377,6 +377,9 @@ FEATURE_DEFINITION: dict[str, Any] = {
             Section(step_id="feature_floorplan_helper", group="other", order=10),
         ),
     ),
+    "panel_settings": {
+        "icon": ("M4 4h16v16H4zM12 4v9M12 13H4M16 13v7"),
+    },
     "panel_example": {
         "module": "panel-example.js",
         "order": 80,

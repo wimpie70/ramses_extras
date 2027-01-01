@@ -29,12 +29,7 @@ from ....const import (
 from ..config_entry_reload import async_request_config_entry_reload
 from ..device.filter import DeviceFilter
 from .migration import get_per_device_settings
-from .model import (
-    CONFIG_FEATURES_KEY,
-    CONFIG_ROOT_KEY,
-    legacy_device_key,
-    normalize_device_id,
-)
+from .model import normalize_device_id
 from .settings import (
     Contribution,
     Section,
@@ -42,6 +37,7 @@ from .settings import (
     async_contributions,
     device_setting_id,
     grouped_steps,
+    write_device_settings,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -228,37 +224,8 @@ def _apply_device_options(
     """Apply validated device settings to a copy of the entry options."""
     for feature_id, devices in writes.items():
         for device_id, values in devices.items():
-            if not values:
-                continue
-            device_key = legacy_device_key(device_id)
-
-            legacy_section = options.get(feature_id)
-            legacy_section = (
-                dict(legacy_section) if isinstance(legacy_section, Mapping) else {}
-            )
-            legacy_device = legacy_section.get(device_key)
-            legacy_device = (
-                dict(legacy_device) if isinstance(legacy_device, Mapping) else {}
-            )
-            legacy_device.update(values)
-            legacy_section[device_key] = legacy_device
-            options[feature_id] = legacy_section
-
-            root = options.get(CONFIG_ROOT_KEY)
-            root = dict(root) if isinstance(root, Mapping) else {}
-            features = root.get(CONFIG_FEATURES_KEY)
-            features = dict(features) if isinstance(features, Mapping) else {}
-            canonical = features.get(feature_id)
-            canonical = dict(canonical) if isinstance(canonical, Mapping) else {}
-            canonical_device = canonical.get(device_key)
-            canonical_device = (
-                dict(canonical_device) if isinstance(canonical_device, Mapping) else {}
-            )
-            canonical_device.update(values)
-            canonical[device_key] = canonical_device
-            features[feature_id] = canonical
-            root[CONFIG_FEATURES_KEY] = features
-            options[CONFIG_ROOT_KEY] = root
+            if values:
+                write_device_settings(options, feature_id, device_id, values)
 
 
 def _apply_matrix(

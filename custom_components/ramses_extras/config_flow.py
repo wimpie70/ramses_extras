@@ -1463,35 +1463,6 @@ class RamsesExtrasOptionsFlowHandler(OptionsFlow):
         self._selected_feature = "humidity_control"
         return await self.async_step_feature_config(user_input)
 
-    async def async_step_feature_hvac_fan_card(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle HVAC fan card feature configuration.
-
-        The HVAC fan card does not require per-device configuration. This
-        step therefore only shows an informational message and no form
-        fields, so the user can see that the card is enabled without
-        having to select devices.
-        We could have created a config_flow.py file in the features folder.
-        """
-        feature_id = "hvac_fan_card"
-        feature_config = AVAILABLE_FEATURES.get(feature_id, {})
-        feature_name = feature_config.get("name", feature_id)
-
-        info_text = "🎴 **" + str(feature_name) + "**\n\n"
-        info_text += (
-            "This feature only installs and registers the HVAC fan card. "
-            "No additional configuration is required."
-        )
-
-        # Reuse the generic feature_config step translations by using the
-        # existing step_id but with an empty schema.
-        return self.async_show_form(
-            step_id="feature_config",
-            data_schema=probatio.Schema({}),
-            description_placeholders={"info": info_text},
-        )
-
     async def async_step_feature_hello_world(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

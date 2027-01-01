@@ -22,11 +22,13 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Final
 
 import probatio
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import selector
 from homeassistant.helpers.importlib import async_import_module
 
 from ....const import ALWAYS_ON_FEATURES, AVAILABLE_FEATURES
+from .model import CONFIG_FEATURES_KEY, CONFIG_ROOT_KEY, legacy_device_key
 
 type Value = bool | int | float | str
 type Options = Mapping[str, Any]
@@ -211,6 +213,199 @@ class Contribution:
     sections: tuple[Section, ...]
     # The groups that are its own; its sections can also be in those of others.
     groups: tuple[SectionGroup, ...] = ()
+
+
+# ---------------------------------------------------------------------------
+# Fallback options-flow forms of device settings
+#
+# The per-device steps of the options flow predate the described settings.
+# They are still the fallback write path, so their forms are built from the
+# same ``device_settings`` here: what they validate, their defaults and what
+# is stored can then not drift from what the settings page of the panel does.
+# ---------------------------------------------------------------------------
+
+
+def form_field(setting: Setting) -> Any:
+    """Return what a form of the options flow shows for one setting.
+
+    A number is a number box of its range and unit, which validates it too;
+    the rest is what the described validation uses.
+
+    :param setting: The described setting.
+    :type setting: Setting
+    :returns: The validator of its field in the form.
+    :rtype: Any
+    """
+    if setting.kind in (int, float) and not setting.choices:
+        config = selector.NumberSelectorConfig(
+            min=setting.minimum,
+            max=setting.maximum,
+            mode=selector.NumberSelectorMode.BOX,
+        )
+        if setting.step is not None:
+            config["step"] = setting.step
+        if setting.unit:
+            config["unit_of_measurement"] = setting.unit
+        return selector.NumberSelector(config)
+    return setting.validator()
+
+
+def device_form_fields(
+    section: Section, values: Options, enabled: bool
+) -> dict[Any, Any]:
+    """Return the fields of a fallback per-device form of the section.
+
+    The matrix toggle "enabled" is first; the others are the device settings
+    in the order they are described, with the values of the device.
+
+    :param section: The section its device settings are of.
+    :type section: Section
+    :param values: What to fill in, by key: see ``device_form_defaults``.
+    :type values: Options
+    :param enabled: Whether the device is on for the feature.
+    :type enabled: bool
+    :returns: The schema fields of the form.
+    :rtype: dict[Any, Any]
+    """
+    fields: dict[Any, Any] = {probatio.Required("enabled", default=enabled): bool}
+    for setting in section.device_settings:
+        if setting.key == "enabled":
+            continue
+        fields[probatio.Required(setting.key, default=values.get(setting.key))] = (
+            form_field(setting)
+        )
+    return fields
+
+
+def device_form_defaults(
+    section: Section,
+    stored: Options,
+    fallback: Options | None = None,
+) -> dict[str, Value]:
+    """Return what to fill in for one device, of the described kind.
+
+    A stored value wins, then one of the optional fallback mapping (what a
+    deprecated location still has), then what the setting is by default.
+
+    :param section: The section its device settings are of.
+    :type section: Section
+    :param stored: What is stored for the device, by key.
+    :type stored: Options
+    :param fallback: What a deprecated location has, by key.
+    :type fallback: Options | None
+    :returns: The values of the form, by key.
+    :rtype: dict[str, Value]
+    """
+    values: dict[str, Value] = {}
+    for setting in section.device_settings:
+        if setting.key == "enabled" or callable(setting.default):
+            continue
+        if setting.key in stored:
+            raw = stored[setting.key]
+        elif fallback is not None and setting.key in fallback:
+            raw = fallback[setting.key]
+        else:
+            raw = setting.default
+        try:
+            values[setting.key] = setting.kind(raw)
+        except TypeError, ValueError:
+            values[setting.key] = setting.default
+    return values
+
+
+def device_form_values(section: Section, user_input: Options) -> dict[str, Value]:
+    """Return what a fallback per-device form sent, to store for the device.
+
+    ``enabled`` is the matrix, not a stored option, so it is not in here.
+    Numbers of an integer setting are integers again: a number box gives a
+    float.
+
+    :param section: The section its device settings are of.
+    :type section: Section
+    :param user_input: What the form sent, already validated by its schema.
+    :type user_input: Options
+    :returns: The settings to store, by key.
+    :rtype: dict[str, Value]
+    """
+    values: dict[str, Value] = {}
+    for setting in section.device_settings:
+        if setting.key == "enabled" or setting.key not in user_input:
+            continue
+        raw = user_input[setting.key]
+        if raw is None:
+            continue
+        values[setting.key] = setting.kind(raw)
+    return values
+
+
+def write_device_settings(
+    options: dict[str, Any], feature_id: str, device_id: str, values: Options
+) -> None:
+    """Write device settings to both stores of one options mapping.
+
+    The legacy flat feature section and the canonical nested one both have
+    them, so the readers of either stay in step while the migration of the
+    stores is transitional.
+
+    :param options: The config-entry options to change, changed in place.
+    :type options: dict[str, Any]
+    :param feature_id: The feature the settings are of.
+    :type feature_id: str
+    :param device_id: The device the settings are of.
+    :type device_id: str
+    :param values: What to store, by key.
+    :type values: Options
+    """
+    device_key = legacy_device_key(device_id)
+
+    legacy_section = options.get(feature_id)
+    legacy_section = dict(legacy_section) if isinstance(legacy_section, Mapping) else {}
+    legacy_device = legacy_section.get(device_key)
+    legacy_device = dict(legacy_device) if isinstance(legacy_device, Mapping) else {}
+    legacy_device.update(values)
+    legacy_section[device_key] = legacy_device
+    options[feature_id] = legacy_section
+
+    root = options.get(CONFIG_ROOT_KEY)
+    root = dict(root) if isinstance(root, Mapping) else {}
+    features = root.get(CONFIG_FEATURES_KEY)
+    features = dict(features) if isinstance(features, Mapping) else {}
+    canonical = features.get(feature_id)
+    canonical = dict(canonical) if isinstance(canonical, Mapping) else {}
+    canonical_device = canonical.get(device_key)
+    canonical_device = (
+        dict(canonical_device) if isinstance(canonical_device, Mapping) else {}
+    )
+    canonical_device.update(values)
+    canonical[device_key] = canonical_device
+    features[feature_id] = canonical
+    root[CONFIG_FEATURES_KEY] = features
+    options[CONFIG_ROOT_KEY] = root
+
+
+def persist_device_settings(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    feature_id: str,
+    device_id: str,
+    values: Options,
+) -> None:
+    """Store device settings of a fallback form in the config entry.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param entry: The config entry of Ramses Extras.
+    :type entry: ConfigEntry
+    :param feature_id: The feature the settings are of.
+    :type feature_id: str
+    :param device_id: The device the settings are of.
+    :type device_id: str
+    :param values: What to store, by key: see ``device_form_values``.
+    :type values: Options
+    """
+    options = dict(entry.options)
+    write_device_settings(options, feature_id, device_id, values)
+    hass.config_entries.async_update_entry(entry, options=options)
 
 
 async def async_contributions(hass: HomeAssistant) -> dict[str, Contribution]:

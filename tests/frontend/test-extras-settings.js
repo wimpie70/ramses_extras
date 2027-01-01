@@ -107,7 +107,7 @@ const DEBUGGER = 'Ramses Debugger';
 const ADVANCED = 'Advanced Settings';
 const UI = 'User Interface';
 /** One that is still a form of the options flow, and a field in it. */
-const FAN = 'Hvac Fan Card';
+const FAN = 'Hello World';
 const FAN_CONFIG = 'FAN Configuration';
 const SPEED = 'max_speed';
 const FEATURES = 'Enable/Disable Features';
@@ -118,7 +118,7 @@ const GROUPS = {
   'Extras Configuration': ['features', 'advanced_settings'],
   Ventilation: [
     'feature_sensor_control',
-    'feature_hvac_fan_card',
+    'feature_hello_world',
     'feature_humidity_control',
     'feature_temp_control',
     'feature_co2_control',
@@ -186,7 +186,7 @@ const extrasForm = (id) => {
       field('features', [...on], select(FEATURE_OPTIONS, { multiple: true })),
       { type: 'expandable', name: 'heating_control', optional: true, schema: partsForm() },
     ];
-  if (id === 'feature_hvac_fan_card')
+  if (id === 'feature_hello_world')
     return [
       field('note', saved.note ?? '', { type: 'string' }),
       field(SPEED, saved[SPEED] ?? 1000, { type: 'integer' }),
@@ -295,7 +295,7 @@ const answer = (flow, body) => {
     if (changed || String(flow.features) !== String([...on])) modified += 1;
     on = new Set(flow.features);
     if (changed) saved = { ...saved, ...flow.parts };
-  } else if (flow.step === 'feature_hvac_fan_card' && body.action === 'save') {
+  } else if (flow.step === 'feature_hello_world' && body.action === 'save') {
     if (body[SPEED] < 250) throw refuse({ errors: { [SPEED]: 'value must be at least 250' } });
     saved = { ...saved, note: body.note, [SPEED]: body[SPEED] };
     modified += 1;
@@ -546,7 +546,7 @@ beforeEach(() => {
   deviceSections = {};
   savedDeviceOptions = {};
   useDebuggerContribution();
-  on = new Set(['hvac_fan_card', 'ramses_debugger', 'heating_control']);
+  on = new Set(['hello_world', 'hvac_fan_card', 'ramses_debugger', 'heating_control']);
   modified = 100;
   flows = new Map();
   started = [];
@@ -673,9 +673,7 @@ describe('The list of the settings', () => {
     await click(item(DEBUGGER));
     expect(flows.size).toBe(0);
     await click(item(FAN));
-    expect([...flows.values()]).toEqual([
-      { domain: 'ramses_extras', step: 'feature_hvac_fan_card' },
-    ]);
+    expect([...flows.values()]).toEqual([{ domain: 'ramses_extras', step: 'feature_hello_world' }]);
     panel.disconnectedCallback();
     await wait();
     expect(flows.size).toBe(0);
@@ -1182,7 +1180,7 @@ describe('A section of Ramses Extras with a form', () => {
   });
 
   test('that cannot be opened says so, and does not keep asking', async () => {
-    broken = 'feature_hvac_fan_card';
+    broken = 'feature_hello_world';
     await openSection(FAN);
     expect(words($('.settings .error'))).toBe('This section could not be opened.');
     const calls = hass.callApi.mock.calls.length;
@@ -1424,6 +1422,7 @@ describe('The features', () => {
     expect(texts.join()).not.toMatch(/RAMSES RF UI|Default/);
     expect($$('.features > .setting-tick input:checked').map((el) => el.dataset.setting)).toEqual([
       'on:hvac_fan_card',
+      'on:hello_world',
       'on:ramses_debugger',
       'on:heating_control',
     ]);
@@ -1459,7 +1458,12 @@ describe('The features', () => {
     expect(tick(DEBUGGER).checked).toBe(false);
 
     await pressBar('Undo');
-    expect([...on].sort()).toEqual(['heating_control', 'hvac_fan_card', 'ramses_debugger']);
+    expect([...on].sort()).toEqual([
+      'heating_control',
+      'hello_world',
+      'hvac_fan_card',
+      'ramses_debugger',
+    ]);
     expect(said()).toBe('Undone: as it was before.');
     // Nothing of these has a warning to read.
     expect(sent[1].understood).toEqual({});
