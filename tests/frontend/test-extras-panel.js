@@ -2118,8 +2118,8 @@ describe('The gateways', () => {
     let packet;
     const unsubscribe = jest.fn();
     const connection = {
-      subscribeMessage: jest.fn(async (fn) => {
-        packet = fn;
+      subscribeMessage: jest.fn(async (fn, msg) => {
+        if (msg.type === 'ramses_extras/ramses_rf_ui/gateways/packets') packet = fn;
         return unsubscribe;
       }),
     };
@@ -2138,7 +2138,10 @@ describe('The gateways', () => {
     const badge = line('18:000001').querySelector('.badge');
     expect(animate.mock.contexts.at(-1) === badge).toBe(true);
     delete window.Element.prototype.animate;
-    expect(connection.subscribeMessage).toHaveBeenCalledTimes(1);
+    const beats = connection.subscribeMessage.mock.calls.filter(
+      ([, msg]) => msg.type === 'ramses_extras/ramses_rf_ui/gateways/packets'
+    );
+    expect(beats).toHaveLength(1);
     expect(unsubscribe).not.toHaveBeenCalled();
   });
 
@@ -2788,5 +2791,65 @@ describe('The page it opens on', () => {
     panel.connectedCallback();
     await wait();
     expect(words($('.parts .on'))).toContain('Ventilation');
+  });
+});
+
+describe('The change subscription of the ramses_cc entry', () => {
+  const asConnection = (fn) => ({
+    subscribeMessage: jest.fn(async (callback) => {
+      fn.callback = callback;
+      return fn.unsubscribe;
+    }),
+  });
+
+  test('a change of the schema or the options loads anew, ahead of the timer', async () => {
+    await open();
+    const ws = [];
+    panel._hass = { ...hass, callWS: jest.fn(async (m) => (ws.push(m.type), {})) };
+    const conn = { callback: null, unsubscribe: jest.fn() };
+    const connection = asConnection(conn);
+    panel.hass = { ...hass, connection, callWS: panel._hass.callWS };
+    await wait(1100);
+    // Subscribed once, for the changes of the ramses_cc entry.
+    const calls = connection.subscribeMessage.mock.calls.filter(
+      ([, msg]) => msg.type === 'ramses_extras/ramses_rf_ui/systems/changes'
+    );
+    expect(calls).toHaveLength(1);
+    // The push loads anew: the tree and the devices are asked for.
+    ws.length = 0;
+    conn.callback({ changed: ['schema'] });
+    await wait(100);
+    expect(ws).toContain('ramses_extras/ramses_rf_ui/systems/tree');
+    expect(ws).toContain('ramses_extras/ramses_rf_ui/discovery/devices');
+  });
+
+  test('a failed ask is tried again at the next load', async () => {
+    await open();
+    let tries = 0;
+    const connection = {
+      subscribeMessage: jest.fn(async (callback, msg) => {
+        if (msg.type !== 'ramses_extras/ramses_rf_ui/systems/changes') return jest.fn();
+        tries += 1;
+        if (tries === 1) throw new Error('not there yet');
+        return jest.fn();
+      }),
+    };
+    panel.hass = { ...hass, connection };
+    await wait(100);
+    expect(tries).toBe(1);
+    // The retry comes with the next load, not at once.
+    await panel._load();
+    expect(tries).toBe(2);
+  });
+
+  test('leaving the panel unsubscribes', async () => {
+    await open();
+    const conn = { callback: null, unsubscribe: jest.fn() };
+    const connection = asConnection(conn);
+    panel.hass = { ...hass, connection };
+    await wait(100);
+    panel.disconnectedCallback();
+    await wait(100);
+    expect(conn.unsubscribe).toHaveBeenCalled();
   });
 });

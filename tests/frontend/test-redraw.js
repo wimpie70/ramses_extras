@@ -670,6 +670,12 @@ describe.each([
       addEventListener: jest.fn(),
       removeEventListener: jest.fn(),
     };
+    // Only the heartbeats: the change subscription of the entry is not
+    // visual, so it stays subscribed while the browser tab is hidden.
+    const packetAsks = () =>
+      connection.subscribeMessage.mock.calls.filter(
+        ([, msg]) => msg.type === 'ramses_extras/ramses_rf_ui/gateways/packets'
+      ).length;
     const tree = {
       ...makeTree(),
       gateways: [{ id: '18:000001', entities: ['binary_sensor.hgi'], pool: { connected: true } }],
@@ -690,7 +696,7 @@ describe.each([
     made[key]._lights._root = root;
     made[key].hass = hass;
     await wait(2);
-    expect(connection.subscribeMessage).toHaveBeenCalledTimes(1);
+    expect(packetAsks()).toBe(1);
 
     show(false);
     await wait(1);
@@ -698,9 +704,9 @@ describe.each([
     // Also not when an action that ends there draws the view.
     made[key]._render();
     await wait(every);
-    expect(connection.subscribeMessage).toHaveBeenCalledTimes(1);
+    expect(packetAsks()).toBe(1);
     show(true);
-    expect(connection.subscribeMessage).toHaveBeenCalledTimes(2);
+    expect(packetAsks()).toBe(2);
   });
 });
 

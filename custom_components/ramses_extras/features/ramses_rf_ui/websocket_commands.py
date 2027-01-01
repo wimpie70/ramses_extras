@@ -25,6 +25,9 @@
   zones of a controller (see ``layout.py``); the schema is not changed.
 - ``ramses_extras/ramses_rf_ui/gateways/packets``: a subscription that
   tells which gateways just received a packet.
+- ``ramses_extras/ramses_rf_ui/systems/changes``: a subscription that
+  tells when the schema or the options of the ramses_cc config entry
+  change, once the reload that causes has settled.
 - ``ramses_extras/ramses_rf_ui/faked/add``: add a faked room or hot water
   sensor (see ``faking.py``).
 - ``ramses_extras/ramses_rf_ui/faked/bind``: bind it to a controller in
@@ -51,6 +54,7 @@ calls the ramses_cc services, so the same validation applies.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from functools import partial
@@ -58,10 +62,16 @@ from typing import TYPE_CHECKING, Any, Final
 
 import probatio
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
@@ -171,6 +181,7 @@ WS_ZONE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/order"
 WS_DEVICE_ORDER: Final = "ramses_extras/ramses_rf_ui/zones/device_order"
 WS_ZONE_ADD: Final = "ramses_extras/ramses_rf_ui/zones/add"
 WS_GATEWAY_PACKETS: Final = "ramses_extras/ramses_rf_ui/gateways/packets"
+WS_SYSTEMS_CHANGES: Final = "ramses_extras/ramses_rf_ui/systems/changes"
 WS_FAKED_ADD: Final = "ramses_extras/ramses_rf_ui/faked/add"
 WS_FAKED_BIND: Final = "ramses_extras/ramses_rf_ui/faked/bind"
 WS_FAKED_SOURCE: Final = "ramses_extras/ramses_rf_ui/faked/source"
@@ -182,6 +193,10 @@ WS_SETTINGS_SAVE: Final = "ramses_extras/ramses_rf_ui/settings/save"
 
 # How often to look whether a gateway received packets, while a page asks.
 PACKET_CHECK: Final = timedelta(seconds=1)
+# How often the settling of ramses_cc is checked after its entry changed.
+CHANGE_CHECK: Final = timedelta(seconds=1)
+# A change is told about after at most this long, however ramses_cc is.
+CHANGE_TIMEOUT: Final = 90.0
 
 # All of the tree that is for every user of the card and the dashboard. The
 # gateways, and what only the panel uses, are for administrators.
@@ -646,6 +661,110 @@ def ws_gateway_packets(
     connection.subscriptions[msg["id"]] = async_track_time_interval(
         hass, check, PACKET_CHECK
     )
+    connection.send_result(msg["id"])
+
+
+def _entry_change_categories(
+    before: tuple[Mapping[str, Any], Mapping[str, Any]],
+    now: tuple[Mapping[str, Any], Mapping[str, Any]],
+) -> set[str]:
+    """Return what the change of an entry touched: schema, options or both.
+
+    The serial port and the like are in the data; for what the panel
+    shows that is one kind with the options.  The schema is apart: it is
+    most of what the systems tree is.
+    """
+    categories = set()
+    if before[1].get("schema") != now[1].get("schema"):
+        categories.add("schema")
+    rest_before = {key: value for key, value in before[1].items() if key != "schema"}
+    rest_now = {key: value for key, value in now[1].items() if key != "schema"}
+    if rest_before != rest_now or before[0] != now[0]:
+        categories.add("options")
+    return categories
+
+
+@websocket_api.websocket_command({probatio.Required("type"): WS_SYSTEMS_CHANGES})
+@websocket_api.require_admin
+@callback
+def ws_systems_changes(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Tell, until unsubscribed, what changed in the ramses_cc config entry.
+
+    The schema and the options of the entry decide what the panel shows,
+    but the panel cannot see them change: without this it finds them only
+    on its refresh timer.  The change is not told about before ramses_cc
+    is back from the reload it causes (what is read during it is still
+    the old one), unless that takes longer than ``CHANGE_TIMEOUT``.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :param connection: The websocket connection of the caller.
+    :type connection: ActiveConnection
+    :param msg: The websocket message.
+    :type msg: dict[str, Any]
+    :returns: Nothing; events with ``changed`` are sent on the connection.
+    :rtype: None
+    """
+
+    def snapshot() -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
+        return {
+            entry.entry_id: (dict(entry.data), dict(entry.options))
+            for entry in hass.config_entries.async_entries("ramses_cc")
+        }
+
+    known = snapshot()
+    pending: set[str] = set()
+    waiting_since: float | None = None
+
+    @callback
+    def entry_changed(change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        nonlocal waiting_since
+        if entry.domain != "ramses_cc" or change is not ConfigEntryChange.UPDATED:
+            return
+        before = known.get(entry.entry_id)
+        now = (dict(entry.data), dict(entry.options))
+        known[entry.entry_id] = now
+        if before is None:
+            return
+        categories = _entry_change_categories(before, now)
+        if not categories:
+            return
+        if not pending:
+            waiting_since = time.monotonic()
+        pending.update(categories)
+
+    @callback
+    def check(_now: datetime) -> None:
+        nonlocal waiting_since
+        if not pending:
+            return
+        entries = hass.config_entries.async_entries("ramses_cc")
+        settled = (
+            bool(entries)
+            and all(entry.state is ConfigEntryState.LOADED for entry in entries)
+            and ramses_cc_api.get_ready_coordinator(hass) is not None
+        )
+        overtime = time.monotonic() - (waiting_since or 0) >= CHANGE_TIMEOUT
+        if not (settled or overtime):
+            return
+        connection.send_message(
+            websocket_api.event_message(msg["id"], {"changed": sorted(pending)})
+        )
+        pending.clear()
+        waiting_since = None
+
+    stop_listening = async_dispatcher_connect(
+        hass, SIGNAL_CONFIG_ENTRY_CHANGED, entry_changed
+    )
+    stop_timer = async_track_time_interval(hass, check, CHANGE_CHECK)
+
+    def stop() -> None:
+        stop_listening()
+        stop_timer()
+
+    connection.subscriptions[msg["id"]] = stop
     connection.send_result(msg["id"])
 
 
