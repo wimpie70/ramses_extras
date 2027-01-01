@@ -36,6 +36,8 @@ from custom_components.ramses_extras.framework.helpers.transport_monitor import 
     get_transport_monitor,
 )
 
+from ...framework.helpers import ramses_cc_api
+
 if TYPE_CHECKING:
     from homeassistant.components.websocket_api import ActiveConnection
 
@@ -52,8 +54,7 @@ async def _device_rows(hass: HomeAssistant, coordinator: Any) -> list[dict[str, 
     monitor = get_transport_monitor()
     status_entities = monitor.device_status_entity_ids
 
-    registry = getattr(getattr(coordinator, "client", None), "device_registry", None)
-    devices = getattr(registry, "device_by_id", {}) or {}
+    devices = ramses_cc_api.get_registry_devices(coordinator)
 
     runtime_schema = await get_runtime_schema(coordinator)
     topo = build_topology(runtime_schema)

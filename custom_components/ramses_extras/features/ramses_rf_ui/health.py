@@ -21,6 +21,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Final, Literal
 
+from homeassistant.core import Context
+from homeassistant.exceptions import ServiceValidationError
+
+from ...framework.helpers import ramses_cc_api
 from .accept_gate import ACCEPTED
 from .cc import CcCoordinator, require_cc_api, scan_manager
 
@@ -48,6 +52,12 @@ def active_weak_signals(coordinator: CcCoordinator) -> dict[str, str]:
     :returns: The warning text of each device with a showing warning.
     :rtype: dict[str, str]
     """
+    if read := ramses_cc_api.api_function("get_discovery_metadata"):
+        return {
+            device_id: str(meta["weak_signal"])
+            for device_id, meta in read(coordinator).items()
+            if meta["weak_signal"] and not meta["weak_signal_dismissed"]
+        }
     manager = coordinator.discovery_manager
     if manager is None:
         return {}
@@ -66,6 +76,7 @@ async def async_resolve_weak_signal(
     coordinator: CcCoordinator,
     device_id: str,
     action: Literal["suppress", "dismiss"],
+    context: Context | None = None,
 ) -> bool:
     """Suppress or dismiss the weak-signal warning of a device.
 
@@ -78,12 +89,26 @@ async def async_resolve_weak_signal(
     :type device_id: str
     :param action: ``suppress`` or ``dismiss``.
     :type action: str
+    :param context: The user that asked for it, or None.
+    :type context: Context | None
     :returns: True if future warnings are suppressed, False if the
         warning was dismissed.
     :rtype: bool
     :raises UnknownDeviceError: If the scan does not know the device.
     :raises CcApiError: If ramses_cc cannot save the options.
     """
+    if resolve := ramses_cc_api.api_function("async_dismiss_weak_signal"):
+        try:
+            return bool(
+                await resolve(
+                    coordinator,
+                    device_id,
+                    suppress=action == ACTION_SUPPRESS,
+                    context=context,
+                )
+            )
+        except ServiceValidationError as err:
+            raise UnknownDeviceError(device_id) from err
     if action == ACTION_SUPPRESS:
         require_cc_api(coordinator, "persist_options_no_reload", "options")
     manager = coordinator.discovery_manager
@@ -126,7 +151,9 @@ def can_keep(coordinator: CcCoordinator) -> bool:
     return hasattr(scan_manager(coordinator), _DAYS_TO_KEEP)
 
 
-async def async_keep_device(coordinator: CcCoordinator, device_id: str) -> None:
+async def async_keep_device(
+    coordinator: CcCoordinator, device_id: str, context: Context | None = None
+) -> None:
     """Keep a silent device: ramses_cc stops reporting it for some days.
 
     The days are stored in the device's schema entry.  Without one it
@@ -136,11 +163,19 @@ async def async_keep_device(coordinator: CcCoordinator, device_id: str) -> None:
     :type coordinator: CcCoordinator
     :param device_id: The device, e.g. ``04:123456``.
     :type device_id: str
+    :param context: The user that asked for it, or None.
+    :type context: Context | None
     :rtype: None
     :raises UnknownDeviceError: If the scan or the schema does not have
         the device.
     :raises CcApiError: If ramses_cc cannot keep it or save the options.
     """
+    if keep := ramses_cc_api.api_function("async_keep_device"):
+        try:
+            await keep(coordinator, device_id, context=context)
+        except ServiceValidationError as err:
+            raise UnknownDeviceError(device_id) from err
+        return
     require_cc_api(coordinator, "persist_options_no_reload", "options")
     manager = scan_manager(coordinator)
     meta = manager.metadata.get(device_id) if manager else None

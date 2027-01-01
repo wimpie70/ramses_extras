@@ -15,6 +15,8 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from . import ramses_cc_api
+
 _LOGGER = logging.getLogger(__name__)
 
 DEVICE_ID_RE = re.compile(r"^\d{2}:\d{6}$")
@@ -31,11 +33,7 @@ def get_ramses_cc_coordinator(hass: HomeAssistant) -> Any | None:
     :param hass: Home Assistant instance
     :return: ramses_cc coordinator or None when ramses_cc is not loaded
     """
-    for entry in hass.config_entries.async_entries("ramses_cc"):
-        coordinator = getattr(entry, "runtime_data", None)
-        if coordinator is not None and getattr(coordinator, "client", None):
-            return coordinator
-    return None
+    return ramses_cc_api.get_ready_coordinator(hass)
 
 
 def collect_device_ids(value: Any, out: set[str]) -> None:
@@ -150,11 +148,8 @@ async def get_runtime_schema(coordinator: Any) -> dict[str, Any]:
     :param coordinator: ramses_cc coordinator (may be None)
     :return: Runtime schema dict, empty on failure
     """
-    client = getattr(coordinator, "client", None)
-    if client is None or not hasattr(client, "schema"):
-        return {}
     try:
-        schema = await client.schema()
+        schema = await ramses_cc_api.async_get_runtime_schema(coordinator)
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Could not build runtime schema for topology: %s", err)
         return {}

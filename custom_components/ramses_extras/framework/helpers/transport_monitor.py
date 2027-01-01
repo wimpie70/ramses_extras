@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, Callable
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback as ha_callback
 
+from . import ramses_cc_api
+
 if TYPE_CHECKING:
     from custom_components.ramses_cc.coordinator import RamsesCoordinator
 
@@ -143,15 +145,10 @@ class TransportMonitor:
             return
 
         # Modern ramses_cc stores the coordinator in entry.runtime_data
-        ramses_cc_entries = self._hass.config_entries.async_entries("ramses_cc")
-        for entry in ramses_cc_entries:
-            coordinator = getattr(entry, "runtime_data", None)
-            if coordinator is not None and hasattr(coordinator, "client"):
-                client = getattr(coordinator, "client", None)
-                if client is not None:
-                    self._coordinator = coordinator
-                    self._ensure_msg_handler(client)
-                    return
+        if coordinator := ramses_cc_api.get_ready_coordinator(self._hass):
+            self._coordinator = coordinator
+            self._ensure_msg_handler(coordinator.client)
+            return
 
         self._coordinator = None
         self._ensure_msg_handler(None)

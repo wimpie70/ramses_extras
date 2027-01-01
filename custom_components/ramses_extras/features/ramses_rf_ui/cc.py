@@ -16,6 +16,8 @@ from typing import Any, Final, Protocol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from ...framework.helpers import ramses_cc_api
+
 try:
     from custom_components.ramses_cc.schemas import (
         order_schema,
@@ -154,6 +156,8 @@ def loaded_coordinator(hass: HomeAssistant) -> CcCoordinator | None:
     :returns: The coordinator, or None when ramses_cc is not loaded.
     :rtype: CcCoordinator | None
     """
+    if read := ramses_cc_api.api_function("get_coordinator"):
+        return read(hass)  # type: ignore[no-any-return]
     for entry in hass.config_entries.async_loaded_entries(CC_DOMAIN):
         coordinator: CcCoordinator | None = getattr(entry, "runtime_data", None)
         if coordinator is not None:
@@ -174,11 +178,11 @@ def devices_left(coordinator: CcCoordinator, schema: Any) -> list[Any]:
     :returns: The ramses_rf devices.
     :rtype: list[Any]
     """
-    removed = getattr(coordinator, "removed_devices", ())
+    removed = ramses_cc_api.get_removed_device_ids(coordinator)
     in_schema = str(schema)
     return [
         dev
-        for dev in coordinator.devices
+        for dev in ramses_cc_api.get_devices(coordinator)
         if (dev_id := str(getattr(dev, "id", ""))) not in removed or dev_id in in_schema
     ]
 
@@ -214,6 +218,8 @@ def scan_entries(coordinator: CcCoordinator) -> list[dict[str, Any]]:
     :returns: The entries as ramses_cc serializes them.
     :rtype: list[dict[str, Any]]
     """
+    if read := ramses_cc_api.api_function("get_discovery_entries"):
+        return read(coordinator, include_annotations=True)  # type: ignore[no-any-return]
     manager = scan_manager(coordinator)
     if manager is None:
         return []
