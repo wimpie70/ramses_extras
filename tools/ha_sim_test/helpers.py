@@ -462,6 +462,145 @@ async def _ws_send_once(token: str, msg: dict) -> dict:
                     return data.get("result", {})
 
 
+class WsSubscription:
+    """A persistent websocket connection collecting subscription events.
+
+    Unlike :func:`ws_send` — one shot, closed after its answer — this
+    keeps the connection open, so the events a subscription pushes are
+    collected while the recipe performs other actions (a schema edit,
+    the reload it causes, ...).  The connection is to HA core's
+    websocket API, so it survives a ramses_cc reload, which is exactly
+    what the subscriptions this exists for tell about.
+
+    Events arrive as ``{"id": 1, "type": "event", "event": {...}}`` and
+    are appended to :attr:`events` as they come in; :meth:`wait_event`
+    awaits one matching a predicate.  Closing the connection (or HA
+    doing so) ends the subscription — HA drops it on disconnect, so
+    :meth:`stop` only has to close.
+
+    Usage::
+
+        sub = WsSubscription(token, "ramses_extras/ramses_rf_ui/systems/changes")
+        result = await sub.start()
+        ...
+        event = await sub.wait_event(lambda e: "schema" in e.get("changed", []))
+        await sub.stop()
+    """
+
+    def __init__(self, token: str, msg_type: str, **extra: Any) -> None:
+        """Prepare a subscription of ``msg_type`` (plus extra keys)."""
+        self.token = token
+        self.msg_type = msg_type
+        self.extra = extra
+        self.events: list[dict] = []
+        self.error: str | None = None
+        self._session: Any = None
+        self._ws: Any = None
+        self._reader: asyncio.Task | None = None
+
+    async def start(self) -> dict:
+        """Connect, authenticate and subscribe; return the result.
+
+        Events already arriving before the subscription's own result
+        are collected too.  Raises RuntimeError on auth or subscribe
+        failure, as :func:`ws_send` does.
+        """
+        import aiohttp
+
+        uri = get_current_instance().ws_url
+        self._session = aiohttp.ClientSession()
+        self._ws = await self._session.ws_connect(uri, timeout=30, heartbeat=30)
+
+        async def _recv_json() -> dict:
+            resp = await self._ws.receive(timeout=30)
+            if resp.type in (
+                aiohttp.WSMsgType.CLOSE,
+                aiohttp.WSMsgType.CLOSING,
+                aiohttp.WSMsgType.CLOSED,
+            ):
+                raise RuntimeError(f"WebSocket closed by server (code={resp.data})")
+            if resp.type != aiohttp.WSMsgType.TEXT:
+                raise RuntimeError(f"Unexpected WS message type: {resp.type}")
+            return json.loads(resp.data)
+
+        auth_req = await _recv_json()
+        if auth_req.get("type") != "auth_required":
+            raise RuntimeError(f"Expected auth_required, got {auth_req}")
+        await self._ws.send_json({"type": "auth", "access_token": self.token})
+        auth_resp = await _recv_json()
+        if auth_resp.get("type") != "auth_ok":
+            raise RuntimeError(f"Auth failed: {auth_resp}")
+
+        await self._ws.send_json({"id": 1, "type": self.msg_type, **self.extra})
+        while True:
+            data = await _recv_json()
+            if data.get("type") == "event" and data.get("id") == 1:
+                self.events.append(data.get("event", {}))
+                continue
+            if data.get("type") == "result" and data.get("id") == 1:
+                if not data.get("success", False):
+                    raise RuntimeError(f"WS error: {data.get('error', data)}")
+                break
+
+        self._reader = asyncio.ensure_future(self._read_loop())
+        return data.get("result") or {}
+
+    async def _read_loop(self) -> None:
+        """Collect events until the connection closes or is stopped."""
+        import aiohttp
+
+        try:
+            while True:
+                resp = await self._ws.receive()
+                if resp.type != aiohttp.WSMsgType.TEXT:  # close/error ends it
+                    if self.error is None and not self._ws.closed:
+                        self.error = f"WebSocket ended: {resp.type}"
+                    return
+                data = json.loads(resp.data)
+                if data.get("type") == "event" and data.get("id") == 1:
+                    self.events.append(data.get("event", {}))
+        except Exception as err:  # noqa: BLE001 — record, never raise in a task
+            if self.error is None:
+                self.error = f"reader failed: {err}"
+
+    async def wait_event(
+        self,
+        predicate: Callable[[dict], bool] | None = None,
+        timeout: float = 30.0,
+        interval: float = 0.2,
+    ) -> dict | None:
+        """Return the first collected event matching ``predicate``.
+
+        Events already collected count — an event that arrived before
+        the wait started is found.  Returns ``None`` on timeout or when
+        the connection died first.
+        """
+        predicate = predicate or (lambda _event: True)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for event in self.events:
+                if predicate(event):
+                    return event
+            if self.error is not None:
+                return None
+            await asyncio.sleep(interval)
+        return None
+
+    async def stop(self) -> None:
+        """Close the connection; HA drops the subscription on disconnect."""
+        if self._reader is not None:
+            self._reader.cancel()
+            try:
+                await self._reader
+            except asyncio.CancelledError, Exception:  # noqa: BLE001
+                pass
+            self._reader = None
+        if self._ws is not None and not self._ws.closed:
+            await self._ws.close()
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+
+
 async def load_profile_yaml(
     token: str,
     yaml_text: str,
