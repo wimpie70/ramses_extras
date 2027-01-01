@@ -504,8 +504,21 @@ describe('fan workspace element', () => {
     expect(boxes[0].querySelector('ha-form').data.comfort_delta_activate).toBe(1.7);
   });
 
-  test('control shortcut buttons open the matching control section locally', async () => {
+  test('control shortcut buttons only show under the Controls tab', async () => {
     await open('area_sensors');
+
+    expect(root.querySelector('[data-control]')).toBeNull();
+    expect(root.querySelector('[data-scroll-top]')).toBeNull();
+    expect(root.querySelector('.control-links')).toBeNull();
+
+    root.querySelector('[data-group="controls"]').click();
+    await settle();
+
+    expect(root.querySelector('[data-control]')).not.toBeNull();
+  });
+
+  test('control shortcut buttons open the matching control section locally', async () => {
+    await open('controls');
     hass.posted.length = 0;
 
     const shortcuts = [...root.querySelectorAll('[data-control]')];
@@ -530,6 +543,17 @@ describe('fan workspace element', () => {
     expect(window.Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
+  test('the strip is back when a control shortcut is used from a deep link', async () => {
+    await open('area_sensors');
+    expect(root.querySelector('[data-control]')).toBeNull();
+
+    card.openTarget({ section: 'feature_co2_control', deviceId: '32:111111' });
+    await settle();
+
+    expect(root.querySelector('[data-group="controls"]').classList.contains('on')).toBe(true);
+    expect(root.querySelector('[data-control]')).not.toBeNull();
+  });
+
   test('the control links include a workspace top shortcut', async () => {
     await open('controls');
 
@@ -547,7 +571,7 @@ describe('fan workspace element', () => {
   });
 
   test('control target alignment repeats while lazy forms expand', async () => {
-    await open('area_sensors');
+    await open('controls');
     root.querySelector('[data-control="feature_co2_control"]').click();
     await settle();
     const firstCalls = window.Element.prototype.scrollIntoView.mock.calls.length;
