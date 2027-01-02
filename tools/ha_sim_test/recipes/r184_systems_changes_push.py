@@ -37,7 +37,6 @@ from ..helpers import (
     call_service,
     get_entities,
     get_schema,
-    is_ramses_cc_loaded,
     load_profile_yaml,
     wait_for_async,
     ws_send,
@@ -52,6 +51,16 @@ _WS_ASSIGN = "ramses_extras/ramses_rf_ui/zones/assign"
 def _schema_events(events: list[dict]) -> list[dict]:
     """Return the pushes about the config entry, not discovery or gateways."""
     return [e for e in events if {"schema", "options"} & set(e.get("changed", []))]
+
+
+def _went_unavailable(event: dict) -> bool:
+    """Return whether a state change is an event entity going away."""
+    data = event.get("data", {})
+    new = data.get("new_state") or {}
+    return (
+        data.get("entity_id", "").startswith("event.")
+        and new.get("state") == "unavailable"
+    )
 
 
 def _zone_actuators(schema: dict, idx: str) -> list[str]:
@@ -102,8 +111,10 @@ class R184SystemsChangesPush(Recipe):
     ) -> None:
         """A device the scan newly hears, then discards, is pushed."""
         states = await asyncio.to_thread(get_entities, ctx.token)
+        # Unavailable: left behind by a ramses_cc that had it.
         if not any(
             "changed" in (s.get("attributes", {}).get("event_types") or [])
+            and s.get("state") != "unavailable"
             for s in states
         ):
             print("  this ramses_cc has no change event: discovery not checked")
@@ -181,9 +192,13 @@ class R184SystemsChangesPush(Recipe):
 
         # --- 2. Subscribe; quiet time pushes nothing ----------------------
         sub = WsSubscription(ctx.token, _WS_CHANGES)
+        states = WsSubscription(
+            ctx.token, "subscribe_events", event_type="state_changed"
+        )
         try:
             try:
                 await sub.start()
+                await states.start()
                 ctx.check("systems/changes subscription accepted", True)
             except RuntimeError as e:
                 ctx.check("systems/changes subscription accepted", False, str(e)[:120])
@@ -206,40 +221,20 @@ class R184SystemsChangesPush(Recipe):
             if moved:
                 ctx.check("zones/assign moves the TRV", True)
 
-            # Watch the reload the write causes while the push is on
-            # its way: when the entry is seen not loaded, the push can
-            # only have come after it settled — a trivial settle (no
-            # reload at all, or a push that does not wait) is caught.
-            watching = True
-            reload_seen = False
-
-            async def _watch_reload() -> None:
-                nonlocal reload_seen
-                while watching:
-                    if not await asyncio.to_thread(is_ramses_cc_loaded):
-                        reload_seen = True
-                    await asyncio.sleep(0.2)
-
-            watcher = asyncio.ensure_future(_watch_reload())
-            try:
-                event = await sub.wait_event(
-                    lambda e: "schema" in e.get("changed", []), timeout=60
-                )
-            finally:
-                watching = False
-                watcher.cancel()
-                try:
-                    await watcher
-                except asyncio.CancelledError:
-                    pass
+            event = await sub.wait_event(
+                lambda e: "schema" in e.get("changed", []), timeout=60
+            )
             ctx.check(
                 "the schema edit pushes an event",
                 event is not None,
                 f"events={sub.events} error={sub.error}",
             )
+            # The event entities of ramses_cc go unavailable on unload: a
+            # pushed state change, so a quick reload cannot slip by.
+            reload_seen = await states.wait_event(_went_unavailable, timeout=5)
             ctx.check(
                 "the write really causes a reload",
-                reload_seen,
+                reload_seen is not None,
                 "ramses_cc never left LOADED while the push was on its way",
             )
             ctx.check(
@@ -300,3 +295,4 @@ class R184SystemsChangesPush(Recipe):
             await self._check_discovery_push(ctx, sub)
         finally:
             await sub.stop()
+            await states.stop()
