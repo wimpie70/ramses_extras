@@ -2077,6 +2077,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     // The zoomed fan card reads the new states at once.
     if (this._zoomCard) this._zoomCard.hass = hass;
     for (const el of Object.values(this._fanCardEls ?? {})) el.hass = hass;
+    this._subscribeChanges();
     if (first) {
       // Draw the tree tab now from the saved tree, then fetch the fresh one.
       if (TREE_TABS.includes(this._tab) && this._tree) this._render();
@@ -2213,7 +2214,39 @@ export class RamsesRfUiPanel extends HTMLElement {
     this._load();
   }
 
+  /**
+   * Ask to be told when the ramses_cc entry changes: the schema and the
+   * options decide what the panel shows, so it loads anew then instead of
+   * waiting for the refresh timer. The timer stays the fallback — without
+   * the subscription (an older backend, a restart that the ask came before)
+   * nothing but the cadence is lost. A failed ask is tried again at the
+   * next load.
+   */
+  _subscribeChanges() {
+    const connection = this._hass?.connection;
+    if (!connection?.subscribeMessage) return;
+    // Once per connection: a new one after a restart has no subscription.
+    if (this._changesSub && this._changesConn === connection) return;
+    this._changesConn = connection;
+    const sub = connection
+      .subscribeMessage(
+        () => {
+          if (!this._gone) this._loadAnew();
+        },
+        { type: "ramses_extras/ramses_rf_ui/systems/changes" },
+        { resubscribe: false },
+      )
+      .catch(() => {
+        if (this._changesSub === sub) this._changesSub = null;
+      });
+    this._changesSub = sub;
+  }
+
   disconnectedCallback() {
+    this._changesSub
+      ?.then((unsubscribe) => unsubscribe?.())
+      .catch(() => {});
+    this._changesSub = null;
     clearInterval(this._timer);
     this._timer = null;
     clearTimeout(this._retry);
@@ -2233,6 +2266,7 @@ export class RamsesRfUiPanel extends HTMLElement {
     // The next one by itself: that long after this one.
     this._startTimer();
     this._turn.start(this.shadowRoot);
+    this._subscribeChanges();
     // Home needs only the tree: draw it as soon as it is here.
     const learned = this._learned;
     const tree = this._hass
