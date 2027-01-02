@@ -17,17 +17,25 @@ The classification of a change into schema/options is unit-tested in
 ``tests/features/ramses_rf_ui/test_websocket_commands.py``; what only a
 live sim proves is that the push survives the reload it announces and
 arrives after it.  The TRV ends where it started.
+
+With a ramses_cc that has a change event entity (slice 2), what does not
+touch the config entry is pushed as ``discovery``: a device the scan newly
+hears, and discarding it.  Such pushes can also come on their own, so the
+schema checks look past them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from ..base import Recipe, RecipeContext
 from ..const import CTL, TRV
 from ..helpers import (
     WsSubscription,
+    call_service,
+    get_entities,
     get_schema,
     is_ramses_cc_loaded,
     load_profile_yaml,
@@ -39,6 +47,11 @@ from ..profile import mixed_yaml
 _WS_CHANGES = "ramses_extras/ramses_rf_ui/systems/changes"
 _WS_TREE = "ramses_extras/ramses_rf_ui/systems/tree"
 _WS_ASSIGN = "ramses_extras/ramses_rf_ui/zones/assign"
+
+
+def _schema_events(events: list[dict]) -> list[dict]:
+    """Return the pushes about the config entry, not discovery or gateways."""
+    return [e for e in events if {"schema", "options"} & set(e.get("changed", []))]
 
 
 def _zone_actuators(schema: dict, idx: str) -> list[str]:
@@ -84,6 +97,62 @@ class R184SystemsChangesPush(Recipe):
                         ]
         return None
 
+    async def _check_discovery_push(
+        self, ctx: RecipeContext, sub: WsSubscription
+    ) -> None:
+        """A device the scan newly hears, then discards, is pushed."""
+        states = await asyncio.to_thread(get_entities, ctx.token)
+        if not any(
+            "changed" in (s.get("attributes", {}).get("event_types") or [])
+            for s in states
+        ):
+            print("  this ramses_cc has no change event: discovery not checked")
+            return
+
+        # Let what the moves above changed in discovery be told first.
+        await asyncio.sleep(15)
+        # An id that no run before this one has used.
+        device_id = f"04:{180000 + int(time.time()) % 19999:06d}"
+        steps = (
+            (
+                "a newly heard device",
+                "ramses_extras",
+                "device_simulator_inject_message",
+                {
+                    "source_id": device_id,
+                    "dst": CTL,
+                    "code": "30C9",
+                    "payload": "000834",
+                    "verb": " I",
+                },
+            ),
+            (
+                "discarding that device",
+                "ramses_cc",
+                "discard_discovered_device",
+                {"device_id": device_id},
+            ),
+        )
+        for label, domain, service, data in steps:
+            seen = len(sub.events)
+            try:
+                await asyncio.to_thread(call_service, ctx.token, domain, service, data)
+            except Exception as e:  # noqa: BLE001 - reported as a failed check
+                ctx.check(f"{service} accepted", False, str(e)[:160])
+                return
+            ctx.check(f"{service} accepted", True)
+
+            async def _told(seen: int = seen) -> bool:
+                return any("discovery" in e["changed"] for e in sub.events[seen:])
+
+            ctx.check(
+                f"{label} is pushed as discovery",
+                await wait_for_async(
+                    _told, timeout=60, msg="for the discovery push", floor=45
+                ),
+                f"events={sub.events[seen:]}",
+            )
+
     async def run(self, ctx: RecipeContext) -> None:
         ctx.log_section("Recipe 184: systems/changes push")
 
@@ -123,7 +192,7 @@ class R184SystemsChangesPush(Recipe):
             ctx.wait(5, "quiet time — no change, so no push")
             ctx.check(
                 "quiet time pushes nothing",
-                not sub.events,
+                not _schema_events(sub.events),
                 f"events={sub.events}",
             )
 
@@ -153,7 +222,9 @@ class R184SystemsChangesPush(Recipe):
 
             watcher = asyncio.ensure_future(_watch_reload())
             try:
-                event = await sub.wait_event(timeout=60)
+                event = await sub.wait_event(
+                    lambda e: "schema" in e.get("changed", []), timeout=60
+                )
             finally:
                 watching = False
                 watcher.cancel()
@@ -188,14 +259,14 @@ class R184SystemsChangesPush(Recipe):
                 )
 
             # --- 4. Moving back pushes again -------------------------------
-            before = len(sub.events)
+            before = len(_schema_events(sub.events))
             try:
                 await self._move_trv(ctx, "03")
             except RuntimeError as e:
                 ctx.check("TRV restored to zone 03", False, str(e)[:120])
 
             async def _pushed_again() -> bool:
-                return len(sub.events) > before
+                return len(_schema_events(sub.events)) > before
 
             pushed_again = await wait_for_async(
                 _pushed_again,
@@ -210,7 +281,8 @@ class R184SystemsChangesPush(Recipe):
             )
             ctx.check(
                 "the second change is exactly the schema too",
-                pushed_again and sub.events[-1].get("changed") == ["schema"],
+                pushed_again
+                and _schema_events(sub.events)[-1].get("changed") == ["schema"],
                 f"events={sub.events}",
             )
 
@@ -224,5 +296,7 @@ class R184SystemsChangesPush(Recipe):
                     and TRV in _zone_actuators(get_schema(), "03"),
                     f"zone={self._trv_zone_in_tree(tree)}",
                 )
+
+            await self._check_discovery_push(ctx, sub)
         finally:
             await sub.stop()
