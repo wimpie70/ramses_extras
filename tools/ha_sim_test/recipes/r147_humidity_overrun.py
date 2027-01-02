@@ -203,6 +203,16 @@ def _restart_container(ctx: RecipeContext, *, stop_first: bool = False) -> None:
 def _restore(ctx: RecipeContext) -> None:
     """Restore the original extras options (stop → revert → start)."""
     inst = get_current_instance()
+    # The value is kept in the config entry: later recipes would get overruns.
+    try:
+        call_service(
+            ctx.token,
+            "number",
+            "set_value",
+            {"entity_id": "number.overrun_minutes_32_150000", "value": 0},
+        )
+    except Exception:  # noqa: BLE001 — best-effort cleanup
+        pass
     try:
         call_service(
             ctx.token,
