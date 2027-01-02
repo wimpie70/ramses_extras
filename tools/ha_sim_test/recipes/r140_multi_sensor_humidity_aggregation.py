@@ -150,6 +150,11 @@ def _write_extras_options(enable: bool) -> None:
             .setdefault("devices", {})
         )
         if enable:
+            # An overrun left by an earlier run keeps dehumidifying on after
+            # the recovery this recipe checks.
+            for features in (opts, root["features"]):
+                settings = features.get("humidity_control", {}).get("32_150000", {})
+                settings.pop("overrun_minutes", None)
             devices["32:150000"] = {
                 "sources": {},
                 "aggregation": "max",
