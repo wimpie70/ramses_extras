@@ -4,6 +4,7 @@
 
 // Mock TextEncoder/TextDecoder for jsdom
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { TextEncoder, TextDecoder } from 'node:util';
 import { jest, beforeEach, afterEach } from '@jest/globals';
 
@@ -18,8 +19,12 @@ globalThis.fetch = async (url) => {
   if (match) {
     const [, feature, language] = match;
     try {
-      const file = `custom_components/ramses_extras/features/${feature}/www/${feature}/translations/${language}.json`;
-      const text = readFileSync(file, 'utf8');
+      // Resolve against this file, not the process CWD: jest runs from config/.
+      const file = new URL(
+        `../../custom_components/ramses_extras/features/${feature}/www/${feature}/translations/${language}.json`,
+        import.meta.url
+      );
+      const text = readFileSync(fileURLToPath(file), 'utf8');
       return {
         ok: true,
         json: async () => JSON.parse(text),
