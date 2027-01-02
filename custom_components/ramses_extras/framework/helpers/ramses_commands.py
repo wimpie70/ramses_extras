@@ -13,7 +13,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Context
-from homeassistant.exceptions import ServiceNotFound
+from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 
 from . import ramses_cc_api
 from .commands.registry import get_command_registry
@@ -238,12 +238,17 @@ class DeviceCommandManager:
             self._last_command_time[device_id] = start_time
 
             # Execute command using the RamsesCommands instance
-            success = await self._ramses_commands._dispatch_command(
+            outcome = await self._ramses_commands._dispatch_command(
                 device_id, command_def, command_name
             )
             execution_time = time.time() - start_time
 
-            return CommandResult(success=success, execution_time=execution_time)
+            return CommandResult(
+                success=outcome.success,
+                error_message=outcome.error_message,
+                response_data=outcome.response_data,
+                execution_time=execution_time,
+            )
 
         except Exception as e:
             execution_time = time.time() - start_time
@@ -413,10 +418,11 @@ class RamsesCommands:
     ) -> CommandResult | None:
         """Send a bypass command via the SET_BYPASS_POSITION intent path.
 
-        Returns a CommandResult if the intent path was used, or None if it
+        Returns a CommandResult when the intent path was used, or when it
+        rejected or failed the command.  Returns None only when the path
         is unavailable (imports missing, device not found, no dispatcher,
         or a ramses_rf builder that still emits the broken 2-byte 22F7
-        payload) — in which case the caller falls back to raw packet
+        payload) — only then does the caller fall back to raw packet
         sending.
 
         :param device_id: Device identifier (e.g., "32_153289")
@@ -431,6 +437,7 @@ class RamsesCommands:
             from ramses_rf.commands.core import Command as Intent
             from ramses_rf.enums import Action
             from ramses_tx import Priority
+            from ramses_tx.exceptions import RamsesException
             from ramses_tx.typing import DeviceIdT
         except ImportError:
             return None
@@ -498,6 +505,20 @@ class RamsesCommands:
 
             return CommandResult(success=True)
 
+        except (
+            HomeAssistantError,
+            RamsesException,
+            ValueError,
+            TimeoutError,
+        ) as err:
+            _LOGGER.warning(
+                "Intent-based bypass '%s' failed for %s: %s; "
+                "not falling back to raw packet",
+                mode_name,
+                device_id,
+                err,
+            )
+            return CommandResult(success=False, error_message=str(err))
         except Exception as e:
             _LOGGER.warning(
                 "Intent-based bypass '%s' failed for %s: %s, "
@@ -560,12 +581,14 @@ class RamsesCommands:
             device_id, cmd_def, priority, timeout, command_name=command_name
         )
 
-        # For bypass commands, also send the 2411/4B parameter that some
-        # Orcon/HRC units use instead of (or in addition to) 22F7.  This is
-        # best-effort: failures are logged but never override the primary
+        # For successful bypass commands, also send the 2411/4B parameter that
+        # some Orcon/HRC units use instead of (or in addition to) 22F7.  This
+        # is best-effort: failures are logged but never override the primary
         # 22F7 result, since not every FAN supports 2411 or has a bound REM.
+        # If the primary write was rejected or failed locally, the secondary
+        # write cannot usefully succeed either and must not be attempted.
         param_value = self._BYPASS_COMMAND_TO_2411_VALUE.get(command_name)
-        if param_value is not None:
+        if param_value is not None and result.success:
             await self._send_bypass_2411_param(device_id, param_value)
 
         return result
@@ -609,7 +632,7 @@ class RamsesCommands:
         device_id: str,
         cmd_def: dict[str, Any],
         command_name: str | None = None,
-    ) -> bool:
+    ) -> CommandResult:
         """Dispatch a command: intent/strategy-aware, raw otherwise.
 
         22F1 fan mode commands route through ``device.set_fan_mode()`` so
@@ -626,19 +649,19 @@ class RamsesCommands:
         :param device_id: Target device identifier
         :param cmd_def: Command definition with code, verb, payload
         :param command_name: Registry command name for strategy routing
-        :return: True if the command was sent
+        :return: CommandResult with execution status
         """
         mode_name = self._FAN_COMMAND_TO_STRATEGY_MODE.get(command_name or "")
         if mode_name is not None:
             result = await self._send_fan_mode_via_strategy(device_id, mode_name)
             if result is not None:
-                return result.success
+                return result
         bypass_mode = self._BYPASS_COMMAND_TO_MODE.get(command_name or "")
         if bypass_mode is not None:
             result = await self._send_bypass_via_intent(device_id, bypass_mode)
             if result is not None:
-                return result.success
-        return await self._send_packet(device_id, cmd_def)
+                return result
+        return CommandResult(success=await self._send_packet(device_id, cmd_def))
 
     async def _send_bypass_2411_param(self, device_id: str, value: int) -> None:
         """Best-effort send of the 2411 bypass-valve parameter (4B).

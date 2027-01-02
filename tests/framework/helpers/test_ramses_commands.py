@@ -5,7 +5,11 @@ import time
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
+from homeassistant.exceptions import ServiceValidationError
+from ramses_rf.exceptions import CommandInvalid
+from ramses_tx.exceptions import CommandInvalid as TxCommandInvalid
 
+from custom_components.ramses_extras.framework.helpers import ramses_cc_api
 from custom_components.ramses_extras.framework.helpers.ramses_commands import (
     CommandResult,
     DeviceCommandManager,
@@ -255,6 +259,23 @@ class TestRamsesCommands:
         ramses_commands.set_fan_param.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_send_bypass_command_primary_failure_skips_2411(
+        self, ramses_commands
+    ):
+        """A failed/rejected primary bypass write must not attempt 2411/4B."""
+        ramses_commands._device_manager.send_command_to_device = AsyncMock(
+            return_value=CommandResult(success=False, error_message="rejected")
+        )
+        ramses_commands.set_fan_param = AsyncMock(
+            return_value=CommandResult(success=True)
+        )
+
+        result = await ramses_commands.send_command("32_123456", "fan_bypass_open")
+
+        assert result.success is False
+        ramses_commands.set_fan_param.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_send_non_bypass_command_does_not_send_2411(self, ramses_commands):
         """Non-bypass commands must not trigger the 2411/4B leg."""
         ramses_commands._device_manager.send_command_to_device = AsyncMock(
@@ -485,6 +506,7 @@ class TestRamsesCommands:
         mock_client.async_send_raw_command = AsyncMock()
         del mock_client.async_send_cmd
         mock_client.hgi.id = "18:000001"
+        mock_client.device_registry = None
 
         mock_coordinator = MagicMock()
         mock_coordinator.client = mock_client
@@ -579,7 +601,7 @@ class TestRamsesCommands:
                 "32_123456", cmd_def, "fan_bypass_open"
             )
 
-        assert result is True
+        assert result.success is True
         mock_strategy.assert_not_called()
         mock_packet.assert_called_once_with("32_123456", cmd_def)
 
@@ -722,6 +744,139 @@ class TestRamsesCommands:
         assert result.success is True
         mock_dispatcher.send.assert_not_called()
         mock_client.async_send_raw_command.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_send_command_bypass_api_rejection_no_raw_fallback(
+        self, ramses_commands, hass
+    ):
+        """A public API validation rejection is not retried as a raw packet."""
+        set_bypass = AsyncMock(
+            side_effect=ServiceValidationError("bound remote required")
+        )
+
+        def api_function(name):
+            return set_bypass if name == "async_set_bypass_position" else None
+
+        mock_device = MagicMock()
+        mock_device_registry = MagicMock()
+        mock_device_registry.device_by_id = {"32:153289": mock_device}
+
+        mock_client = MagicMock()
+        mock_client.device_registry = mock_device_registry
+
+        mock_coordinator = MagicMock()
+        mock_coordinator.client = mock_client
+
+        with (
+            patch.object(
+                ramses_commands,
+                "_get_ramses_cc_coordinator",
+                return_value=mock_coordinator,
+            ),
+            patch.object(ramses_cc_api, "api_function", side_effect=api_function),
+            patch.object(
+                ramses_commands, "_send_packet", new=AsyncMock(return_value=True)
+            ) as mock_packet,
+        ):
+            result = await ramses_commands.send_command("32_153289", "fan_bypass_open")
+
+        assert result.success is False
+        assert "bound remote required" in result.error_message
+        set_bypass.assert_awaited_once()
+        mock_packet.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "send_error",
+        [
+            CommandInvalid("bound remote required"),
+            TxCommandInvalid("invalid bypass command"),
+            TimeoutError("send timeout"),
+        ],
+    )
+    async def test_send_command_bypass_dispatcher_failure_no_raw_fallback(
+        self, ramses_commands, hass, send_error
+    ):
+        """Policy and transport failures are not retried as raw packets."""
+        mock_device = MagicMock()
+        mock_device.get_bound_rem.return_value = "37:170000"
+
+        mock_device_registry = MagicMock()
+        mock_device_registry.device_by_id = {"32:153289": mock_device}
+
+        mock_dispatcher = MagicMock()
+        mock_dispatcher.send = AsyncMock(side_effect=send_error)
+
+        mock_client = MagicMock()
+        mock_client.device_registry = mock_device_registry
+        mock_client.dispatcher = mock_dispatcher
+
+        mock_coordinator = MagicMock()
+        mock_coordinator.client = mock_client
+
+        ok_dto = MagicMock()
+        ok_dto.payload = "00C8EF"
+
+        with (
+            patch.object(
+                ramses_commands,
+                "_get_ramses_cc_coordinator",
+                return_value=mock_coordinator,
+            ),
+            patch.object(ramses_cc_api, "api_function", return_value=None),
+            patch(
+                "ramses_rf.commands.builders.hvac.build_set_bypass_position",
+                return_value=ok_dto,
+            ),
+            patch.object(
+                ramses_commands, "_send_packet", new=AsyncMock(return_value=True)
+            ) as mock_packet,
+        ):
+            result = await ramses_commands.send_command("32_153289", "fan_bypass_open")
+
+        assert result.success is False
+        assert str(send_error) in result.error_message
+        mock_dispatcher.send.assert_awaited_once()
+        mock_packet.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_send_command_bypass_builder_rejection_no_raw_fallback(
+        self, ramses_commands, hass
+    ):
+        """A builder validation error is not retried as a raw packet."""
+        mock_device = MagicMock()
+        mock_device.get_bound_rem.return_value = "37:170000"
+
+        mock_device_registry = MagicMock()
+        mock_device_registry.device_by_id = {"32:153289": mock_device}
+
+        mock_client = MagicMock()
+        mock_client.device_registry = mock_device_registry
+        mock_client.dispatcher = MagicMock()
+
+        mock_coordinator = MagicMock()
+        mock_coordinator.client = mock_client
+
+        with (
+            patch.object(
+                ramses_commands,
+                "_get_ramses_cc_coordinator",
+                return_value=mock_coordinator,
+            ),
+            patch.object(ramses_cc_api, "api_function", return_value=None),
+            patch(
+                "ramses_rf.commands.builders.hvac.build_set_bypass_position",
+                side_effect=ValueError("invalid bypass mode"),
+            ),
+            patch.object(
+                ramses_commands, "_send_packet", new=AsyncMock(return_value=True)
+            ) as mock_packet,
+        ):
+            result = await ramses_commands.send_command("32_153289", "fan_bypass_open")
+
+        assert result.success is False
+        assert "invalid bypass mode" in result.error_message
+        mock_packet.assert_not_called()
 
 
 class TestGetRamsesCommands:
