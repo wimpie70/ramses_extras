@@ -19,6 +19,8 @@ on:
         'config/package.json',
         'config/package-lock.json',
         'custom_components/**.py',
+        'custom_components/**.js',
+        'custom_components/**.json',
         'tests/**',
         'tools/**',
         'pyproject.toml',
@@ -35,6 +37,8 @@ on:
         'config/package.json',
         'config/package-lock.json',
         'custom_components/**.py',
+        'custom_components/**.js',
+        'custom_components/**.json',
         'tests/**',
         'tools/**',
         'pyproject.toml',
@@ -120,6 +124,29 @@ jobs:
         working-directory: config
         run: |
           npm run lint && npm run format:check
+
+  frontend:
+    name: frontend (jest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: config/package-lock.json
+
+      - name: Install Node.js dependencies
+        run: |
+          cd config && npm ci
+
+      - name: Run frontend tests
+        working-directory: config
+        run: |
+          npm test
 
   type:
     name: type (${{ matrix.python-version }})
