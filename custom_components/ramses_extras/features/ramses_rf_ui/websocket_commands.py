@@ -27,7 +27,8 @@
   tells which gateways just received a packet.
 - ``ramses_extras/ramses_rf_ui/systems/changes``: a subscription that
   tells when the schema or the options of the ramses_cc config entry
-  change, once the reload that causes has settled.
+  change, once the reload that causes has settled, and when ramses_cc
+  says that its discovery or gateways changed.
 - ``ramses_extras/ramses_rf_ui/faked/add``: add a faked room or hot water
   sensor (see ``faking.py``).
 - ``ramses_extras/ramses_rf_ui/faked/bind``: bind it to a controller in
@@ -68,11 +69,14 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
     ConfigEntryState,
 )
-from homeassistant.const import CONF_SCAN_INTERVAL
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_SCAN_INTERVAL, STATE_UNAVAILABLE
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 
@@ -197,6 +201,9 @@ PACKET_CHECK: Final = timedelta(seconds=1)
 CHANGE_CHECK: Final = timedelta(seconds=1)
 # A change is told about after at most this long, however ramses_cc is.
 CHANGE_TIMEOUT: Final = 90.0
+# What is taken from the change event of ramses_cc: the schema and options
+# are already seen to change in the config entry.
+CC_EVENT_CATEGORIES: Final = frozenset({"discovery", "gateway"})
 
 # All of the tree that is for every user of the card and the dashboard. The
 # gateways, and what only the panel uses, are for administrators.
@@ -690,13 +697,16 @@ def _entry_change_categories(
 def ws_systems_changes(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Tell, until unsubscribed, what changed in the ramses_cc config entry.
+    """Tell, until unsubscribed, what changed in ramses_cc.
 
     The schema and the options of the entry decide what the panel shows,
     but the panel cannot see them change: without this it finds them only
     on its refresh timer.  The change is not told about before ramses_cc
     is back from the reload it causes (what is read during it is still
     the old one), unless that takes longer than ``CHANGE_TIMEOUT``.
+
+    What does not show in the entry, discovery and gateways, is taken from
+    the change event entity of a ramses_cc that has one.
 
     :param hass: Home Assistant instance.
     :type hass: HomeAssistant
@@ -719,21 +729,34 @@ def ws_systems_changes(
     waiting_since: float | None = None
 
     @callback
-    def entry_changed(change: ConfigEntryChange, entry: ConfigEntry) -> None:
+    def add(categories: set[str]) -> None:
         nonlocal waiting_since
-        if entry.domain != "ramses_cc" or change is not ConfigEntryChange.UPDATED:
-            return
-        before = known.get(entry.entry_id)
-        now = (dict(entry.data), dict(entry.options))
-        known[entry.entry_id] = now
-        if before is None:
-            return
-        categories = _entry_change_categories(before, now)
         if not categories:
             return
         if not pending:
             waiting_since = time.monotonic()
         pending.update(categories)
+
+    @callback
+    def entry_changed(change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        if entry.domain != "ramses_cc" or change is not ConfigEntryChange.UPDATED:
+            return
+        before = known.get(entry.entry_id)
+        now = (dict(entry.data), dict(entry.options))
+        known[entry.entry_id] = now
+        if before is not None:
+            add(_entry_change_categories(before, now))
+
+    @callback
+    def cc_changed(event: Event[EventStateChangedData]) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        # Only a new event counts: not the entity going away, or coming
+        # back with its last event after a reload.
+        if old is None or new is None or old.state == new.state:
+            return
+        if STATE_UNAVAILABLE in (old.state, new.state):
+            return
+        add(set(new.attributes.get("categories") or ()) & CC_EVENT_CATEGORIES)
 
     @callback
     def check(_now: datetime) -> None:
@@ -759,10 +782,15 @@ def ws_systems_changes(
         hass, SIGNAL_CONFIG_ENTRY_CHANGED, entry_changed
     )
     stop_timer = async_track_time_interval(hass, check, CHANGE_CHECK)
+    stop_following = None
+    if entity_id := ramses_cc_api.get_change_event_entity_id(hass):
+        stop_following = async_track_state_change_event(hass, entity_id, cc_changed)
 
     def stop() -> None:
         stop_listening()
         stop_timer()
+        if stop_following:
+            stop_following()
 
     connection.subscriptions[msg["id"]] = stop
     connection.send_result(msg["id"])

@@ -32,6 +32,19 @@ def api_function(name: str) -> Callable[..., Any] | None:
     return getattr(_api, name, None)
 
 
+def get_change_event_entity_id(hass: HomeAssistant) -> str | None:
+    """Return the event entity by which ramses_cc tells about changes.
+
+    :param hass: Home Assistant instance.
+    :type hass: HomeAssistant
+    :returns: The entity id, or None with a ramses_cc without it.
+    :rtype: str | None
+    """
+    if function := api_function("get_change_event_entity_id"):
+        return function(hass)  # type: ignore[no-any-return]
+    return None
+
+
 def get_coordinator(hass: HomeAssistant) -> Any | None:
     """Return the ramses_cc coordinator.
 
