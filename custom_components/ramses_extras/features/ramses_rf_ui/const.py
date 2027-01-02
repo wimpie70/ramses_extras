@@ -83,6 +83,7 @@ RAMSES_RF_UI_WEBSOCKET_COMMANDS: dict[str, str] = {
     "device_order": "ramses_extras/ramses_rf_ui/zones/device_order",
     "zone_order": "ramses_extras/ramses_rf_ui/zones/order",
     "gateway_packets": "ramses_extras/ramses_rf_ui/gateways/packets",
+    "systems_changes": "ramses_extras/ramses_rf_ui/systems/changes",
     "faked_add": "ramses_extras/ramses_rf_ui/faked/add",
     "faked_bind": "ramses_extras/ramses_rf_ui/faked/bind",
     "faked_source": "ramses_extras/ramses_rf_ui/faked/source",

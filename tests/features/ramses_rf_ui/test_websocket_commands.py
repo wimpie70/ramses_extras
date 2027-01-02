@@ -2237,3 +2237,171 @@ def test_scan_entries_old_ramses_cc_without_accessor():
     # Both present, and no duplicates from a phantom second source.
     assert sorted(ids) == ["01:145038_02", "04:111111"]
     assert len(entries) == 2
+
+
+def _entry(
+    schema: Any = None,
+    scan_interval: int = 60,
+    port: str = "/dev/ttyUSB0",
+    *,
+    loaded: bool = True,
+    ready: bool = True,
+) -> SimpleNamespace:
+    """Return a ramses_cc config entry as the change subscription sees it."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    return SimpleNamespace(
+        entry_id="cc-entry",
+        domain="ramses_cc",
+        data={"serial_port": port},
+        options={"schema": schema, "scan_interval": scan_interval},
+        state=ConfigEntryState.LOADED if loaded else ConfigEntryState.SETUP_IN_PROGRESS,
+        # The readiness fallback: a coordinator, with a client once ready.
+        runtime_data=SimpleNamespace(client=object() if ready else None),
+    )
+
+
+def _systems_changes(entry: SimpleNamespace, conn: Any) -> tuple[Any, Any, Any]:
+    """Subscribe, and return the signal callback, the check and the hass."""
+    hass = MagicMock()
+    hass.config_entries.async_entries.return_value = [entry]
+    stop = MagicMock()
+    with (
+        patch.object(
+            websocket_commands, "async_dispatcher_connect", return_value=MagicMock()
+        ) as connect,
+        patch.object(
+            websocket_commands, "async_track_time_interval", return_value=stop
+        ) as track,
+    ):
+        websocket_commands.ws_systems_changes(hass, conn, {"id": 1})
+    return connect.call_args.args[2], track.call_args.args[1], hass
+
+
+def test_systems_changes_only_for_administrators() -> None:
+    conn = _FakeConnection(admin=False)
+    with pytest.raises(Unauthorized):
+        websocket_commands.ws_systems_changes(MagicMock(), conn, {"id": 1})
+    assert conn.results == []
+    assert conn.subscriptions == {}
+
+
+def test_systems_changes_tells_schema_and_options_apart() -> None:
+    entry = _entry(schema={"01:000001": {}}, scan_interval=60)
+    conn = _FakeConnection()
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    entry_changed, check, _hass = _systems_changes(entry, conn)
+    from homeassistant.config_entries import ConfigEntryChange
+
+    def fire() -> list[str] | None:
+        """Run the settling check; return the categories told about."""
+        conn.send_message.reset_mock()
+        check(None)
+        if not conn.send_message.called:
+            return None
+        return conn.send_message.call_args.args[0]["event"]["changed"]
+
+    assert conn.results == [(1, None)]
+    assert conn.subscriptions.get(1) is not None
+
+    # A schema move is told as schema, once ramses_cc is settled.
+    entry.options = {"schema": {"01:000002": {}}, "scan_interval": 60}
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    assert fire() == ["schema"]
+
+    # Another option is told as options.
+    entry.options = {"schema": {"01:000002": {}}, "scan_interval": 30}
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    assert fire() == ["options"]
+
+    # Both at once are both, sorted.
+    entry.options = {"schema": {"01:000003": {}}, "scan_interval": 15}
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    assert fire() == ["options", "schema"]
+
+    # The serial port is in the data; for the panel that is options.
+    entry.data = {"serial_port": "/dev/ttyUSB1"}
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    assert fire() == ["options"]
+
+    # An update that changed nothing told about stays silent.
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    assert fire() is None
+
+
+def test_systems_changes_ignores_other_entries_and_changes() -> None:
+    entry = _entry(schema={"01:000001": {}})
+    conn = _FakeConnection()
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    entry_changed, check, _ = _systems_changes(entry, conn)
+    from homeassistant.config_entries import ConfigEntryChange
+
+    other = SimpleNamespace(
+        entry_id="other",
+        domain="mqtt",
+        data={},
+        options={"schema": {"x": {}}},
+    )
+    entry_changed(ConfigEntryChange.UPDATED, other)
+    entry_changed(ConfigEntryChange.ADDED, entry)
+    entry_changed(ConfigEntryChange.REMOVED, entry)
+    check(None)
+    assert not conn.send_message.called
+
+
+def test_systems_changes_waits_for_the_reload() -> None:
+    entry = _entry(schema={"01:000001": {}})
+    conn = _FakeConnection()
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    entry_changed, check, _ = _systems_changes(entry, conn)
+    from homeassistant.config_entries import ConfigEntryChange, ConfigEntryState
+
+    # The schema changed, and the entry is mid-reload: nothing is told yet.
+    entry.options = {"schema": {"01:000002": {}}, "scan_interval": 60}
+    entry.state = ConfigEntryState.SETUP_IN_PROGRESS
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    check(None)
+    assert not conn.send_message.called
+
+    # Back up and ready: told now.
+    entry.state = ConfigEntryState.LOADED
+    check(None)
+    assert conn.send_message.call_args.args[0]["event"]["changed"] == ["schema"]
+
+
+def test_systems_changes_waits_for_a_ready_coordinator() -> None:
+    entry = _entry(schema={"01:000001": {}}, ready=False)
+    conn = _FakeConnection()
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    entry_changed, check, _ = _systems_changes(entry, conn)
+    from homeassistant.config_entries import ConfigEntryChange
+
+    # Loaded but without a ready client yet: nothing is told.
+    entry.options = {"schema": {"01:000002": {}}, "scan_interval": 60}
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    check(None)
+    assert not conn.send_message.called
+
+    # Ready: told.
+    entry.runtime_data.client = object()
+    check(None)
+    assert conn.send_message.call_args.args[0]["event"]["changed"] == ["schema"]
+
+
+def test_systems_changes_gives_up_waiting_after_the_timeout() -> None:
+    entry = _entry(schema={"01:000001": {}}, loaded=False)
+    conn = _FakeConnection()
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    entry_changed, check, _ = _systems_changes(entry, conn)
+    from homeassistant.config_entries import ConfigEntryChange, ConfigEntryState
+
+    entry.options = {"schema": {"01:000002": {}}, "scan_interval": 60}
+    entry.state = ConfigEntryState.SETUP_IN_PROGRESS
+    entry_changed(ConfigEntryChange.UPDATED, entry)
+    check(None)
+    assert not conn.send_message.called
+
+    # It never comes back: after the timeout the change is told anyway.
+    with patch.object(websocket_commands, "CHANGE_TIMEOUT", 0):
+        check(None)
+    assert conn.send_message.call_args.args[0]["event"]["changed"] == ["schema"]
