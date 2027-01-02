@@ -14,7 +14,9 @@ from custom_components.ramses_extras.framework.helpers import ramses_commands
 @pytest.mark.asyncio
 async def test_send_command_immediate_success() -> None:
     rc = MagicMock()
-    rc._dispatch_command = AsyncMock(return_value=True)
+    rc._dispatch_command = AsyncMock(
+        return_value=ramses_commands.CommandResult(success=True)
+    )
 
     mgr = ramses_commands.DeviceCommandManager(rc)
     mgr._min_interval = 0
@@ -31,7 +33,9 @@ async def test_send_command_immediate_success() -> None:
 @pytest.mark.asyncio
 async def test_send_command_queue_and_process() -> None:
     rc = MagicMock()
-    rc._dispatch_command = AsyncMock(return_value=True)
+    rc._dispatch_command = AsyncMock(
+        return_value=ramses_commands.CommandResult(success=True)
+    )
 
     mgr = ramses_commands.DeviceCommandManager(rc)
     mgr._last_command_time["01:123456"] = time.time()
@@ -66,7 +70,9 @@ async def test_execute_command_failure_path() -> None:
 @pytest.mark.asyncio
 async def test_process_device_queue_timeout_cleans_up() -> None:
     rc = MagicMock()
-    rc._dispatch_command = AsyncMock(return_value=True)
+    rc._dispatch_command = AsyncMock(
+        return_value=ramses_commands.CommandResult(success=True)
+    )
 
     mgr = ramses_commands.DeviceCommandManager(rc)
 
@@ -237,7 +243,9 @@ def test_get_queue_statistics_success_rate() -> None:
 @pytest.mark.asyncio
 async def test_process_device_queue_updates_depths() -> None:
     rc = MagicMock()
-    rc._dispatch_command = AsyncMock(return_value=True)
+    rc._dispatch_command = AsyncMock(
+        return_value=ramses_commands.CommandResult(success=True)
+    )
 
     mgr = ramses_commands.DeviceCommandManager(rc)
     mgr._queues["01:depth"] = asyncio.Queue()
