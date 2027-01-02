@@ -28,7 +28,7 @@
   "overrides": {
     "js-yaml": "^4.3.2",
     "@istanbuljs/load-nyc-config": {
-      "js-yaml": "3.15.2"
+      "js-yaml": "3.15.3"
     },
     "@tootallnate/once": "^3.0.1",
     "flatted": "^3.4.2",
@@ -53,7 +53,7 @@
     ],
     "moduleNameMapper": {
       "^@/(.*)$": "<rootDir>/$1",
-      "^\\.\\./\\.\\./helpers/(.*)$": "<rootDir>/custom_components/ramses_extras/framework/www/$1"
+      "^(?:\\.\\./)+helpers/(.*)$": "<rootDir>/custom_components/ramses_extras/framework/www/$1"
     },
     "transformIgnorePatterns": [
       "node_modules/(?!jsdom)/"
