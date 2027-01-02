@@ -2278,6 +2278,60 @@ def _systems_changes(entry: SimpleNamespace, conn: Any) -> tuple[Any, Any, Any]:
     return connect.call_args.args[2], track.call_args.args[1], hass
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "categories", "told"),
+    [
+        ("unknown", "t1", ["discovery"], ["discovery"]),
+        ("t1", "t2", ["schema", "gateway", "options"], ["gateway"]),
+        ("t1", "t2", ["schema"], None),
+        # Gone and back with the last event of before a reload: not new.
+        ("t1", "unavailable", ["discovery"], None),
+        ("unavailable", "t1", ["discovery"], None),
+        ("t1", "t1", ["discovery"], None),
+    ],
+)
+def test_systems_changes_follows_the_change_event_of_ramses_cc(
+    old: str, new: str, categories: list[str], told: list[str] | None
+) -> None:
+    conn = _FakeConnection()
+    conn.send_message = MagicMock()  # type: ignore[method-assign]
+    stop_following = MagicMock()
+    with (
+        patch.object(
+            websocket_commands.ramses_cc_api,
+            "get_change_event_entity_id",
+            return_value="event.changes",
+        ),
+        patch.object(
+            websocket_commands,
+            "async_track_state_change_event",
+            return_value=stop_following,
+        ) as follow,
+    ):
+        _, check, _ = _systems_changes(_entry(), conn)
+    assert follow.call_args.args[1] == "event.changes"
+
+    follow.call_args.args[2](
+        SimpleNamespace(
+            data={
+                "old_state": SimpleNamespace(state=old),
+                "new_state": SimpleNamespace(
+                    state=new, attributes={"categories": categories}
+                ),
+            }
+        )
+    )
+    check(None)
+
+    if told is None:
+        assert not conn.send_message.called
+    else:
+        assert conn.send_message.call_args.args[0]["event"]["changed"] == told
+
+    conn.subscriptions[1]()
+    stop_following.assert_called_once()
+
+
 def test_systems_changes_only_for_administrators() -> None:
     conn = _FakeConnection(admin=False)
     with pytest.raises(Unauthorized):
